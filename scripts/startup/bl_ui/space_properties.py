@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-from bpy.types import Header, Panel
+from bpy.types import Header, Panel, Operator
+from bpy.props import StringProperty
 from rna_prop_ui import PropertyPanel
 from bl_ui import anim
 from bpy.app.translations import (
@@ -11,6 +12,7 @@ from bpy.app.translations import (
 
 
 tabs_attr_infos = (
+    ("show_properties_fabric", "Chat", 'COMMUNITY'),
     ("show_properties_tool", "Tool", 'TOOL_SETTINGS'),
     ("show_properties_render", "Render", 'SCENE'),
     ("show_properties_output", "Output", 'OUTPUT'),
@@ -48,6 +50,11 @@ class PROPERTIES_HT_header(Header):
         region = context.region
         ui_scale = context.preferences.system.ui_scale
 
+        if view.context == 'FABRIC':
+            from fabric_ui import draw_chat_header
+            draw_chat_header(layout, context)
+            return
+
         layout.template_header()
 
         layout.separator_spacer()
@@ -73,6 +80,22 @@ def has_hidden_tabs(space):
     return not all(getattr(space, tab_info[0]) for tab_info in tabs_attr_infos)
 
 
+class PROPERTIES_OT_fabric_context(Operator):
+    bl_idname = 'buttons.fabric_context'
+    bl_label = 'Properties'
+    context_id: StringProperty()
+
+    @classmethod
+    def description(cls, context, properties):
+        item = context.space_data.bl_rna.properties['context'].enum_items_static.get(properties.context_id)
+        return item.description if item else 'Properties'
+
+    def execute(self, context):
+        context.space_data.context = self.context_id
+        context.area.tag_redraw()
+        return {'FINISHED'}
+
+
 class PROPERTIES_PT_navigation_bar(Panel):
     bl_space_type = 'PROPERTIES'
     bl_region_type = 'NAVIGATION_BAR'
@@ -83,27 +106,28 @@ class PROPERTIES_PT_navigation_bar(Panel):
         layout = self.layout
 
         view = context.space_data
-
-        layout.scale_x = 1.4
-        layout.scale_y = 1.4
-        if view.search_filter:
-            layout.prop_tabs_enum(
-                view, "context", data_highlight=view,
-                property_highlight="tab_search_results", icon_only=True,
-            )
-        else:
-            layout.prop_tabs_enum(view, "context", icon_only=True)
-
-        # Scale sub layout to make the popover button smaller and use separator to
-        # offset it, such that it is centered.
-        sub = layout.row(align=True)
-        sub.alignment = 'CENTER'
-        sub.emboss = 'NONE'
-        sub.scale_x = 0.8
-        sub.scale_y = 0.8
-        sub.separator(factor=0.7)
-        sub.popover(panel="PROPERTIES_PT_visibility", text="", direction='HORIZONTAL')
-        sub.active = has_hidden_tabs(view)
+        layout.ui_units_x = 1.7
+        layout.separator(factor=.4)
+        col = layout.column(align=False)
+        col.scale_y = 1.15
+        items = view.bl_rna.properties['context'].enum_items_static
+        order = ('FABRIC', 'TOOL', 'RENDER', 'OUTPUT', 'VIEW_LAYER', 'COMPOSITOR', 'SCENE',
+                 'WORLD', 'COLLECTION', 'OBJECT', 'MODIFIER', 'SHADERFX',
+                 'PARTICLES', 'PHYSICS', 'CONSTRAINT', 'DATA', 'BONE',
+                 'BONE_CONSTRAINT', 'MATERIAL', 'TEXTURE', 'STRIP', 'STRIP_MODIFIER')
+        order += tuple(item.identifier for item in items
+                       if item.identifier and item.identifier not in order)
+        for key in order:
+            item = items.get(key)
+            if item is None:
+                continue
+            row = col.row(align=True)
+            row.alignment = 'CENTER'
+            row.emboss = 'NONE_OR_STATUS'
+            row.enabled = bool(view.available_context_flags & (1 << item.value))
+            icon_args = ({'icon_value': view.data_context_icon} if view.data_context_icon else {'icon': 'MESH_DATA'}) if key == 'DATA' else {'icon': item.icon}
+            row.operator('buttons.fabric_context', text='', **icon_args,
+                         depress=view.context == key).context_id = key
 
 
 class PROPERTIES_PT_options(Panel):
@@ -194,6 +218,7 @@ class PROPERTIES_PT_visibility(Panel):
 
 
 classes = (
+    PROPERTIES_OT_fabric_context,
     PROPERTIES_HT_header,
     PROPERTIES_PT_navigation_bar,
     PROPERTIES_PT_options,

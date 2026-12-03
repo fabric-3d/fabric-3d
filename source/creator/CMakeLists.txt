@@ -1833,6 +1833,16 @@ elseif(APPLE)
     XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)"
   )
 
+  # Shared Fabric presentation assets; the native host needs no backend worker.
+  install(
+    DIRECTORY ${CMAKE_SOURCE_DIR}/fabric/ui/
+    DESTINATION "Blender.app/Contents/Resources/fabric-simple-ui"
+  )
+  install(
+    DIRECTORY ${CMAKE_SOURCE_DIR}/fabric/licenses/
+    DESTINATION "Blender.app/Contents/Resources/text/fabric-licenses"
+  )
+
   if(WITH_BLENDER_THUMBNAILER)
     set(OSX_THUMBNAILER_SOURCEDIR ${OSX_APP_SOURCEDIR}/Contents/PlugIns/blender-thumbnailer.appex)
     set_target_properties(blender-thumbnailer PROPERTIES

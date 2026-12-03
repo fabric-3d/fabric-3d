@@ -28,6 +28,7 @@
 #include "BLI_math_vector_c.hh"
 #include "BLI_string_utf8.hh"
 #include "BLI_utildefines.hh"
+#include "BLI_rect.hh"
 
 #include "BKE_annotations.h"
 #include "BKE_asset.hh"
@@ -60,6 +61,8 @@
 #include "ED_undo.hh"
 
 #include "GPU_matrix.hh"
+#include "GPU_state.hh"
+#include "GPU_framebuffer.hh"
 
 #include "DRW_engine.hh"
 
@@ -69,8 +72,13 @@
 #include "WM_types.hh"
 
 #include "RNA_access.hh"
+#include "RNA_prototypes.hh"
+#include "DNA_windowmanager_types.h"
+#include "UI_resources.hh"
 
 #include "UI_interface.hh"
+#include "UI_interface_layout.hh"
+#include "UI_view2d.hh"
 
 #include "BLO_read_write.hh"
 
@@ -85,6 +93,137 @@
 #include "view3d_navigate.hh"
 
 namespace blender {
+
+static bool fabric_native_activity_poll(const RegionPollParams *params)
+{
+  wmWindowManager *wm = CTX_wm_manager(params->context);
+  if (!wm) return true;
+  PointerRNA ptr = RNA_id_pointer_create(&wm->id);
+  if (!RNA_struct_find_property(&ptr,"fabric")) return true;
+  PointerRNA cfg = RNA_pointer_get(&ptr,"fabric");
+  return !cfg.data || !RNA_struct_find_property(&cfg,"embedded_renderer") ||
+      !RNA_boolean_get(&cfg,"embedded_renderer");
+}
+
+static bool fabric_thoughts_is_open(const bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (!wm) {
+    return false;
+  }
+  PointerRNA ptr = RNA_id_pointer_create(&wm->id);
+  if (!RNA_struct_find_property(&ptr, "fabric")) {
+    return false;
+  }
+  PointerRNA cfg = RNA_pointer_get(&ptr, "fabric");
+  return cfg.data && RNA_struct_find_property(&cfg, "thoughts_open") &&
+         RNA_boolean_get(&cfg, "thoughts_open");
+}
+
+void ED_view3d_fabric_regions_ensure(const bContext *C, ScrArea *area)
+{
+  const bool original_fabric = STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple");
+  if (ARegion *header = BKE_area_find_region_type(area, RGN_TYPE_HEADER)) {
+    header->sizey = original_fabric ? 69 : 34;
+  }
+  if (STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple") &&
+      !BKE_area_find_region_type(area, RGN_TYPE_CHANNELS))
+  {
+    ARegion *animation = BKE_area_region_new();
+    animation->regiontype = RGN_TYPE_CHANNELS;
+    animation->alignment = RGN_ALIGN_BOTTOM;
+    animation->flag |= RGN_FLAG_HIDDEN | RGN_FLAG_NO_USER_RESIZE;
+    animation->sizey = 44;
+    BLI_addhead(&area->regionbase, animation);
+  }
+  ARegion *label = BKE_area_find_region_type(area, RGN_TYPE_FOOTER);
+  if (!label) {
+    label = BKE_area_region_new();
+    label->regiontype = RGN_TYPE_FOOTER;
+    label->sizex = 280;
+    BLI_insertlinkafter(&area->regionbase,
+                       BKE_area_find_region_type(area, RGN_TYPE_HEADER), label);
+  }
+  label->alignment = RGN_ALIGN_FLOAT;
+  label->flag |= RGN_FLAG_DYNAMIC_SIZE;
+  label->sizey = 28;
+  label->runtime->offset_x = int(12 * UI_SCALE_FAC);
+  label->runtime->offset_y = int(12 * UI_SCALE_FAC);
+
+  /* VIEW3D has no execute region upstream; this independent native region
+   * contains work updates without replacing a Blender editor or sidebar. */
+  ARegion *panel = BKE_area_find_region_type(area, RGN_TYPE_EXECUTE);
+  if (!panel) {
+    panel = BKE_area_region_new();
+    panel->regiontype = RGN_TYPE_EXECUTE;
+    BLI_insertlinkafter(&area->regionbase, label, panel);
+  }
+  panel->alignment = RGN_ALIGN_FLOAT;
+  panel->sizex = 302;
+  PointerRNA wm_ptr = RNA_id_pointer_create(&CTX_wm_manager(C)->id);
+  PointerRNA cfg = RNA_pointer_get(&wm_ptr, "fabric");
+  panel->sizey = cfg.data && RNA_struct_find_property(&cfg, "activity_panel_height") ?
+      RNA_int_get(&cfg, "activity_panel_height") : 82;
+  panel->runtime->offset_x = int(12 * UI_SCALE_FAC);
+  panel->runtime->offset_y = int(80 * UI_SCALE_FAC);
+  if (fabric_thoughts_is_open(C)) {
+    panel->flag &= ~RGN_FLAG_HIDDEN;
+  }
+  else {
+    panel->flag |= RGN_FLAG_HIDDEN;
+  }
+}
+
+static void fabric_thoughts_label_init(wmWindowManager * /*wm*/, ARegion *region)
+{
+  region->flag |= RGN_FLAG_NO_USER_RESIZE;
+  ED_region_header_init(region);
+}
+
+static void fabric_activity_frame(const ARegion *region)
+{
+  float outline[4];
+  ui::theme::get_color_4fv(TH_EDITOR_BORDER, outline);
+  const rctf rect = {0.5f, float(region->winx) - 0.5f, 0.5f, float(region->winy) - 0.5f};
+  ui::draw_roundbox_4fv(&rect, false, 0.0f, outline);
+}
+
+static void fabric_thoughts_label_draw(const bContext *C, ARegion *region)
+{
+  ScrArea *area = CTX_wm_area(C);
+  ARegion *panel = BKE_area_find_region_type(area, RGN_TYPE_EXECUTE);
+  const bool expanded = fabric_thoughts_is_open(C);
+  PointerRNA wm_ptr = RNA_id_pointer_create(&CTX_wm_manager(C)->id);
+  PointerRNA cfg = RNA_pointer_get(&wm_ptr, "fabric");
+  const int desired_height = cfg.data && RNA_struct_find_property(&cfg, "activity_panel_height") ?
+      RNA_int_get(&cfg, "activity_panel_height") : 82;
+  if (panel && panel->sizey != desired_height) {
+    panel->sizey = desired_height;
+    ED_area_tag_region_size_update(area, panel);
+  }
+  if (panel && bool(panel->flag & RGN_FLAG_HIDDEN) == expanded) {
+    panel->flag ^= RGN_FLAG_HIDDEN;
+    ED_area_tag_region_size_update(area, panel);
+    ED_region_tag_redraw(panel);
+  }
+  ED_region_header(C, region);
+  fabric_activity_frame(region);
+}
+
+static void fabric_thoughts_region_init(wmWindowManager *wm, ARegion *region)
+{
+  region->flag |= RGN_FLAG_NO_USER_RESIZE;
+  ED_region_panels_init(wm, region);
+}
+
+static void fabric_thoughts_region_draw(const bContext *C, ARegion *region)
+{
+  float background[3];
+  ui::theme::get_color_3fv(TH_BACK, background);
+  GPU_clear_color(background[0], background[1], background[2], 1.0f);
+  ED_region_panels(C, region);
+  fabric_activity_frame(region);
+}
 
 /* ******************** manage regions ********************* */
 
@@ -1053,7 +1192,30 @@ static void view3d_header_region_init(wmWindowManager *wm, ARegion *region)
 
 static void view3d_header_region_draw(const bContext *C, ARegion *region)
 {
-  ED_region_header(C, region);
+  if (!STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple")) {
+    ED_region_header(C, region);
+    return;
+  }
+  ED_region_clear(C, region, TH_HEADER);
+  BLI_rctf_init(&region->v2d.cur, 0, region->winx, 0, region->winy);
+  region->v2d.tot = region->v2d.cur;
+  ui::view2d_view_ortho(&region->v2d);
+  for (HeaderType &type : region->runtime->type->headertypes) {
+    if (type.poll && !type.poll(C, &type)) continue;
+    ui::Block *block = ui::block_begin(C, region, type.idname, ui::EmbossType::Emboss);
+    ui::Layout &layout = ui::block_layout(block, ui::LayoutDirection::Vertical,
+        ui::LayoutType::Panel, 8 * UI_SCALE_FAC, region->winy - 5 * UI_SCALE_FAC,
+        region->winx - 16 * UI_SCALE_FAC, 1, 0, ui::style_get_dpi());
+    Header header = {};
+    header.type = &type;
+    header.layout = &layout;
+    type.draw(C, &header);
+    ui::block_layout_resolve(block);
+    ui::block_end(C, block);
+    ui::blocklist_update_window_matrix(C, &region->runtime->uiblocks);
+    ui::block_draw(C, block);
+  }
+  ui::view2d_view_restore(C);
 }
 
 static void view3d_header_region_listener(const wmRegionListenerParams *params)
@@ -1753,6 +1915,36 @@ void ED_spacetype_view3d()
   art->message_subscribe = ED_area_do_mgs_subscribe_for_tool_header;
   art->init = view3d_header_region_init;
   art->draw = view3d_tools_header_region_draw;
+  BLI_addhead(&st->regiontypes, art);
+
+  /* Original Fabric animation controls, only shown by Simple's Animation tab. */
+  art = MEM_new_zeroed<ARegionType>("Fabric Simple animation controls");
+  art->regionid = RGN_TYPE_CHANNELS;
+  art->prefsizey = 44;
+  art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D | ED_KEYMAP_FRAMES;
+  art->init = fabric_thoughts_label_init;
+  art->draw = ED_region_header;
+  BLI_addhead(&st->regiontypes, art);
+
+  /* Fabric Thoughts: a persistent native viewport panel, not a modal popup. */
+  art = MEM_new_zeroed<ARegionType>("Fabric Thoughts region");
+  art->regionid = RGN_TYPE_FOOTER;
+  art->prefsizex = 280;
+  art->prefsizey = 28;
+  art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D;
+  art->init = fabric_thoughts_label_init;
+  art->draw = fabric_thoughts_label_draw;
+  art->poll = fabric_native_activity_poll;
+  BLI_addhead(&st->regiontypes, art);
+
+  art = MEM_new_zeroed<ARegionType>("Fabric work updates region");
+  art->regionid = RGN_TYPE_EXECUTE;
+  art->prefsizex = 302;
+  art->prefsizey = 82;
+  art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D;
+  art->init = fabric_thoughts_region_init;
+  art->draw = fabric_thoughts_region_draw;
+  art->poll = fabric_native_activity_poll;
   BLI_addhead(&st->regiontypes, art);
 
   /* regions: header */

@@ -1,0 +1,975 @@
+/* The redesigned shell, chat timeline and conversation list. Loaded after
+   style.css and written as overrides of it, so the editor, rig and animation
+   rules there stay as they are. Everything is derived from the five theme
+   variables the paper colours set (--paper, --secondary, --accent, --ink,
+   --muted), so every paper colour and both appearances still work.
+
+   Type scale: 11 (labels, meta) · 12 (controls, secondary) · 13 (chat body)
+   · 15 (page headings). Weights: 400 body, 500 controls, 600 titles.
+   Spacing: 4 · 8 · 12 · 16 · 24. Radius: 0 for controls and cards.
+
+   Timeline items carry data-kind (ui/chat-timeline.js); a streamed briefing
+   or step that sets the same attribute on a .chat-turn gets the same look. */
+
+#fabric-review{
+  --paper:light-dark(#f5f4f0,#1a1b1e);
+  --secondary:light-dark(#e6e5df,#2c2e33);
+  --ink:light-dark(#1b1c1e,#ececea);
+  --muted:light-dark(#5d5e63,#9a9ba1);
+  --accent:light-dark(#2f3033,#e4e4e0);
+  --line:color-mix(in srgb,var(--ink) 9%,transparent);
+  --line-strong:color-mix(in srgb,var(--ink) 16%,transparent);
+  --surface:color-mix(in srgb,var(--secondary) 34%,var(--paper));
+  --raised:color-mix(in srgb,var(--secondary) 72%,var(--paper));
+  --faint:color-mix(in srgb,var(--muted) 72%,var(--paper));
+  --soft:color-mix(in srgb,var(--ink) 6%,transparent);
+  --selected:color-mix(in srgb,var(--ink) 9%,transparent);
+  /* States: one colour each, used for a dot, an icon or a rail, never a fill. */
+  --working:light-dark(#2f6fd0,#7fb0ff);
+  --needs:light-dark(#a86400,#f2b454);
+  --ok:light-dark(#2b7d4f,#74cf9a);
+  --bad:light-dark(#b23b30,#f08a7e);
+  --partial:light-dark(#8a6d1f,#d9c27a);
+  --focus:light-dark(#2f6fd0,#8fbaff);
+  --r1:0px;--r2:0px;
+  font:13px/1.5 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  background:var(--paper);
+  -webkit-font-smoothing:antialiased;
+}
+html,body{background:light-dark(#f5f4f0,#1a1b1e)}
+#fabric-review button{border-radius:var(--r1)}
+#fabric-review :is(button,summary,input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#fabric-review .prompt-input textarea:focus-visible{outline:none}
+#fabric-review :is(h1,h2){font-weight:600}
+
+/* ---- Title bar ---------------------------------------------------------- */
+#fabric-review .titlebar{height:28px;background:var(--paper);border-bottom:1px solid var(--line);padding:0 10px;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);position:relative;z-index:30}
+#fabric-review .wordmark{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--faint)}
+#fabric-review :is(.window-tools,.window-controls) button{width:26px;height:24px}
+/* File menu and Settings: the title bar's left, sized like its window buttons. */
+#fabric-review .window-tools{gap:2px}
+#fabric-review .app-menu-anchor{position:relative;display:flex}
+#fabric-review .window-tools .titlebar-menu-button{display:inline-flex;align-items:center;gap:3px;width:auto;height:24px;padding:0 5px 0 8px;
+  font-size:12px;font-weight:500;color:var(--muted)}
+#fabric-review .window-tools .titlebar-menu-button svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+#fabric-review .window-tools .titlebar-icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#fabric-review .window-tools>.app-menu-anchor>button:enabled:hover,
+#fabric-review .window-tools>.app-menu-anchor>button[aria-expanded=true]{background:var(--soft);color:var(--ink)}
+#fabric-review .app-menu{position:absolute;top:calc(100% + 3px);left:0;z-index:40;display:grid;min-width:200px;padding:4px;
+  border:1px solid var(--line-strong);border-radius:var(--r2);background:var(--paper);color:var(--ink);
+  box-shadow:0 6px 20px color-mix(in srgb,#000 22%,transparent);font-size:12.5px;text-align:left}
+#fabric-review .app-menu[hidden],#fabric-review .app-menu [hidden]{display:none}
+#fabric-review .window-tools .app-menu button{display:flex;align-items:center;width:100%;height:28px;padding:0 10px;color:var(--ink);font-size:12.5px;font-weight:400}
+#fabric-review .window-tools .app-menu button:enabled:hover,#fabric-review .window-tools .app-menu button:focus-visible{background:var(--soft);color:var(--ink)}
+#fabric-review .window-tools .app-menu button:focus-visible{outline-offset:-2px}
+#fabric-review .window-tools .app-menu button:disabled{color:var(--faint);opacity:1}
+#fabric-review .settings-popup{width:232px;gap:14px;padding:12px}
+#fabric-review .settings-popup fieldset{margin:0;padding:0;border:0;min-width:0}
+#fabric-review .settings-popup legend{padding:0 0 6px;font-size:11px;font-weight:600;color:var(--faint)}
+#fabric-review .settings-popup input{position:absolute;opacity:0;pointer-events:none}
+#fabric-review .settings-choice{display:flex;gap:2px;padding:2px;background:var(--soft);border-radius:var(--r2)}
+#fabric-review .settings-swatches{display:flex;flex-wrap:wrap;gap:6px}
+#fabric-review .settings-choice label{flex:1;display:grid;place-items:center;height:26px;border-radius:var(--r1);color:var(--muted);font-weight:500;cursor:pointer}
+#fabric-review .settings-choice label:has(input:checked){background:var(--raised);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+#fabric-review .settings-popup label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+#fabric-review .settings-swatches label{position:relative;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;cursor:pointer}
+#fabric-review .paper-swatch{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line-strong);
+  background:linear-gradient(135deg,var(--swatch,light-dark(#f5f4f0,#1a1b1e)) 50%,var(--swatch-ink,light-dark(#2f3033,#e4e4e0)) 50%)}
+#fabric-review .settings-swatches label:has(input:checked){box-shadow:0 0 0 1.5px var(--ink)}
+#fabric-review .window-tools .settings-popup .settings-link{height:28px;margin:-4px -8px -6px;width:calc(100% + 16px);padding:0 8px;color:var(--muted)}
+#fabric-review .window-tools .settings-popup .settings-link:enabled:hover{color:var(--ink)}
+#fabric-review{grid-template-rows:28px minmax(0,1fr)}
+
+/* ---- Shell: list | scene ------------------------------------------------ */
+#fabric-review .shell{display:grid;grid-template-columns:var(--sidebar-w,264px) 5px minmax(0,1fr);min-height:0}
+#fabric-review[data-sidebar-collapsed] .shell{grid-template-columns:0 0 minmax(0,1fr)}
+#fabric-review[data-sidebar-collapsed] :is(.sidebar,[data-splitter=sidebar]){display:none}
+#fabric-review:not([data-sidebar-collapsed]) [data-show-sidebar]{display:none}
+#fabric-review .splitter{position:relative;z-index:4;cursor:col-resize;background:transparent;touch-action:none;margin-inline:-2px;width:5px}
+#fabric-review .splitter::after{content:"";position:absolute;inset-block:0;left:2px;width:1px;background:var(--line)}
+#fabric-review .splitter:is(:hover,:focus-visible)::after,#fabric-review[data-resizing] .splitter:active::after{left:1px;width:3px;background:var(--focus)}
+#fabric-review .splitter:focus-visible{outline:none}
+#fabric-review[data-resizing]{cursor:col-resize;user-select:none}
+#fabric-review[data-resizing] :is(canvas,.transcript){pointer-events:none}
+#fabric-review .panel-toggle{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;color:var(--muted)}
+#fabric-review .panel-toggle:enabled:hover{color:var(--ink)}
+#fabric-review .panel-toggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3}
+
+/* ---- Conversation list -------------------------------------------------- */
+#fabric-review .sidebar{padding:10px 8px 8px;gap:8px;border-right:0;background:var(--surface)}
+#fabric-review .sidebar-head{display:flex;gap:6px;align-items:center}
+#fabric-review .new-conversation{
+  flex:1;display:flex;align-items:center;justify-content:center;gap:6px;margin:0;height:32px;padding:0 10px;
+  border:1px solid var(--line-strong);background:var(--raised);font-size:12px;font-weight:500;color:var(--ink)
+}
+#fabric-review .new-conversation svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#fabric-review .conversation-search{margin:0;height:30px;padding:0 9px;font-size:12px;border-radius:var(--r1);border-color:var(--line);background:color-mix(in srgb,var(--paper) 60%,transparent)}
+#fabric-review .conversation-search::placeholder{color:var(--faint)}
+#fabric-review .conversation-list{flex:1;margin-inline:-8px;padding-inline:8px}
+#fabric-review .conversation-list section+section{margin-top:14px}
+#fabric-review .conversation-section-heading{padding:0;margin-bottom:2px;border-radius:var(--r1)}
+#fabric-review .conversation-section-heading h2{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:none;color:var(--faint)}
+#fabric-review .conversation-list .conversation-section-heading [data-conversation-section]{padding:4px 50px 4px 8px}
+#fabric-review .conversation-list .conversation-project summary{min-height:30px;padding:6px 60px 6px 26px;font-size:12px;font-weight:600;border-radius:var(--r1)}
+#fabric-review .conversation-list .conversation-project summary::before{
+  content:"";position:absolute;left:8px;top:9px;width:12px;height:10px;border:1.3px solid var(--muted);border-radius:0;border-top-width:3px
+}
+#fabric-review .conversation-list .conversation-project details>button{margin-left:14px;width:calc(100% - 14px);border-left:0}
+#fabric-review .conversation-list .conversation-project details{position:relative}
+#fabric-review .conversation-list .conversation-project details[open]::after{content:"";position:absolute;left:13px;top:32px;bottom:6px;width:1px;background:var(--line)}
+#fabric-review .conversation-list button[data-conversation-scene]{
+  display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:10px;
+  width:100%;padding:6px 8px;border-radius:var(--r2);box-shadow:none;text-align:left;font-size:12px
+}
+#fabric-review .conversation-list button[data-conversation-scene]:enabled:hover{background:var(--soft)}
+#fabric-review .conversation-list button[data-conversation-scene][aria-current=true]{background:var(--selected);box-shadow:none}
+/* Group selection (conversation-selection.js): a tint of the focus colour,
+   unlike the open row's grey, so both read when they are the same row. */
+#fabric-review .conversation-list button[data-conversation-scene][data-selected]{
+  background:color-mix(in srgb,var(--focus) 17%,transparent);box-shadow:inset 3px 0 var(--focus)
+}
+#fabric-review .conversation-list button[data-conversation-scene][data-selected]:enabled:hover{background:color-mix(in srgb,var(--focus) 23%,transparent)}
+#fabric-review .conversation-list button[data-conversation-scene][data-selected][aria-current=true] .conversation-title{font-weight:600}
+#fabric-review .conversation-list button[data-conversation-scene]:focus-visible{outline-offset:-2px}
+#fabric-review .conversation-selection-bar{
+  container-type:inline-size;display:flex;align-items:center;min-height:30px;padding:2px 2px 2px 9px;border-radius:var(--r1);
+  background:color-mix(in srgb,var(--focus) 12%,var(--surface));border:1px solid color-mix(in srgb,var(--focus) 30%,transparent);font-size:12px
+}
+#fabric-review .conversation-selection-bar[hidden]{display:none}
+#fabric-review .conversation-selection-count{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;white-space:nowrap}
+#fabric-review .conversation-selection-bar button{
+  flex:none;width:auto;height:24px;padding:0 6px;border:0;border-radius:var(--r1);background:none;box-shadow:none;color:var(--ink);font-size:12px;white-space:nowrap
+}
+#fabric-review .conversation-selection-bar .narrow-label{display:none}
+@container (max-width:290px){
+  #fabric-review .conversation-selection-bar .wide-label{display:none}
+  #fabric-review .conversation-selection-bar .narrow-label{display:inline}
+}
+#fabric-review .conversation-selection-bar button:enabled:hover{background:var(--soft)}
+#fabric-review .conversation-selection-bar button:disabled{color:var(--faint)}
+#fabric-review .conversation-selection-bar [data-selection-clear]{display:grid;place-items:center;width:24px;padding:0;color:var(--muted)}
+#fabric-review .conversation-selection-bar [data-selection-clear] svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#fabric-review .conversation-delete-names{margin:0 0 10px;padding-left:18px;max-height:9em;overflow:auto;overflow-wrap:anywhere}
+#fabric-review .conversation-delete-more{list-style:none;margin-left:-18px;color:var(--muted)}
+#fabric-review .conversation-delete .conversation-delete-kept{color:var(--needs)}
+#fabric-review .conversation-thumb{
+  position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r1);overflow:visible;
+  background:var(--raised);color:var(--faint);font-size:13px;font-weight:600
+}
+#fabric-review .conversation-thumb img{width:100%;height:100%;object-fit:cover;border-radius:var(--r1);display:block}
+/* The state at a glance: a dot on the picture's corner. */
+#fabric-review .conversation-thumb::after{
+  content:"";position:absolute;right:-3px;bottom:-3px;width:9px;height:9px;border-radius:50%;
+  border:2px solid var(--surface);background:transparent;display:none
+}
+#fabric-review [data-conversation-scene]:is([data-state=working],[data-state=needs-you],[data-state=failed],[data-state=partial]) .conversation-thumb::after{display:block}
+#fabric-review [data-state=working] .conversation-thumb::after{background:var(--working)}
+#fabric-review [data-state=needs-you] .conversation-thumb::after{background:var(--needs)}
+#fabric-review [data-state=failed] .conversation-thumb::after{background:var(--bad)}
+#fabric-review [data-state=partial] .conversation-thumb::after{background:var(--partial)}
+#fabric-review .conversation-label{display:grid;gap:1px;min-width:0}
+#fabric-review .conversation-title{font-size:12.5px;font-weight:500;color:var(--ink);line-height:1.35}
+#fabric-review .conversation-label small{font-size:11px;color:var(--faint);line-height:1.35}
+#fabric-review .conversation-meta{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
+#fabric-review .conversation-meta .conversation-state+.conversation-when:not(:empty)::before{content:"·";margin-right:5px}
+#fabric-review [data-state=working] .conversation-state{color:var(--working)}
+#fabric-review [data-state=needs-you] .conversation-state{color:var(--needs);font-weight:600}
+#fabric-review [data-state=failed] .conversation-state{color:var(--bad)}
+#fabric-review [data-state=partial] .conversation-state{color:var(--partial)}
+#fabric-review .conversation-running{display:inline-flex;align-items:center;gap:5px;margin:0;padding:0;font-size:11px;color:var(--working)}
+#fabric-review .conversation-running .running-spinner{display:none}
+#fabric-review .conversation-running::before{content:"·";color:var(--faint)}
+#fabric-review .conversation-snippet{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fabric-review .conversation-empty{padding:4px 8px;font-size:11px;color:var(--faint)}
+
+#fabric-review .navigation-rail{
+  display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:8px 0 0;background:none;border:0;border-top:1px solid var(--line)
+}
+#fabric-review .navigation-rail button{
+  display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:30px;padding:0 8px;
+  color:var(--muted);font-size:12px;border-radius:var(--r1);box-shadow:none
+}
+#fabric-review .navigation-rail svg{width:15px;height:15px;stroke-width:1.5;flex:none}
+#fabric-review .navigation-rail button:is(:hover,[aria-current=page]){background:var(--soft);color:var(--ink);box-shadow:none}
+#fabric-review .navigation-rail button[aria-current=page]{background:var(--selected);font-weight:500}
+/* The first entry is the way back; in the scene it has nothing to do. */
+#fabric-review .navigation-rail [data-page=scene][aria-current=page]{display:none}
+#fabric-review .navigation-rail [data-page=scene]{color:var(--ink);font-weight:500}
+#fabric-review .sidebar-foot{
+  display:flex;flex-wrap:wrap;gap:0 8px;margin:0;padding:8px 8px 2px;border-top:1px solid var(--line);font-size:11px;color:var(--faint);line-height:1.5
+}
+#fabric-review .sidebar-foot strong{font-weight:500;color:var(--muted);flex-basis:100%}
+#fabric-review .sidebar-foot small{font-size:11px}
+
+/* ---- Top bar and viewer toolbar ---------------------------------------- */
+#fabric-review .workspace{grid-template-rows:28px minmax(0,1fr)}
+/* One row: list toggle, title, the viewer tabs, then history, mode, Blender and the chat toggle.
+   The title gives way first (ellipsis), then the tab labels shorten. */
+#fabric-review .content-topbar{padding:0 6px 0 10px;gap:8px;font-size:13px;justify-content:flex-start;border-bottom:1px solid var(--line);container-type:inline-size;min-width:0}
+#fabric-review .content-topbar [data-title]{flex:0 1 auto;min-width:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:-.005em}
+#fabric-review .content-topbar .viewer-tabs{flex:none;margin-left:8px;padding:1px;gap:1px;border-radius:var(--r1)}
+#fabric-review .content-topbar .viewer-tabs button{height:22px;padding:0 9px;font-size:12px;border-radius:0}
+/* Blender-like density: 28 px bars, 24 px buttons, 14 px icons. */
+#fabric-review .content-topbar .panel-toggle svg,#fabric-review .content-topbar .history-actions svg{width:14px;height:14px}
+#fabric-review .file-actions{flex:none;flex-wrap:nowrap;gap:4px;margin-left:auto;font-size:12px}
+#fabric-review .file-actions .viewer-actions{margin-left:0;gap:4px;padding-right:6px;margin-right:2px;border-right:1px solid var(--line)}
+#fabric-review .content-topbar :is([data-scene-tabs],[data-file-actions],[data-viewer-actions],[data-open-blender],.moves-status)[hidden]{display:none}
+#fabric-review .content-topbar .panel-toggle{width:26px;height:24px}
+#fabric-review .content-topbar [data-edit-mode]{height:24px;padding:0 8px;color:var(--muted);font-size:12px;font-weight:500}
+#fabric-review .content-topbar [data-edit-mode]:enabled:hover{color:var(--ink)}
+#fabric-review .content-topbar [data-edit-mode][aria-pressed=true]{color:var(--ink)}
+#fabric-review .bar-icon{position:relative;display:grid;place-items:center;flex:none;width:26px;height:24px;padding:0;color:var(--muted)}
+#fabric-review .bar-icon:enabled:hover{color:var(--ink)}
+#fabric-review .bar-icon svg{width:16px;height:16px}
+#fabric-review .open-blender .open-badge{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* Open in Blender: a dot while this scene is open there; a pulse while Blender opens. */
+#fabric-review .open-blender[data-in-blender]::after{content:"";position:absolute;right:3px;bottom:2px;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 1.5px var(--paper)}
+#fabric-review .open-blender[aria-busy=true] svg{animation:open-blender-pulse 1s ease-in-out infinite alternate}
+@keyframes open-blender-pulse{to{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#fabric-review .open-blender[aria-busy=true] svg{animation:none;opacity:.6}}
+@container (max-width:640px){
+  #fabric-review .content-topbar .viewer-tabs{margin-left:0}
+  #fabric-review .content-topbar .viewer-tabs button{font-size:0;padding:0 8px}
+  #fabric-review .content-topbar .viewer-tabs button::after{content:attr(data-short);font-size:12px}
+}
+@container (max-width:520px){
+  #fabric-review .content-topbar .moves-status{display:none}
+  #fabric-review .content-topbar [data-edit-mode]{padding:0 5px}
+}
+#fabric-review .scene-layout{grid-template-columns:minmax(0,1fr) 5px var(--chat-w,440px)}
+#fabric-review[data-chat-collapsed] .scene-layout{grid-template-columns:minmax(0,1fr)}
+#fabric-review[data-chat-collapsed] :is(.chat,[data-splitter=chat]){display:none}
+#fabric-review .viewer-tabs{gap:2px;padding:2px;background:var(--soft);border-radius:var(--r2)}
+#fabric-review .viewer-tabs button{height:26px;padding:0 10px;color:var(--muted);font-weight:500}
+#fabric-review .viewer-tabs button[aria-pressed=true]{background:var(--raised);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+#fabric-review .stage{border-block:1px solid var(--line)}
+#fabric-review .viewport-status{bottom:8px}
+#fabric-review .viewport-triangles{font-size:11px;color:var(--faint)}
+
+/* ---- Activity drawer: the technical detail, under the viewport ---------- */
+#fabric-review .activity-drawer{flex:none;display:flex;flex-direction:column;min-height:0;background:var(--paper)}
+#fabric-review .activity-bar{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 4px;font-size:12px;color:var(--muted)}
+/* Key hints on the left (key-hints.js), the Activity summary compact on the right. */
+#fabric-review .key-hints{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:14px;height:100%;padding-left:8px;overflow:hidden;white-space:nowrap;font-size:11px;color:var(--muted)}
+#fabric-review .key-hint{flex:none;display:inline-flex;align-items:center;gap:5px}
+#fabric-review .key-hint[hidden]{display:none}
+#fabric-review .key-hint-keys{display:inline-flex;align-items:center;gap:2px}
+#fabric-review .key-hints kbd{
+  display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border:1px solid var(--line-strong);border-bottom-width:1.5px;
+  border-radius:0;background:var(--surface);font-size:10px;font-weight:500;line-height:1;font-family:inherit;color:var(--ink)
+}
+#fabric-review .key-hints .key-or{color:var(--faint);font-size:10px;padding:0 1px}
+#fabric-review .key-hints .key-mouse{height:15px;width:auto;flex:none;fill:none;stroke:var(--muted);stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
+#fabric-review .key-hints .key-mouse .mouse-on{fill:var(--ink);stroke:var(--ink)}
+#fabric-review .key-hints .key-mouse .mouse-drag{stroke:var(--muted);stroke-width:1}
+#fabric-review .key-hint[data-on] .key-hint-label{color:var(--ink)}
+#fabric-review .key-hint[data-quiet]{color:var(--faint)}
+#fabric-review .key-hint[data-on] kbd{border-color:var(--focus);color:var(--focus)}
+#fabric-review .activity-bar .viewport-activity{
+  flex:0 1 auto;min-width:0;max-width:min(42%,360px);display:flex;align-items:center;gap:6px;width:auto;height:24px;padding:0 8px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;font-size:11px;color:var(--muted)
+}
+#fabric-review .activity-bar .viewport-activity .activity-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#fabric-review .activity-bar .viewport-activity [data-active-agent]{flex:none}
+#fabric-review .activity-bar .viewport-activity [data-active-action]:not(:empty)::before{content:"· ";color:var(--faint)}
+#fabric-review .activity-bar .viewport-activity:enabled:hover{background:var(--soft);color:var(--ink)}
+#fabric-review .activity-bar .step-chevron{flex:none;transform:rotate(90deg);transition:transform .12s}
+#fabric-review .activity-bar .viewport-activity[aria-expanded=true] .step-chevron{transform:rotate(180deg)}
+#fabric-review .activity-label,#fabric-review .activity-idle b{font-weight:600;color:var(--ink);font-size:11px;letter-spacing:.04em}
+#fabric-review .activity-bar [data-active-agent]{font-weight:500;color:var(--agent-color,var(--muted))}
+#fabric-review .activity-bar [data-active-action]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fabric-review .activity-bar .running-spinner{width:10px;height:10px;border-width:1.5px;flex:none}
+#fabric-review .activity-idle{flex:none;display:none;padding:0 8px;border-left:1px solid var(--line);font-size:11px;color:var(--faint)}
+#fabric-review .activity-bar .viewport-activity[hidden]+.activity-idle{display:block}
+#fabric-review .activity-bar :is(.viewport-draft-toggle,.activity-log){flex:none;height:24px;padding:0 8px;border:1px solid var(--line);background:none;font-size:11px;color:var(--muted);text-decoration:none}
+#fabric-review .activity-drawer .viewport-step-history{
+  width:auto;max-height:none;height:clamp(140px,26vh,280px);margin:0;padding:4px 14px 10px 30px;border:0;border-top:1px solid var(--line);
+  background:var(--surface);font:11.5px/1.55 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--muted);user-select:text
+}
+#fabric-review .activity-drawer .viewport-step-history li{grid-template-columns:52px 1fr;gap:10px;padding:4px 0}
+#fabric-review .activity-drawer .viewport-step-history li+li{border-top:1px solid var(--line)}
+#fabric-review .activity-drawer .viewport-step-history time{color:var(--faint)}
+
+/* ---- Chat panel --------------------------------------------------------- */
+#fabric-review .chat{border-left:0;padding:0;background:var(--surface)}
+#fabric-review .chat-header{
+  display:flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-bottom:1px solid var(--line);
+  font-size:12px;letter-spacing:0;text-transform:none;color:var(--muted)
+}
+#fabric-review .run-state{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
+#fabric-review .state-dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+#fabric-review .chat[data-state=idle] .run-state{color:var(--faint);font-weight:500}
+#fabric-review .chat[data-state=idle] [data-run-state]:empty::after{content:"Ready"}
+#fabric-review .chat[data-state=working] .state-dot{background:var(--working);animation:fabric-pulse 1.4s ease-in-out infinite}
+#fabric-review .chat[data-state=needs-you] .state-dot{background:var(--needs)}
+#fabric-review .chat[data-state=needs-you] .run-state{color:var(--needs)}
+#fabric-review .chat[data-state=done] .state-dot{background:var(--ok)}
+#fabric-review .chat[data-state=failed] .state-dot{background:var(--bad)}
+#fabric-review .chat[data-state=partial] .state-dot{background:var(--partial)}
+#fabric-review .chat[data-state=needs-you] [data-run-time]{display:none}
+@keyframes fabric-pulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#fabric-review .state-dot{animation:none!important}}
+#fabric-review .chat-header time{font-size:12px;color:var(--muted)}
+#fabric-review .paid-generations{margin-left:auto;font-size:11px;color:var(--faint)}
+#fabric-review .chat-header{position:relative}
+#fabric-review .usage-figure{font-size:11px;color:var(--faint);cursor:default;border-radius:0}
+#fabric-review .paid-generations:not([hidden])+.usage-figure{margin-left:0}
+#fabric-review .paid-generations[hidden]+.usage-figure{margin-left:auto}
+#fabric-review .usage-popover{position:absolute;top:100%;right:10px;z-index:20;min-width:200px;max-width:320px;padding:8px 10px;border:1px solid var(--line);border-radius:0;background:var(--surface);color:var(--ink);font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+#fabric-review .usage-popover div+div{margin-top:2px}
+#fabric-review .usage-popover .usage-head{color:var(--muted);font-size:11px;margin-bottom:4px}
+#fabric-review .usage-popover .usage-line{display:flex;justify-content:space-between;gap:16px}
+.usage-table{width:100%;border-collapse:collapse;font-size:12px}
+.usage-table th,.usage-table td{padding:4px 8px;text-align:left;border-bottom:1px solid var(--line)}
+.usage-table th button{all:unset;cursor:pointer;font-weight:600}
+.usage-table th button:focus-visible{outline:2px solid currentColor}
+.usage-table td:nth-child(n+2){font-variant-numeric:tabular-nums}
+.usage-table .usage-none{color:var(--faint)}
+#fabric-review .chat>.blender-notice{margin:8px 14px 0}
+
+#fabric-review .transcript{padding:8px 14px 16px;user-select:text;scroll-padding-bottom:16px}
+#fabric-review .transcript>.hint{margin:24px 8px;font-size:13px;color:var(--faint);text-align:center}
+#fabric-review .transcript:focus-visible{outline-offset:-2px}
+
+/* Items. Text is selectable everywhere in the transcript. */
+#fabric-review .chat-turn{padding:0;margin:14px 0 0;white-space:normal;font-size:13px;line-height:1.55;user-select:text}
+#fabric-review .chat-turn-meta{align-items:center;gap:8px;min-height:18px;margin-bottom:2px;justify-content:flex-start}
+#fabric-review .chat-turn-meta>strong{display:inline;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:none;color:var(--muted)}
+#fabric-review .chat-turn-meta time{margin-left:auto;font-size:11px;color:var(--faint);opacity:0;transition:opacity .1s}
+#fabric-review .chat-turn:is(:hover,:focus-within) .chat-turn-meta time{opacity:1}
+#fabric-review .chat-markdown{color:var(--ink)}
+#fabric-review .chat-markdown :is(p,ul,ol,blockquote,.md-code,.md-table){margin:0 0 8px}
+#fabric-review .chat-markdown :is(ul,ol){padding-left:20px}
+
+/* The user's message: set apart as a block, so a run's start is easy to find. */
+#fabric-review .chat-turn[data-kind=user]{
+  margin-top:24px;padding:10px 12px;border-radius:var(--r2);background:var(--raised);border:1px solid var(--line)
+}
+#fabric-review .transcript>.chat-turn[data-kind=user]:first-child{margin-top:8px}
+#fabric-review .chat-turn[data-kind=user] .chat-turn-meta>strong{color:var(--ink)}
+#fabric-review .tl-note-state{font-size:11px;color:var(--faint)}
+#fabric-review .tl-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#fabric-review .tl-restore{
+  margin-left:auto;height:20px;padding:0 6px;font-size:11px;color:var(--muted);border:1px solid transparent;opacity:0;transition:opacity .1s
+}
+#fabric-review .chat-turn:is(:hover,:focus-within) .tl-restore,#fabric-review .tl-restore:focus-visible{opacity:1}
+#fabric-review .tl-restore:enabled:hover{border-color:var(--line-strong);color:var(--ink);background:none}
+#fabric-review .tl-restore+time,#fabric-review .chat-turn-meta:has(.tl-restore) time{margin-left:0}
+
+/* A button the user pressed, and the model-switch note: quiet lines. */
+#fabric-review .chat-turn[data-kind=trace]{display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--muted);font-size:12px}
+#fabric-review .chat-turn[data-kind=trace] .chat-turn-meta{display:none}
+#fabric-review .chat-turn[data-kind=trace] .chat-markdown{color:var(--muted)}
+#fabric-review .chat-turn[data-kind=trace]::before{content:"";width:12px;height:12px;flex:none;border-radius:50%;background:
+  no-repeat center/8px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='m1.5 4.2 1.7 1.7 3.3-3.6' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");border:1px solid var(--line-strong)}
+#fabric-review .chat-turn[data-kind=trace] .chat-markdown p{margin:0}
+#fabric-review .chat-switch{margin:14px 0 0;font-size:11px;letter-spacing:0;color:var(--faint);text-align:left;padding-left:20px}
+
+/* Fabric's words. The plan of a run reads at full strength; later updates
+   are lighter and fold away once the run has moved on. */
+#fabric-review .chat-turn[data-kind=briefing] .chat-turn-meta>strong::before,
+#fabric-review .chat-turn[data-kind=reply] .chat-turn-meta>strong::before,
+#fabric-review .chat-turn[data-kind=decision] .chat-turn-meta>strong::before{
+  content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:0;background:var(--muted);vertical-align:1px;transform:rotate(45deg)
+}
+#fabric-review .chat-turn[data-kind=notice]{display:flex;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
+#fabric-review .chat-turn[data-kind=notice] .chat-turn-meta{display:none}
+#fabric-review .chat-turn[data-kind=notice] .chat-markdown{color:var(--muted)}
+#fabric-review .chat-turn[data-kind=notice]::before{content:"";flex:none;width:3px;border-radius:0;background:var(--line-strong)}
+
+#fabric-review .tl-updates{margin:6px 0 0}
+#fabric-review .tl-updates>summary{
+  display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px 0 6px;border-radius:var(--r1);list-style:none;
+  font-size:11px;color:var(--muted);cursor:pointer;user-select:none
+}
+#fabric-review .tl-updates>summary::-webkit-details-marker{display:none}
+#fabric-review .tl-updates>summary::before{content:"";width:5px;height:5px;border-right:1.3px solid currentColor;border-bottom:1.3px solid currentColor;transform:rotate(-45deg);transition:transform .12s}
+#fabric-review .tl-updates[open]>summary::before{transform:rotate(45deg)}
+#fabric-review .tl-updates>summary:hover{background:var(--soft);color:var(--ink)}
+#fabric-review .tl-updates-list{margin:2px 0 4px 8px;padding-left:12px;border-left:1px solid var(--line-strong)}
+#fabric-review .tl-updates-list .chat-turn{margin-top:8px;font-size:12.5px}
+#fabric-review .tl-updates-list .chat-turn:first-child{margin-top:4px}
+#fabric-review .tl-updates-list .chat-markdown{color:var(--muted)}
+#fabric-review .tl-updates-list .chat-turn-meta{display:none}
+#fabric-review .tl-updates-list .chat-feedback{display:none}
+
+/* Step cards: one job each, updating in place. */
+#fabric-review .chat-turn.chat-cards{margin-top:10px}
+#fabric-review .progress-cards{gap:6px}
+#fabric-review .progress-card{
+  position:relative;align-items:center;gap:10px;padding:8px 10px 8px 8px;border:1px solid var(--line);border-radius:var(--r2);background:var(--paper)
+}
+#fabric-review .progress-card:is([data-state=done],[data-state=failed]){border-color:var(--line)}
+#fabric-review .progress-card:is([data-state=cancelled],[data-state=stopped]){opacity:1}
+#fabric-review .progress-card-thumb,#fabric-review .progress-card-image .progress-card-thumb{width:44px;height:44px;border-radius:var(--r1);background:var(--raised)}
+#fabric-review .progress-card:is([data-state=running],[data-state=queued],[data-state=warming]) .progress-card-thumb,
+#fabric-review .progress-card:is([data-state=running],[data-state=queued],[data-state=warming]).progress-card-image .progress-card-thumb{width:56px;height:56px}
+#fabric-review .progress-card-thumb :is(.placeholder-label,.placeholder-detail,[class*=caption]){display:none}
+#fabric-review .progress-card-body{gap:3px}
+#fabric-review .progress-card-title{font-size:13px;font-weight:600;color:var(--ink)}
+#fabric-review .progress-card-time,#fabric-review .progress-card-eta{font-size:11px;color:var(--muted)}
+#fabric-review .progress-card-stage{font-size:12px;color:var(--muted)}
+#fabric-review .progress-card-state{align-items:center}
+#fabric-review .progress-card-stage::before{
+  content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--faint);vertical-align:1px
+}
+#fabric-review .progress-card[data-state=done] .progress-card-stage::before{background:var(--ok)}
+#fabric-review .progress-card[data-state=failed] .progress-card-stage::before{background:var(--bad)}
+#fabric-review .progress-card[data-state=failed] .progress-card-stage{color:var(--bad)}
+#fabric-review .progress-card:is([data-state=running],[data-state=warming]) .progress-card-stage::before{background:var(--working);animation:fabric-pulse 1.4s ease-in-out infinite}
+#fabric-review .progress-card-bar{height:3px;margin-top:3px;background:var(--soft);accent-color:var(--working)}
+#fabric-review .progress-card-bar::-webkit-progress-value{background:var(--working)}
+#fabric-review .progress-card-error{font-size:12px;color:var(--muted)}
+#fabric-review .progress-card-actions button{height:22px;padding:0 8px;font-size:11px;border:1px solid var(--line-strong)}
+#fabric-review .progress-batch-line{font-size:12px;color:var(--muted);margin-bottom:6px}
+#fabric-review .progress-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+#fabric-review .progress-grid .progress-card{flex-direction:row}
+#fabric-review .progress-grid .progress-card-thumb{width:32px;height:32px;aspect-ratio:auto}
+
+/* Check images: one strip for a run; a thumbnail opens large. */
+#fabric-review .tl-strip{display:flex;align-items:center;gap:8px;margin:10px 0 0;min-width:0}
+#fabric-review .tl-strip-label{flex:none;font-size:11px;color:var(--muted)}
+#fabric-review .tl-strip-thumbs{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+#fabric-review .tl-strip-more{height:24px;padding:0 8px;font-size:11px;color:var(--muted);border:1px solid var(--line)}
+#fabric-review .tl-thumb{display:block;flex:none;width:44px;height:44px;padding:0;border-radius:var(--r1);overflow:hidden;border:1px solid var(--line);background:var(--raised);cursor:zoom-in}
+#fabric-review .tl-thumb:enabled:hover{border-color:var(--line-strong);background:var(--raised)}
+#fabric-review .tl-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+#fabric-review .tl-attachments .tl-thumb{width:56px;height:56px}
+#fabric-review .chat-image{max-height:260px;margin-top:8px;border-radius:var(--r2);border-color:var(--line);cursor:zoom-in}
+#fabric-review .chat-image-actions{gap:6px;margin-top:8px}
+#fabric-review .chat-image-actions button{height:24px;padding:0 8px;font-size:11px;border-color:var(--line-strong);color:var(--muted)}
+#fabric-review .chat-image-actions button:enabled:hover{color:var(--ink)}
+
+#fabric-review dialog.tl-lightbox{
+  width:min(92vw,1100px);max-width:none;max-height:92vh;padding:0;border:1px solid var(--line-strong);border-radius:0;background:var(--paper);color:var(--ink);overflow:hidden
+}
+#fabric-review dialog.tl-lightbox::backdrop{background:#000b}
+#fabric-review .tl-lightbox header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line)}
+#fabric-review .tl-lightbox-caption{font-size:12px;color:var(--muted)}
+#fabric-review .tl-lightbox-close{height:26px;padding:0 10px;border:1px solid var(--line-strong);font-size:12px}
+#fabric-review .tl-lightbox-stage{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;background:var(--surface)}
+#fabric-review .tl-lightbox-stage img{display:block;max-width:100%;max-height:calc(92vh - 60px);margin:auto;object-fit:contain;grid-column:2}
+#fabric-review .tl-lightbox-nav{height:100%;font-size:22px;text-align:center;color:var(--muted);border-radius:0}
+#fabric-review .tl-lightbox-caption{flex:1;min-width:0}
+#fabric-review .tl-lightbox-actions{display:flex;gap:6px}
+#fabric-review .tl-lightbox-actions:empty{display:none}
+#fabric-review .tl-lightbox-actions button{height:26px;padding:0 10px;border:1px solid var(--line-strong);font-size:12px;color:var(--muted)}
+#fabric-review .tl-lightbox-actions button:enabled:hover{color:var(--ink)}
+#fabric-review .tl-lightbox-note{margin:0;padding:6px 14px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+#fabric-review .tl-lightbox-note[hidden]{display:none}
+/* A card's picture opens full size. */
+#fabric-review .progress-card-thumb[data-card-picture]{cursor:zoom-in}
+#fabric-review .progress-card-thumb[data-card-picture]:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
+
+/* The card that closes a run, and the card for a problem. */
+#fabric-review .chat-turn:is([data-kind=result],[data-kind=problem]){margin-top:14px}
+#fabric-review .chat-turn:is([data-kind=result],[data-kind=problem]) .chat-turn-meta{display:none}
+#fabric-review .tl-card{
+  position:relative;padding:12px 14px 12px 16px;border:1px solid var(--line-strong);border-radius:var(--r2);background:var(--paper);overflow:hidden
+}
+#fabric-review .tl-card::before{content:"";position:absolute;inset-block:0;left:0;width:3px;background:var(--ok)}
+#fabric-review .tl-card[data-outcome=partial]::before{background:var(--partial)}
+#fabric-review .tl-card[data-outcome=stopped]::before{background:var(--faint)}
+#fabric-review .tl-card:is([data-outcome=failed],[data-outcome=agent_stopped])::before{background:var(--bad)}
+#fabric-review .tl-card-head{display:flex;align-items:center;gap:8px}
+#fabric-review .tl-icon{flex:none;width:16px;height:16px;padding:2px;border-radius:50%;fill:none;stroke:var(--paper);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;background:var(--ok)}
+#fabric-review [data-outcome=partial] .tl-icon{background:var(--partial)}
+#fabric-review [data-outcome=stopped] .tl-icon{background:var(--faint)}
+#fabric-review :is([data-outcome=failed],[data-outcome=agent_stopped]) .tl-icon{background:var(--bad)}
+#fabric-review .tl-card-title{font-size:14px;font-weight:600;letter-spacing:-.005em}
+#fabric-review .tl-card-cost{margin-left:auto;font-size:11px;color:var(--faint)}
+#fabric-review .tl-card-words{margin:8px 0 0;font-size:13px;line-height:1.55}
+#fabric-review .tl-card-safe{margin:6px 0 0;font-size:12px;color:var(--muted)}
+#fabric-review .tl-card-facts{margin:10px 0 0;padding:8px 0 0;list-style:none;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+#fabric-review .tl-card-facts li+li{margin-top:2px}
+#fabric-review .tl-compare{display:flex;gap:8px;margin-top:10px}
+#fabric-review .tl-compare figure{margin:0;flex:1;min-width:0;max-width:180px}
+#fabric-review .tl-compare .tl-thumb{width:100%;height:auto;aspect-ratio:4/3}
+#fabric-review .tl-compare figcaption{margin-top:3px;font-size:11px;color:var(--faint)}
+#fabric-review .tl-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
+#fabric-review :is(.tl-card-actions,.tl-decision) button:not(.tl-link,.tl-option,.tl-thumb){
+  height:28px;padding:0 12px;border:1px solid var(--line-strong);font-size:12px;font-weight:500;text-align:center
+}
+#fabric-review button.tl-primary,#fabric-review .tl-decision .reference-review-actions>button:first-child{
+  background:var(--accent);border-color:var(--accent);color:var(--paper)
+}
+#fabric-review button.tl-primary:enabled:hover,#fabric-review .tl-decision .reference-review-actions>button:first-child:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,var(--paper))}
+#fabric-review button.tl-link{margin-left:auto;padding:0 4px;height:24px;font-size:11px;color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+#fabric-review .tl-card-settled{font-size:12px;color:var(--muted)}
+
+/* A decision in the timeline: marked, and answered in the dock below. */
+#fabric-review .chat-turn[data-kind=decision]{padding:10px 12px;border-radius:var(--r2);border:1px solid color-mix(in srgb,var(--needs) 45%,var(--line));background:color-mix(in srgb,var(--needs) 5%,var(--paper))}
+#fabric-review .tl-flag{font-size:11px;font-weight:600;color:var(--needs)}
+#fabric-review .tl-flag::before{content:"·";margin-right:8px;color:var(--faint)}
+
+/* The live line while a run works: one line, updating in place. */
+#fabric-review .chat-turn.chat-pending{
+  position:sticky;bottom:0;z-index:2;margin:14px -14px -16px;padding:8px 14px;border-top:1px solid var(--line);background:var(--surface)
+}
+#fabric-review .chat-pending .chat-turn-meta{display:none}
+#fabric-review .chat-pending-line{gap:8px;font-size:12px;color:var(--ink)}
+#fabric-review .chat-pending-line .running-spinner{width:12px;height:12px;border-color:color-mix(in srgb,var(--working) 25%,transparent);border-top-color:var(--working)}
+#fabric-review .chat-pending-step{font-weight:500}
+#fabric-review .chat-pending-time{font-size:12px;color:var(--muted)}
+#fabric-review .transcript>.reference-pending-actions{margin:8px 0 0}
+
+/* The dock: what waits for the user, the newest item in the transcript. */
+#fabric-review .decision-dock{display:flex;flex-direction:column;gap:8px;margin:12px 0 4px}
+#fabric-review .decision-dock[data-empty]{display:none}
+#fabric-review .tl-decision{
+  padding:12px 14px;border:1px solid var(--needs);border-radius:var(--r2);background:color-mix(in srgb,var(--needs) 8%,var(--paper));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--needs) 14%,transparent)
+}
+#fabric-review .tl-decision-head{display:flex;align-items:center;gap:8px;font-size:13px}
+#fabric-review .tl-decision-head .tl-icon{background:var(--needs)}
+#fabric-review .tl-decision-detail{margin:2px 0 0 24px;font-size:12px;color:var(--muted)}
+#fabric-review .tl-decision-pictures{display:flex;gap:6px;margin:10px 0 0 24px}
+#fabric-review .tl-decision-pictures .tl-thumb{width:72px;height:72px}
+#fabric-review .tl-options{display:grid;gap:4px;margin:10px 0 0}
+#fabric-review .tl-option{display:flex;align-items:baseline;gap:10px;width:100%;padding:7px 10px;border:1px solid var(--line-strong);background:var(--paper);font-size:13px;line-height:1.4}
+#fabric-review .tl-option:enabled:hover{border-color:var(--needs);background:var(--paper)}
+#fabric-review .tl-option-number{flex:none;width:16px;font-size:11px;font-weight:600;color:var(--needs)}
+#fabric-review .tl-decision .reference-review-actions{flex-wrap:wrap;margin:10px 0 0 24px;gap:6px}
+#fabric-review .tl-decision .reference-review-actions button{display:inline-flex;width:auto;gap:6px;background:var(--paper);border-radius:var(--r1)}
+#fabric-review .tl-decision .reference-review-actions button[aria-label]::after{content:attr(aria-label)}
+#fabric-review .tl-decision .reference-review-actions svg{width:13px;height:13px}
+#fabric-review .tl-decision .reference-review-actions>button:first-child[aria-label]::after{content:"Use this reference"}
+#fabric-review .reference-choice{margin:0 14px 8px;padding:0;gap:6px}
+#fabric-review .reference-choice button{width:auto;height:28px;padding:0 10px;gap:6px;display:inline-flex;border-radius:var(--r1);border-color:var(--line-strong)}
+#fabric-review .reference-choice button[aria-label]::after{content:attr(aria-label);font-size:12px}
+
+/* ---- Composer ----------------------------------------------------------- */
+#fabric-review .composer{
+  flex:none;margin:0 14px 14px;border:1px solid var(--line-strong);border-radius:0;background:var(--paper);overflow:visible;max-height:60%
+}
+#fabric-review .composer:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 18%,transparent)}
+#fabric-review .prompt-input :is(textarea,.prompt-highlight){font-size:13px;line-height:1.5;padding:10px 12px 4px}
+#fabric-review .composer textarea{min-height:44px}
+#fabric-review .composer :is(.mention-hint,[data-context],[data-work-status],.board-context){margin-inline:12px;font-size:11px}
+/* While a run works the line above the footer repeats the live line. */
+#fabric-review .chat[data-state=working] .composer [data-work-status]{display:none}
+#fabric-review .composer-footer{gap:4px;padding:6px;font-size:12px;flex-wrap:nowrap}
+#fabric-review .composer-spacer{flex:1}
+#fabric-review .composer-footer :is([data-attach],.conversation-agent){height:28px;padding:0 8px;gap:6px;font-size:12px;color:var(--muted);border:1px solid transparent;background:none}
+#fabric-review .composer-footer [data-attach]{display:inline-flex;align-items:center;font-size:0;gap:0;width:28px;justify-content:center;padding:0}
+#fabric-review .composer-footer [data-attach] svg{width:15px;height:15px}
+#fabric-review .composer-footer .conversation-agent{max-width:16em;border-color:var(--line);font-size:12px}
+#fabric-review .composer-footer :is([data-attach],.conversation-agent):enabled:hover{color:var(--ink);background:var(--soft)}
+#fabric-review .composer-footer .primary{margin-left:0;width:32px;min-width:32px;height:28px;border-radius:var(--r1);background:var(--accent);color:var(--paper);display:grid;place-items:center;padding:0}
+#fabric-review .composer-footer .primary:disabled{background:var(--soft);color:var(--faint);opacity:1}
+#fabric-review .composer-footer .primary:has([data-send-label]:not([hidden])){width:auto;padding:0 10px;display:inline-flex;gap:6px;font-weight:500}
+#fabric-review .composer-footer .secondary{height:28px;padding:0 10px;border:1px solid var(--line-strong);font-size:12px}
+#fabric-review .stop-button{
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 10px;border:1px solid color-mix(in srgb,var(--bad) 60%,transparent);
+  color:var(--bad);font-size:12px;font-weight:600;background:color-mix(in srgb,var(--bad) 8%,transparent)
+}
+#fabric-review .stop-button svg{width:12px;height:12px;fill:currentColor;stroke:none}
+#fabric-review .stop-button:enabled:hover{background:color-mix(in srgb,var(--bad) 16%,transparent)}
+#fabric-review .stop-button:disabled{opacity:.6}
+
+/* ---- Settings, Agents, Diagnostics ------------------------------------- */
+#fabric-review .settings{padding:28px 32px 48px;overflow:auto}
+#fabric-review .settings>*{max-width:680px}
+#fabric-review .settings.diagnostics>*{max-width:none}
+#fabric-review .settings h1{font-size:20px;font-weight:600;letter-spacing:-.01em;margin-bottom:20px}
+#fabric-review .settings .hint{font-size:12px;line-height:1.5;color:var(--muted)}
+#fabric-review .config-group{padding:20px;margin-bottom:12px;border:1px solid var(--line);border-radius:0;background:var(--surface)}
+#fabric-review .config-group+.config-group{border-top:1px solid var(--line);padding-top:20px}
+#fabric-review .config-group h2{margin-bottom:12px;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--muted)}
+#fabric-review .config-group label{display:grid;gap:6px;margin-top:12px;font-size:12px;font-weight:500;color:var(--ink)}
+#fabric-review .config-group h2+label{margin-top:0}
+#fabric-review .config-group .hint{margin:6px 0 0}
+#fabric-review .config-group :is(input,.paper-select,select){height:32px;padding:0 10px;font-size:13px;font-weight:400;border-radius:var(--r1);border-color:var(--line-strong);background:var(--paper)}
+#fabric-review .config-actions button,#fabric-review .diagnostics-header button,#fabric-review .agents-toolbar button{height:30px;padding:0 12px;border:1px solid var(--line-strong);font-size:12px;font-weight:500}
+#fabric-review .config-actions button.primary,#fabric-review .agents-toolbar button.primary{background:var(--accent);border-color:var(--accent);color:var(--paper)}
+#fabric-review .config-about summary{font-size:11px;font-weight:600;letter-spacing:.06em}
+#fabric-review .diagnostics-header div{display:flex;gap:6px}
+#fabric-review [data-log-output]{border-radius:var(--r2);border-color:var(--line);background:var(--surface);font:12px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace;padding:12px}
+
+/* ---- Narrow windows: the list opens over the scene, the chat keeps a
+        readable width, and the toolbar wraps before it clips. ------------- */
+#fabric-review[data-narrow] .shell{grid-template-columns:0 0 minmax(0,1fr)}
+#fabric-review[data-narrow]:not([data-sidebar-collapsed]) .sidebar{
+  display:flex;position:absolute;z-index:20;top:28px;bottom:0;left:0;width:min(300px,86vw);border-right:1px solid var(--line-strong);box-shadow:8px 0 24px #0005
+}
+#fabric-review[data-narrow] [data-splitter=sidebar]{display:none}
+#fabric-review[data-narrow] [data-show-sidebar]{display:grid}
+#fabric-review[data-narrow] .scene-layout{grid-template-columns:minmax(0,1fr) 5px min(var(--chat-w,440px),46vw)}
+#fabric-review[data-narrow][data-chat-collapsed] .scene-layout{grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){
+  #fabric-review .workspace{grid-template-rows:28px minmax(0,1fr)}
+  #fabric-review[data-narrow] .scene-layout,#fabric-review .scene-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,38%) 0 minmax(0,1fr)}
+  #fabric-review [data-splitter=chat]{display:none}
+  #fabric-review .chat{border-top:1px solid var(--line)}
+  #fabric-review .settings{padding:20px 16px 32px}
+}
+
+/* ---- Later additions ---------------------------------------------------- */
+#fabric-review .tl-file{display:inline-flex;align-items:center;height:24px;padding:0 8px;border:1px solid var(--line-strong);border-radius:var(--r1);font-size:11px;color:var(--muted)}
+/* A specialist's words while they are written: a muted working line. */
+#fabric-review .chat-stream[data-specialist] .chat-stream-text{color:var(--muted);font-size:12.5px}
+/* An object the words name: a quiet link in place; a click selects and frames it. */
+#fabric-review button.tl-object{display:inline;height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;
+  text-decoration:underline dotted;text-decoration-color:var(--muted);text-underline-offset:3px;cursor:pointer;vertical-align:baseline}
+#fabric-review button.tl-object:enabled:hover,#fabric-review button.tl-object:focus-visible{background:none;color:var(--ink);text-decoration-style:solid;text-decoration-color:var(--focus)}
+#fabric-review .build-version{flex-basis:100%;margin-top:4px;user-select:text;color:var(--faint)}
+#fabric-review .conversation-meta .conversation-state+.conversation-when:not(:empty)::before{margin-inline:1px 5px}
+#fabric-review .conversation-meta{gap:4px}
+#fabric-review .tl-work{margin:10px 0 0}
+#fabric-review .tl-work>summary{
+  display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r2);list-style:none;
+  font-size:12px;color:var(--muted);cursor:pointer;user-select:none
+}
+#fabric-review .tl-work>summary::-webkit-details-marker{display:none}
+#fabric-review .tl-work>summary::before{content:"";width:5px;height:5px;margin-right:2px;border-right:1.3px solid currentColor;border-bottom:1.3px solid currentColor;transform:rotate(-45deg);transition:transform .12s}
+#fabric-review .tl-work[open]>summary::before{transform:rotate(45deg)}
+#fabric-review .tl-work>summary:hover{background:var(--soft);color:var(--ink)}
+#fabric-review .tl-work-title{font-weight:500;color:var(--ink)}
+#fabric-review .tl-work-list{margin:4px 0 4px 14px;padding:0 0 4px 12px;border-left:1px solid var(--line-strong)}
+#fabric-review .tl-work-list .chat-turn[data-kind=briefing] .chat-turn-meta{display:none}
+#fabric-review .tl-work-list .chat-turn[data-kind=briefing] .chat-markdown{color:var(--muted);font-size:12.5px}
+#fabric-review .tl-work-list .chat-feedback{display:none}
+/* The work group's entries from the team: a hand-off is one working line;
+   a specialist's report shows its name and first lines, the rest on request. */
+#fabric-review .chat-turn[data-work-entry] .chat-markdown{color:var(--muted);font-size:12.5px}
+#fabric-review .chat-turn[data-work-entry=handoff] .chat-turn-meta{display:none}
+#fabric-review .chat-turn[data-work-entry=handoff] .chat-markdown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fabric-review .chat-turn[data-work-entry=handoff] .chat-markdown>*{display:inline;margin:0}
+#fabric-review .chat-turn[data-work-entry=report] .chat-turn-meta strong{font-size:11.5px;font-weight:500;color:var(--muted)}
+#fabric-review .chat-turn[data-work-entry=report][data-clamped] .chat-markdown{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#fabric-review .chat-turn[data-work-entry=report] .chat-markdown :is(p,ul,ol){margin:0 0 4px}
+#fabric-review button.tl-more{height:auto;padding:0;margin-top:2px;border:0;background:none;font-size:11px;color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+#fabric-review button.tl-more:enabled:hover{background:none;color:var(--ink)}
+#fabric-review .tl-answer-note{margin:6px 0 0;font-size:12px;color:var(--muted)}
+/* The activity log draws an agent's Markdown instead of showing its marks. */
+#fabric-review .viewport-step-history .activity-words{display:inline}
+#fabric-review .viewport-step-history .activity-words>:first-child{display:inline}
+#fabric-review .viewport-step-history .activity-words :is(p,ul,ol){margin:2px 0 0}
+#fabric-review .viewport-step-history .activity-words :is(ul,ol){padding-left:16px}
+#fabric-review .viewport-step-history .activity-words strong{color:inherit;font-weight:600}
+#fabric-review .viewport-step-history .activity-words li{display:list-item;padding:0;border:0}
+#fabric-review .viewport-step-history .activity-words[data-clamped]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+#fabric-review .viewport-step-history button.activity-more{display:block;height:auto;padding:0;margin-top:2px;border:0;background:none;font-size:10px;color:var(--muted);text-decoration:underline}
+#fabric-review .composer-footer .conversation-agent::before{content:"Model";margin-right:6px;color:var(--faint);font-size:11px}
+/* Ratings sit in the item's header row, so they add no height to it. */
+#fabric-review .chat-turn{position:relative}
+#fabric-review .chat-feedback:not(:has(.chat-feedback-panel,.chat-feedback-consent)){position:absolute;top:-3px;right:56px;margin:0}
+#fabric-review .chat-turn:is([data-kind=result],[data-kind=problem]) .chat-feedback:not(:has(.chat-feedback-panel,.chat-feedback-consent)){top:auto;bottom:10px;right:12px}
+#fabric-review .chat-turn:is([data-kind=result],[data-kind=problem]):has(.tl-link) .chat-feedback:not(:has(.chat-feedback-panel,.chat-feedback-consent)){right:92px}
+#fabric-review .chat-turn[data-kind=decision] .chat-feedback{display:none}
+#fabric-review .tl-card[data-outcome=restored]::before,#fabric-review [data-outcome=restored] .tl-icon{background:var(--faint)}
+/* The top bar already names the page. */
+#fabric-review .settings>h1,#fabric-review .settings :is(.agents-header,.diagnostics-header)>h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#fabric-review .settings :is(.agents-header,.diagnostics-header){display:flex;justify-content:flex-end;margin-bottom:12px}
+/* Explicit columns: a collapsed panel leaves the grid, the rest stay put. */
+#fabric-review .shell>.sidebar{grid-column:1}
+#fabric-review .shell>.splitter{grid-column:2}
+#fabric-review .shell>.workspace{grid-column:3}
+#fabric-review .scene-layout>.viewport-panel{grid-column:1}
+#fabric-review .scene-layout>.splitter{grid-column:2}
+#fabric-review .scene-layout>.chat{grid-column:3}
+@media(max-width:760px){
+  #fabric-review .scene-layout>.chat{grid-column:1;grid-row:3}
+  #fabric-review .scene-layout>.viewport-panel{grid-row:1}
+}
+
+/* ---- Reference approval: three answers, composer blocked until one is given */
+#fabric-review .composer[data-blocked]{opacity:.55;background:var(--soft);border-style:dashed}
+#fabric-review .composer[data-blocked]:focus-within{box-shadow:none;border-color:var(--line-strong)}
+#fabric-review .composer[data-blocked] textarea{cursor:not-allowed}
+#fabric-review .composer-blocked{margin:0;padding:10px 12px 0;font-size:12px;color:var(--needs);font-weight:500}
+#fabric-review .tl-decision[data-reference-decision] .tl-decision-pictures{margin:10px 0 12px 24px;display:flex;gap:8px;flex-wrap:wrap}
+#fabric-review .tl-decision[data-reference-decision] .tl-decision-pictures .tl-thumb{width:220px;height:220px}
+#fabric-review .tl-decision[data-reference-decision] .tl-decision-pictures:not([data-count="1"]) .tl-thumb{width:132px;height:132px}
+#fabric-review .tl-decision[data-reference-decision=discussing] .tl-decision-pictures .tl-thumb{width:72px;height:72px}
+#fabric-review .tl-decision .reference-review-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:24px}
+#fabric-review .tl-decision .reference-review-actions button{height:32px;padding:0 14px;border:1px solid var(--line-strong);border-radius:var(--r1);font-size:12.5px;font-weight:500;width:auto}
+#fabric-review .tl-decision .reference-review-actions button[data-reference-decision=approve]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+#fabric-review .tl-decision .reference-review-actions button[data-reference-decision=reject]{margin-left:auto;color:var(--muted)}
+#fabric-review .tl-decision .reference-review-actions button:disabled{opacity:.45}
+#fabric-review .tl-decision .tl-sketch-picks{margin:10px 0 12px 24px;display:flex;gap:10px;flex-wrap:wrap}
+#fabric-review .tl-sketch-pick{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+#fabric-review .tl-decision .tl-sketch-picks .tl-thumb{width:132px;height:132px}
+#fabric-review .tl-sketch-label{font-size:12px;color:var(--muted)}
+#fabric-review .tl-decision button.tl-sketch-use{height:30px;padding:0 12px;border:1px solid var(--ink);border-radius:var(--r1);background:var(--ink);color:var(--paper);font-size:12.5px;font-weight:500;width:auto}
+#fabric-review .tl-decision .tl-decision-sources{color:var(--ink)}
+/* The proposed picture is shown once, in the decision above the composer. */
+#fabric-review .chat-turn[data-pending-picture] :is(.chat-image,.tl-thumb,.chat-image-frame){display:none}
+#fabric-review .chat-turn[data-pending-picture] .chat-image-actions button{border:0;padding:0;height:auto;background:none;color:var(--muted);font-size:11.5px;text-decoration:underline;text-underline-offset:2px}
+#fabric-review .chat-turn[data-pending-picture] .chat-image-actions{gap:14px;margin-top:6px}
+#fabric-review .attachments .reference-chip-pending{display:inline-flex;align-items:center;gap:5px;max-width:100%;overflow-wrap:anywhere;font-size:10px;padding:2px 8px 2px 2px;border:1px dashed var(--needs);border-radius:var(--r1);color:var(--ink);cursor:default}
+
+/* ---- Menus: reasons and shortcuts ------------------------------------------ */
+#fabric-review .context-menu{max-width:min(340px,calc(100vw - 12px));overflow-y:auto}
+#fabric-review .context-menu button{display:flex;align-items:baseline;gap:14px;text-align:left}
+#fabric-review .context-menu button kbd{margin-left:auto;font:inherit;font-size:10.5px;color:var(--faint)}
+#fabric-review .context-menu button .menu-reason{margin-left:auto;font-size:10.5px;color:var(--faint);white-space:nowrap}
+#fabric-review .context-menu button kbd+.menu-reason{margin-left:0}
+#fabric-review .context-menu button:disabled{opacity:1;color:var(--faint)}
+/* Pointing at the model (pointing.js): the composer's pin button, the pins on
+   the surface, their chips in the composer and on the sent message. */
+#fabric-review .composer-footer .point-tool{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;color:var(--muted);border:1px solid transparent;background:none}
+#fabric-review .composer-footer .point-tool svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4}
+#fabric-review .composer-footer .point-tool:enabled:hover{color:var(--ink);background:var(--soft)}
+#fabric-review .composer-footer .point-tool[aria-pressed=true]{color:var(--paper);background:var(--accent);border-color:var(--accent)}
+#fabric-review .stage[data-point-mode] .rig-layer canvas{cursor:crosshair}
+#fabric-review .pin-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+#fabric-review .point-pin{position:absolute;transform:translate(-50%,-100%);pointer-events:auto;min-width:20px;height:20px;padding:0 5px;border-radius:10px 10px 10px 2px;
+  border:1.5px solid var(--paper);background:#e0532f;color:#fff;font:600 11px/17px system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35);cursor:pointer}
+#fabric-review .point-pin:hover{background:#b83c1d}
+#fabric-review .point-pin:hover::after{content:'×';margin-left:3px}
+#fabric-review .attachments .point-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px 0 3px;border:1px solid var(--line-strong);border-radius:var(--r1);font-size:11px;color:var(--ink);background:none}
+#fabric-review .point-chip-number{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:9px 9px 9px 2px;background:#e0532f;color:#fff;font-size:10px;font-weight:600}
+#fabric-review .tl-point{display:inline-flex;align-items:center;height:24px;padding:0 8px;border:1px solid var(--line-strong);border-radius:var(--r1);font-size:11px;color:var(--muted)}
+#fabric-review .tl-point::before{content:'';width:7px;height:7px;margin-right:6px;border-radius:4px 4px 4px 1px;background:#e0532f}
+/* The composer footer stays one tidy row at any panel width: labels never
+   break mid-word, the model picker gives way first (ellipsis), and in a
+   narrow panel the text labels drop to their icons. */
+#fabric-review .composer-footer{container-type:inline-size;min-width:0}
+#fabric-review .composer-footer>*{white-space:nowrap;flex-shrink:0}
+#fabric-review .composer-footer .conversation-agent{flex-shrink:1;min-width:0;display:inline-flex;align-items:center}
+#fabric-review .composer-footer .conversation-agent>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#fabric-review .composer-footer .conversation-agent::before{flex-shrink:0}
+@container (max-width:420px){
+  #fabric-review .composer-footer .conversation-agent::before{content:none}
+  #fabric-review .composer-footer .primary:has([data-send-label]:not([hidden])){width:32px;padding:0}
+  #fabric-review .composer-footer .primary [data-send-label]{display:none}
+}
+@container (max-width:340px){
+  #fabric-review .composer-footer .stop-button{font-size:0;gap:0;padding:0;width:28px;justify-content:center}
+}
+/* ---- Transforming the selected object (transform-gizmo.js) ---------------
+   The line under the model while a drag or a G/R/S key transform runs, and the
+   N panel of exact values, both quiet overlays in the theme's paper. */
+#fabric-review .transform-status{position:absolute;left:50%;bottom:36px;transform:translateX(-50%);max-width:calc(100% - 24px);margin:0;padding:3px 10px;
+  border:1px solid var(--line);border-radius:var(--r1);background:color-mix(in srgb,var(--paper) 90%,transparent);
+  font-size:11px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:3}
+#fabric-review .transform-panel{position:absolute;bottom:8px;right:8px;width:198px;display:grid;gap:6px;padding:8px;
+  border:1px solid var(--line);border-radius:var(--r2);background:color-mix(in srgb,var(--paper) 92%,transparent);font-size:11px;z-index:3}
+#fabric-review .transform-panel strong{font-size:11px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fabric-review .transform-panel fieldset{border:0;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#fabric-review .transform-panel legend{padding:0 0 2px;font-size:11px;font-weight:500;color:var(--muted)}
+#fabric-review .transform-panel label{display:flex;align-items:center;gap:3px;min-width:0}
+#fabric-review .transform-panel label span{flex:none;font-size:10px;color:var(--faint)}
+#fabric-review .transform-panel input{width:100%;min-width:0;height:22px;padding:0 4px;border:1px solid var(--line-strong);border-radius:var(--r1);
+  background:var(--surface);color:var(--ink);font:inherit;font-size:11px;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+#fabric-review .transform-panel input::-webkit-inner-spin-button{display:none}
+#fabric-review :is(.transform-panel,.transform-status)[hidden]{display:none}
+#fabric-review .transform-tools [data-transform-panel-toggle][hidden]{display:none}
+#fabric-review .agents-solo{display:flex;align-items:center;gap:8px;margin:4px 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r2);font-size:13px;color:var(--muted)}
+#fabric-review .agents-solo strong{color:var(--ink)}
+#fabric-review .hardware-specs{white-space:pre-line}
+#fabric-review .hardware-tier{font-size:13px;font-weight:600;color:var(--ink)}
+/* ---- The viewport's floating panels (app.js setupFloatingPanels) ---------
+   The top bar keeps the scene-wide items (tabs, undo/redo, Object/Edit mode).
+   Tools float in a vertical strip on the viewport's left edge, Blender style;
+   view options float in a small header at its top right, folding into a "⋯"
+   menu when the viewport is narrow. Their containers let pointer events
+   through, so orbiting works up to each control's own edge. */
+#fabric-review .viewport-toolstrip,#fabric-review .viewport-header{position:absolute;z-index:6;pointer-events:none;font-size:12px}
+#fabric-review .viewport-toolstrip>*,#fabric-review .viewport-header>*,#fabric-review .viewport-header-items>*{pointer-events:auto}
+#fabric-review .viewport-toolstrip{left:8px;top:8px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-height:calc(100% - 16px)}
+#fabric-review .viewport-toolstrip[hidden],#fabric-review .viewport-toolstrip .tool-group[hidden],
+#fabric-review .viewport-toolstrip .tool-group:not(:has(>:not([hidden],.tool-separator))),
+#fabric-review .viewport-toolstrip[data-editing] [data-object-tools],
+#fabric-review .viewport-toolstrip[data-editing] .transform-tools,
+#fabric-review .viewport-toolstrip[data-placing] [data-object-tools],
+#fabric-review .viewport-toolstrip[data-placing] .transform-tools{display:none}
+#fabric-review .viewport-toolstrip .tool-group{display:flex;flex-direction:column;align-items:center;gap:2px;padding:3px;
+  border:1px solid var(--line);border-radius:var(--r2);background:color-mix(in srgb,var(--paper) 92%,transparent);
+  box-shadow:0 1px 3px color-mix(in srgb,var(--ink) 10%,transparent)}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) button:not(.paper-select){display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:0;
+  border:0;border-radius:var(--r1);background:none;color:var(--muted)}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) button:not(.paper-select):enabled:hover{background:var(--soft);color:var(--ink)}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) button:is([aria-pressed=true],[data-picking-now]){background:var(--accent);color:var(--paper);box-shadow:none}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) button[aria-pressed=true]:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,var(--paper));color:var(--paper)}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) button:disabled{opacity:.4}
+#fabric-review :is(.viewport-toolstrip,.viewport-header) svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#fabric-review .viewport-toolstrip .tool-separator{width:16px;height:1px;margin:2px 0;background:var(--line-strong)}
+#fabric-review .viewport-toolstrip [data-transform-note]{max-width:40px;padding:0;font-size:10px;text-align:center;color:var(--muted);white-space:normal}
+#fabric-review .viewport-toolstrip [data-transform-panel-toggle][hidden]{display:none}
+#fabric-review .viewport-header{top:8px;right:8px;display:flex;align-items:flex-start;gap:6px;max-width:calc(100% - 64px)}
+#fabric-review .viewport-header-items{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:2px;padding:3px;pointer-events:auto;
+  border:1px solid var(--line);border-radius:var(--r2);background:color-mix(in srgb,var(--paper) 92%,transparent);
+  box-shadow:0 1px 3px color-mix(in srgb,var(--ink) 10%,transparent)}
+#fabric-review .viewport-header-items>:not(:last-child):not([hidden]){margin-right:2px}
+#fabric-review .viewport-header :is([hidden],button.header-overflow),#fabric-review :is(.viewport-toolstrip,.viewport-header) button[hidden]{display:none}
+#fabric-review .viewport-header button.paper-select{height:28px;border:0;background:none;color:var(--ink);font-size:12px}
+#fabric-review .viewport-header button.paper-select:enabled:hover{background:var(--soft)}
+#fabric-review .viewport-header :is(.pose-controls,.animation-status){display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+#fabric-review .viewport-header .pose-controls button:not(.paper-select){width:auto;padding:0 8px;color:var(--ink)}
+#fabric-review .viewport-header .axis-controls{position:static;display:flex;gap:0;padding:0;border:0;background:none}
+#fabric-review .viewport-header .axis-controls button{width:24px;font-size:11px;font-weight:600}
+#fabric-review .viewport-header [data-render-status]:empty,#fabric-review .viewport-header [data-animation-counter]:empty{display:none}
+/* Popovers: light intensity, render, proportional falloff. */
+#fabric-review .viewport-popover-anchor{position:relative;display:inline-flex}
+#fabric-review .viewport-popover{position:absolute;z-index:7;top:calc(100% + 6px);right:0;display:grid;gap:6px;min-width:180px;padding:8px;
+  border:1px solid var(--line);border-radius:var(--r2);background:var(--paper);color:var(--ink);
+  box-shadow:0 4px 14px color-mix(in srgb,var(--ink) 16%,transparent);font-size:12px;pointer-events:auto}
+#fabric-review .viewport-toolstrip .viewport-popover{top:0;right:auto;left:calc(100% + 8px)}
+#fabric-review .viewport-popover[hidden]{display:none}
+#fabric-review .viewport-popover .popover-row{display:flex;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap}
+#fabric-review .viewport-popover .popover-row>span{color:var(--muted)}
+#fabric-review .viewport-popover button.cycles-render,#fabric-review .viewport-popover button[data-render-animation]{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;height:28px;
+  padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--r1);background:var(--surface);color:var(--ink)}
+#fabric-review .viewport-popover button.cycles-render:enabled:hover,#fabric-review .viewport-popover button[data-render-animation]:enabled:hover{background:var(--raised)}
+#fabric-review .viewport-popover button.cycles-render svg{width:14px;height:14px}
+#fabric-review .viewport-popover button.cycles-render[hidden]{display:none}
+#fabric-review .viewport-popover .render-actions{display:grid;justify-self:stretch;gap:6px;padding-top:6px;border-top:1px solid var(--line)}
+#fabric-review .viewport-popover .render-actions[hidden]{display:none}
+#fabric-review :is(.viewport-popover,.viewport-header[data-compact]) button.paper-select{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left}
+#fabric-review .viewport-popover button.paper-select{border:1px solid var(--line-strong)}
+#fabric-review .viewport-popover .viewport-intensity input{width:120px}
+/* A narrow viewport folds the header into its "⋯" menu, a column under it. */
+#fabric-review .viewport-header[data-compact] .header-overflow{display:grid;background:color-mix(in srgb,var(--paper) 92%,transparent);border:1px solid var(--line);box-shadow:0 1px 3px color-mix(in srgb,var(--ink) 10%,transparent)}
+#fabric-review .viewport-header[data-compact] .header-overflow[aria-expanded=true]{background:var(--soft);color:var(--ink)}
+#fabric-review .viewport-header[data-compact]{flex-direction:column;align-items:flex-end}
+#fabric-review .viewport-header[data-compact]:not([data-open]) .viewport-header-items{display:none}
+#fabric-review .viewport-header[data-compact] .viewport-header-items{flex-direction:column;align-items:stretch;flex-wrap:nowrap;min-width:190px;max-height:calc(100vh - 120px);overflow:auto;padding:6px}
+#fabric-review .viewport-header[data-compact] .viewport-header-items>*{margin-right:0}
+#fabric-review .viewport-header[data-compact] .viewport-popover-anchor{flex-direction:column;align-items:stretch}
+#fabric-review .viewport-header[data-compact] .viewport-popover{position:static;margin-top:4px;box-shadow:none;min-width:0}
+#fabric-review .viewport-header[data-compact] .header-icon{width:100%;justify-content:start;grid-auto-flow:column;gap:8px;padding:0 6px}
+#fabric-review .viewport-header[data-compact] .header-icon::after{content:attr(aria-label);font-size:12px;color:inherit}
+#fabric-review .viewport-header[data-compact] .axis-controls{justify-content:space-between}
+/* Overlays that sat under the old corner controls move below the header. */
+#fabric-review .shape-keys{top:52px}
+#fabric-review .review-stack{top:52px}
+#fabric-review .animation-toolbar{right:auto;grid-template-columns:minmax(0,auto)}
+
+/* Viewport tool tips: the button's name (and shortcut) on hover or focus, at once and beside it. */
+#fabric-review .viewport-tip{position:fixed;z-index:50;pointer-events:none;padding:3px 7px;border-radius:var(--r1);
+  background:var(--ink);color:var(--paper);font-size:11px;line-height:1.3;white-space:nowrap;box-shadow:0 2px 6px color-mix(in srgb,var(--ink) 25%,transparent)}
+#fabric-review .viewport-tip[hidden]{display:none}
+/* ---- The object tree (outliner.js) ----------------------------------------
+   A notch on the viewport's right edge, under the view header: collapsed, a
+   thin "Objects · N" tab; open, a panel over the viewport in the same paper
+   as the tool strip and header. Rows are 22 px and absolutely placed (only
+   the rows in view exist). */
+#fabric-review .outliner{position:absolute;top:46px;left:0;right:0;bottom:8px;z-index:5;pointer-events:none;font-size:12px;
+  --outliner-width:248px}
+#fabric-review .outliner[hidden],#fabric-review .outliner-panel[hidden],#fabric-review .outliner[data-open] .outliner-tab{display:none}
+#fabric-review .outliner-tab{pointer-events:auto;position:absolute;top:0;right:0;display:flex;align-items:center;gap:6px;width:22px;min-height:0;height:auto;padding:9px 0;
+  writing-mode:vertical-rl;border:1px solid var(--line);border-right:0;border-radius:var(--r2) 0 0 var(--r2);
+  background:color-mix(in srgb,var(--paper) 92%,transparent);box-shadow:0 1px 3px color-mix(in srgb,var(--ink) 10%,transparent);
+  color:var(--ink);font:inherit;font-size:11px;font-weight:500;letter-spacing:.02em;cursor:pointer}
+#fabric-review .outliner-tab b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+#fabric-review .outliner-tab b::before{content:'· '}
+#fabric-review .outliner-tab:hover{color:var(--ink);background:color-mix(in srgb,var(--paper) 86%,var(--ink) 4%)}
+#fabric-review .outliner-panel{pointer-events:auto;position:absolute;top:0;right:8px;width:var(--outliner-width);max-width:max(180px,calc(50% - 8px));
+  max-height:100%;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r2);
+  background:color-mix(in srgb,var(--paper) 94%,transparent);box-shadow:0 2px 8px color-mix(in srgb,var(--ink) 12%,transparent)}
+/* The N panel's exact values sit at the bottom right: the tree stops above them. */
+#fabric-review .stage:has(.rig-layer:not([hidden]) .transform-panel:not([hidden])) .outliner{bottom:252px}
+#fabric-review .outliner-head{flex:none;display:flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border-bottom:1px solid var(--line)}
+#fabric-review .outliner-head strong{font-size:12px;font-weight:600;color:var(--ink)}
+#fabric-review .outliner-head span{flex:1;min-width:0;color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fabric-review .outliner-close{display:grid;place-items:center;width:22px;height:22px;min-height:0;padding:0;border:0;border-radius:var(--r1);background:none;color:var(--muted)}
+#fabric-review .outliner-close:hover{background:var(--soft);color:var(--ink)}
+#fabric-review .outliner svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#fabric-review .outliner-tree{position:relative;flex:0 1 auto;min-height:22px;overflow:auto;overscroll-behavior:contain;padding:0;outline:none;
+  scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+#fabric-review .outliner-spacer{width:1px}
+#fabric-review .outliner-empty{margin:0;padding:6px 10px 8px;font-size:11px;color:var(--faint)}
+#fabric-review .outliner-row{position:absolute;top:0;left:0;right:0;height:22px;display:flex;align-items:center;gap:3px;
+  padding:0 2px 0 calc(4px + var(--depth,0) * 12px);color:var(--ink);cursor:default;user-select:none;white-space:nowrap}
+#fabric-review .outliner-row:hover{background:var(--soft)}
+#fabric-review .outliner-row[aria-selected=true]{background:var(--selected)}
+#fabric-review .outliner-row[aria-selected=true] .outliner-name{font-weight:500}
+#fabric-review .outliner-row[data-holds-selection]{background:color-mix(in srgb,var(--selected) 50%,transparent)}
+#fabric-review .outliner-row[data-holds-selection] .outliner-twisty{color:var(--ink)}
+#fabric-review .outliner-tree:focus-visible .outliner-row[data-cursor]{box-shadow:inset 0 0 0 1px var(--focus)}
+#fabric-review .outliner-row .outliner-twisty{width:12px;height:12px;color:var(--faint);transition:transform .12s ease-out;cursor:pointer;stroke-width:2}
+#fabric-review .outliner-row[aria-expanded=true] .outliner-twisty{transform:rotate(90deg)}
+#fabric-review .outliner-row .outliner-twisty:hover{color:var(--ink)}
+#fabric-review .outliner-kind{display:grid;place-items:center;width:16px;color:var(--muted)}
+#fabric-review .outliner-kind svg{width:13px;height:13px}
+#fabric-review .outliner-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:22px}
+#fabric-review .outliner-row[data-hidden] :is(.outliner-name,.outliner-kind){color:var(--faint)}
+#fabric-review .outliner-row[data-pending] .outliner-name{font-style:italic;color:var(--muted)}
+/* Blender's outline: collections, what the view does not draw (greyed, with why), children in another collection (faded). */
+#fabric-review .outliner-row[data-collection] .outliner-kind{color:var(--faint)}
+#fabric-review .outliner-row[data-dim] :is(.outliner-name,.outliner-kind){color:var(--faint)}
+#fabric-review .outliner-row[data-elsewhere] .outliner-name{color:var(--muted);font-style:italic}
+#fabric-review .outliner-note{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--faint);padding-right:2px}
+#fabric-review .outliner-note:empty{display:none}
+#fabric-review .outliner[data-stale] .outliner-head strong::after{content:' · syncing';font-weight:400;color:var(--faint)}
+#fabric-review .outliner-row .outliner-editing{width:12px;height:12px;color:var(--working)}
+#fabric-review .outliner-row[data-editing] .outliner-kind{color:var(--working)}
+#fabric-review .outliner button.outliner-eye{display:grid;place-items:center;width:20px;height:20px;min-height:0;padding:0;border:0;border-radius:var(--r1);background:none;color:var(--faint)}
+#fabric-review .outliner-eye[hidden]{display:none}
+#fabric-review .outliner-eye svg{width:13px;height:13px}
+#fabric-review .outliner-eye[aria-pressed=true] .outliner-eye-shut,#fabric-review .outliner-eye[aria-pressed=false] .outliner-eye-open{display:none}
+#fabric-review .outliner-row:hover .outliner-eye,#fabric-review .outliner-eye[aria-pressed=false]{color:var(--muted)}
+#fabric-review .outliner button.outliner-eye:enabled:hover{background:var(--soft);color:var(--ink)}
+#fabric-review .outliner-eye:disabled{opacity:.4}
+#fabric-review input.outliner-rename{width:100%;height:18px;min-height:0;margin:0;padding:0 4px;border:1px solid var(--focus);border-radius:0;
+  background:var(--paper);color:var(--ink);font:inherit;font-size:12px;outline:none}
+#fabric-review input.outliner-rename[data-invalid]{border-color:var(--bad)}
+#fabric-review .outliner-resize{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:ew-resize}
+@media(prefers-reduced-motion:reduce){#fabric-review .outliner-row .outliner-twisty{transition:none}}
+
+/* ---- History (history-panel.js) ---------------------------------------------
+   A panel under the history buttons: the steps newest first, the scene on
+   screen marked by a rail, undone steps dimmed, other branches one compact row
+   each. Rows are absolutely placed; only those in view exist. */
+#fabric-review .history-actions{position:relative}
+#fabric-review .history-actions [data-history-toggle][aria-expanded=true]{background:var(--selected)}
+#fabric-review .history-panel{position:absolute;top:calc(100% + 6px);right:-4px;z-index:40;width:min(352px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 120px));
+  display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:var(--r2);background:var(--paper);color:var(--ink);
+  box-shadow:0 8px 28px color-mix(in srgb,#000 22%,transparent),0 1px 3px color-mix(in srgb,#000 12%,transparent);font-size:12px;cursor:default}
+#fabric-review .history-head{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 4px 0 12px;border-bottom:1px solid var(--line)}
+#fabric-review .history-head strong{font-size:12px;font-weight:600}
+#fabric-review .history-head span{flex:1;min-width:0;color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fabric-review .history-actions .history-close{width:24px;height:24px;color:var(--muted)}
+#fabric-review .content-topbar .history-panel .history-close svg{width:12px;height:12px;stroke-width:1.8}
+#fabric-review .history-list{position:relative;flex:1 1 auto;min-height:60px;overflow:auto;overscroll-behavior:contain;outline:none;
+  scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+#fabric-review .history-list:focus-visible{outline:none}
+#fabric-review .history-spacer{width:1px}
+#fabric-review .history-foot{flex:none;margin:0;padding:6px 12px 8px;border-top:1px solid var(--line);color:var(--faint);font-size:11px;line-height:1.4}
+#fabric-review .history-row{position:absolute;top:0;left:0;right:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:9px;
+  padding:4px 6px 4px calc(10px + var(--depth,0) * 14px);user-select:none;cursor:pointer}
+#fabric-review .history-row[data-kind=step]{height:auto;min-height:44px;align-items:start}
+#fabric-review .history-row:hover{background:var(--soft)}
+#fabric-review .history-row[data-cursor]{box-shadow:inset 0 0 0 1px var(--line-strong)}
+#fabric-review .history-list:focus-visible .history-row[data-cursor]{box-shadow:inset 0 0 0 1px var(--focus)}
+#fabric-review .history-row[data-state=current]{background:var(--selected);box-shadow:inset 3px 0 var(--focus)}
+#fabric-review .history-row[data-state=current] .history-label{font-weight:600}
+#fabric-review .history-row[data-state=future] :is(.history-thumb,.history-body){opacity:.55}
+#fabric-review .history-row[data-state=branch]{background:color-mix(in srgb,var(--secondary) 30%,transparent)}
+#fabric-review .history-row[data-state=branch]::before{content:'';position:absolute;left:16px;top:0;bottom:0;border-left:1px dashed var(--line-strong)}
+#fabric-review .history-row[data-group]::after{content:'';position:absolute;left:4px;top:6px;bottom:6px;border-left:2px solid color-mix(in srgb,var(--working) 45%,transparent);border-radius:0}
+#fabric-review .history-thumb{display:block;width:36px;height:36px;border-radius:var(--r1);object-fit:cover;background:
+  linear-gradient(135deg,color-mix(in srgb,var(--secondary) 90%,transparent),color-mix(in srgb,var(--secondary) 45%,transparent));
+  box-shadow:inset 0 0 0 1px var(--line)}
+#fabric-review .history-body{display:flex;flex-direction:column;min-width:0;padding-top:1px}
+#fabric-review .history-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px}
+#fabric-review .history-meta{display:flex;gap:6px;min-width:0;color:var(--faint);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fabric-review .history-author{flex:none;color:var(--muted);font-weight:500}
+#fabric-review .history-author[data-author=agent]{color:var(--working)}
+#fabric-review .history-author[data-author=blender]{color:var(--needs)}
+#fabric-review .history-actions button.history-more,#fabric-review .history-row button.history-more{width:22px;height:22px;margin-top:2px;color:var(--faint)}
+#fabric-review .history-row .history-more:hover{color:var(--ink)}
+#fabric-review .content-topbar .history-panel svg.history-twisty{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .12s ease-out}
+#fabric-review .content-topbar .history-panel .history-more[aria-expanded=true] svg.history-twisty,
+#fabric-review .content-topbar .history-panel .history-row[aria-expanded=true] > svg.history-twisty{transform:rotate(90deg)}
+#fabric-review .history-changes{grid-column:2 / 4;margin:3px 0 2px;padding:0;list-style:none}
+#fabric-review .history-changes li{display:flex;gap:6px;height:19px;align-items:center;padding:0 4px;border-radius:0;font-size:11px;white-space:nowrap;overflow:hidden}
+#fabric-review .history-changes li:hover{background:var(--soft)}
+#fabric-review .history-changes li::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--partial)}
+#fabric-review .history-changes li[data-what=added]::before{background:var(--ok)}
+#fabric-review .history-changes li[data-what=removed]::before{background:var(--bad)}
+#fabric-review .history-changes b{font-weight:500;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+#fabric-review .history-changes span{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+#fabric-review .history-row[data-kind=branch]{height:28px;grid-template-columns:auto auto minmax(0,1fr) auto;column-gap:6px;color:var(--muted)}
+#fabric-review .history-row[data-kind=branch] svg.history-twisty{color:var(--faint)}
+#fabric-review .content-topbar .history-panel svg.history-branch-icon{width:14px;height:14px;fill:none;stroke:var(--working);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#fabric-review .history-branch-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+#fabric-review .history-actions button.history-switch,#fabric-review .history-row button.history-switch{width:auto;height:20px;padding:0 8px;border:1px solid var(--line-strong);border-radius:var(--r1);
+  font-size:11px;color:var(--ink);background:var(--paper)}
+#fabric-review .history-row button.history-switch:hover{background:var(--soft)}
+@media (prefers-reduced-motion:reduce){#fabric-review .history-twisty{transition:none}}
+
+#fabric-review [data-titlebar-version]{font-size:10px;font-weight:400;letter-spacing:0;opacity:.6;margin-left:8px;user-select:text}

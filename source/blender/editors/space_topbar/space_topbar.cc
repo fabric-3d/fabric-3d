@@ -39,6 +39,10 @@
 #include "WM_message.hh"
 #include "WM_types.hh"
 
+namespace blender::ui {
+void fabric_titlebar_update_hit_areas(const ARegion *region, const Block *block, void *ghost_window);
+}
+
 namespace blender {
 
 /* ******************** default callbacks for topbar space ***************** */
@@ -50,6 +54,13 @@ static SpaceLink *topbar_create(const ScrArea * /*area*/, const Scene * /*scene*
 
   stopbar = MEM_new<SpaceTopBar>("init topbar");
   stopbar->spacetype = SPACE_TOPBAR;
+
+  /* Fabric's separate title bar is a real native region above Blender's menus. */
+  region = BKE_area_region_new();
+  BLI_addtail(&stopbar->regionbase, region);
+  region->regiontype = RGN_TYPE_FOOTER;
+  region->alignment = RGN_ALIGN_TOP;
+  region->sizey = 38;
 
   /* header */
   region = BKE_area_region_new();
@@ -111,6 +122,38 @@ static void topbar_header_region_init(wmWindowManager * /*wm*/, ARegion *region)
     region->flag |= RGN_FLAG_DYNAMIC_SIZE;
   }
   ED_region_header_init(region);
+
+}
+
+static void topbar_titlebar_draw(const bContext *C, ARegion *region)
+{
+  ED_region_clear(C, region, TH_HEADER);
+  BLI_rctf_init(&region->v2d.cur, 0, region->winx, 0, region->winy);
+  region->v2d.tot = region->v2d.cur;
+  ui::view2d_view_ortho(&region->v2d);
+  for (HeaderType &type : region->runtime->type->headertypes) {
+    if (type.poll && !type.poll(C, &type)) {
+      continue;
+    }
+    ui::Block *block = ui::block_begin(C, region, type.idname, ui::EmbossType::Emboss);
+    /* One fixed-height titlebar in both workspaces. Keep native window controls
+     * outside the layout so narrow windows cannot stack them over utilities. */
+    ui::Layout &layout = ui::block_layout(block,
+        ui::LayoutDirection::Vertical, ui::LayoutType::Panel,
+        14 * UI_SCALE_FAC, (region->winy + 27 * UI_SCALE_FAC) / 2,
+        region->winx - 142 * UI_SCALE_FAC, 1, 0, ui::style_get_dpi());
+    Header header = {};
+    header.type = &type;
+    header.layout = &layout;
+    type.draw(C, &header);
+    ui::block_layout_resolve(block);
+    ui::block_end(C, block);
+    ui::blocklist_update_window_matrix(C, &region->runtime->uiblocks);
+    ui::fabric_titlebar_update_hit_areas(region, block, CTX_wm_window(C)->runtime->ghostwin);
+    ui::block_draw(C, block);
+    break;
+  }
+  ui::view2d_view_restore(C);
 }
 
 static void topbar_main_region_listener(const wmRegionListenerParams *params)
@@ -360,6 +403,16 @@ void ED_spacetype_topbar()
   art->prefsizex = UI_UNIT_X * 5; /* Mainly to avoid glitches */
   art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D | ED_KEYMAP_HEADER;
 
+  BLI_addhead(&st->regiontypes, art);
+
+  /* regions: Fabric title bar */
+  art = MEM_new_zeroed<ARegionType>("Fabric native title bar");
+  art->regionid = RGN_TYPE_FOOTER;
+  art->prefsizey = 38;
+  art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D | ED_KEYMAP_HEADER;
+  art->listener = topbar_header_listener;
+  art->init = topbar_header_region_init;
+  art->draw = topbar_titlebar_draw;
   BLI_addhead(&st->regiontypes, art);
 
   /* regions: header */

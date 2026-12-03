@@ -183,8 +183,10 @@ static void template_search_buttons(const bContext *C,
     type = active_ptr.type;
   }
 
-  Layout &row = layout.row(true);
-  block_align_begin(block);
+  const bool spaced_layer = type == RNA_ViewLayer && search_data->target_ptr.type == RNA_Window;
+  Layout &row = layout.row(!spaced_layer);
+  if (spaced_layer) row.alignment_set(LayoutAlign::Left);
+  if (!spaced_layer) block_align_begin(block);
 
   Layout *decorator_layout = nullptr;
   if (text && !text->is_empty()) {
@@ -193,7 +195,9 @@ static void template_search_buttons(const bContext *C,
   }
 
   template_search_add_button_searchmenu(C, &row, block, template_search, editable, false);
+  if (spaced_layer) row.separator(0.25f);
   template_search_add_button_name(block, &active_ptr, type);
+  if (spaced_layer) row.separator(0.25f);
 
   /* For Blender 4.4, the "New" button is only shown on Action Slot selectors.
    * Blender 4.5 may have this enabled for all uses of this template, in which
@@ -206,11 +210,12 @@ static void template_search_buttons(const bContext *C,
   else {
     template_search_add_button_operator(
         block, newop, wm::OpCallContext::InvokeDefault, ICON_DUPLICATE, editable);
+    if (spaced_layer) row.separator(0.25f);
     template_search_add_button_operator(
         block, unlinkop, wm::OpCallContext::InvokeRegionWin, ICON_X, editable);
   }
 
-  block_align_end(block);
+  if (!spaced_layer) block_align_end(block);
 
   if (decorator_layout) {
     decorator_layout->decorator(nullptr, "", RNA_NO_INDEX);

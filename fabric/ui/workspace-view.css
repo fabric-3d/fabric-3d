@@ -1,0 +1,45 @@
+/* Host integration only; Simple loads the pinned upstream HTML and design files. */
+#fabric-review .workspace-view-toggle { display:flex;align-items:center;gap:4px;margin-left:7px;white-space:nowrap;color:var(--muted);font-size:10px; }
+#fabric-review .workspace-view-toggle button { display:inline-flex;width:auto;height:22px;padding:3px 6px;font:inherit; }
+#fabric-review .workspace-view-toggle button[aria-pressed=true] { color:var(--ink);background:var(--selected); }
+#fabric-review .workspace-view-toggle button:disabled { cursor:wait; }
+/* Blender supplies real editor bounds. These are the same shared DOM components. */
+html:has(#fabric-review[data-host-view=blender]),body:has(#fabric-review[data-host-view=blender]),
+#fabric-review[data-host-view=blender]{background:transparent;border:0;}
+#fabric-review[data-host-view=blender] .titlebar{background-color:var(--paper);}
+#fabric-review[data-host-view=blender] .shell{visibility:hidden;}
+#fabric-review [data-native-surface]{position:fixed;inset:0;pointer-events:none;visibility:visible;z-index:4;}
+#fabric-review [data-native-surface]>.chat{pointer-events:auto;visibility:visible;}
+#fabric-review[data-host-view=blender] :is(.chat,.viewport-status,dialog[open],.context-menu:not([hidden])){visibility:visible;}
+#fabric-review[data-host-view=blender] :is(.navigation-rail,.sidebar,.content-topbar,.viewer-top,.settings,.axis-controls,.animation-toolbar,.animation-panel,.agent-pointer,.review-stack,.selection-box,.rendered-player,.cycles-overlay),
+#fabric-review[data-host-view=blender] .stage>canvas{visibility:hidden;pointer-events:none;}
+#fabric-review[data-host-view=blender] .chat{position:fixed;left:var(--native-chat-x);top:var(--native-chat-y);width:var(--native-chat-w);height:var(--native-chat-h);z-index:4;}
+#fabric-review[data-host-view=blender][data-native-chat=hidden] .chat{visibility:hidden;pointer-events:none;}
+#fabric-review[data-host-view=blender] .stage{overflow:visible;border:0;background:transparent;}
+#fabric-review[data-host-view=blender] .viewport-status{position:fixed;left:var(--native-view-x);bottom:var(--native-view-bottom);right:auto;width:var(--native-view-w);z-index:5;}
+
+#fabric-review .missing-image-recovery{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;}
+#fabric-review .missing-image-recovery[hidden]{display:none;}
+
+/* The shared activity drawer remains reachable over the native viewport. */
+#fabric-review[data-host-view=blender] [data-activity-drawer]{position:fixed;left:var(--native-view-x);bottom:var(--native-view-bottom);width:var(--native-view-w);max-height:40vh;z-index:5;pointer-events:auto;visibility:visible;border:1px solid var(--line);border-radius:0;overflow:auto;}
+#fabric-review[data-host-view=blender] .viewport-status{bottom:calc(var(--native-view-bottom) + 38px);pointer-events:none;}
+
+/* Reserve the full width of mode controls; the centered wordmark must never
+   overlap their mouse targets when a label extends beyond the old 92px track. */
+#fabric-review .titlebar{grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);column-gap:12px;position:relative;z-index:10;}
+#fabric-review .titlebar .window-tools{justify-self:start;}
+#fabric-review .titlebar .window-controls{justify-self:end;}
+#fabric-review .workspace-view-toggle{gap:2px;margin-left:8px;padding:1px;border:1px solid var(--line);border-radius:0;}
+#fabric-review .workspace-view-toggle button{height:20px;padding:2px 7px;border-radius:0;}
+#fabric-review .workspace-view-toggle>span{display:none;}
+
+/* Reuse the live image/component stack from Simple in the native viewport. */
+#fabric-review[data-host-view=blender] [data-review-stack]{position:fixed;left:auto;right:calc(100vw - var(--native-view-x) - var(--native-view-w) + 54px);top:calc(var(--native-view-top,90px) + 100px);width:min(330px,calc(var(--native-view-w) - 64px));grid-template-columns:minmax(0,1fr);visibility:visible;pointer-events:none;z-index:6;}
+
+/* Keep the native live line above the transcript edge. */
+#fabric-review .transcript:has(>.chat-pending){padding-bottom:0}
+#fabric-review .chat-turn.chat-pending{margin-bottom:0}
+
+/* History and titlebar settings stay interactive above the native editors. */
+#fabric-review[data-host-view=blender] [data-history-panel]{position:fixed;left:var(--native-view-x);top:calc(var(--native-view-top,30px) + 8px);visibility:visible;pointer-events:auto;z-index:12;max-height:70vh;}

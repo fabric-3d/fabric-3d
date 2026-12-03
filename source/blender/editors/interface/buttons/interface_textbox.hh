@@ -53,6 +53,8 @@ Vector<StringRef> textbox_wrap_lines(ButtonTextBox *textbox);
 
 Vector<StringRef> textbox_wrap_placeholder(ButtonTextBox *textbox);
 
+bool textbox_is_resizable(const ButtonTextBox *textbox);
+
 float textbox_grip_height();
 
 /* Top/Bottom padding for text in a text-box. */

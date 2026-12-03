@@ -468,6 +468,11 @@ void BPY_python_start(bContext *C, int argc, const char **argv)
      * While harmless, it's noisy. */
     config.pathconfig_warnings = 0;
 
+    /* The packaged Fabric runtime is read-only. Keep Python from adding or
+     * rewriting bytecode inside the signed application bundle. Existing
+     * precompiled caches are still read normally. */
+    config.write_bytecode = 0;
+
     {
       /* NOTE: running scripts directly uses the default behavior *but* the default
        * warning filter doesn't show warnings form module besides `__main__`.

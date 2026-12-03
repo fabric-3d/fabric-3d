@@ -31,6 +31,8 @@ class OUTLINER_HT_header(Header):
         ks = context.scene.keying_sets.active
 
         layout.template_header()
+        if display_mode == 'VIEW_LAYER':
+            layout.operator('fabric.conversation_new', text='', icon='ADD', emboss=False)
 
         layout.prop(space, "display_mode", icon_only=True)
 

@@ -34,6 +34,7 @@
 #include "BKE_annotations.h"
 #include "BKE_armature.hh"
 #include "BKE_context.hh"
+#include "BKE_idprop.hh"
 #include "BKE_curve.hh"
 #include "BKE_deform.hh"
 #include "BKE_grease_pencil.hh"
@@ -757,6 +758,16 @@ static void namebutton_fn(bContext *C, TreeStoreElem *tselem, const char *oldnam
     if (ELEM(tselem->type, TSE_SOME_ID, TSE_LINKED_NODE_TREE)) {
       if (id_rename_helper()) {
         undo_str = CTX_N_(BLT_I18NCONTEXT_OPERATOR_DEFAULT, "Rename Data-Block");
+      }
+
+      if (GS(tselem->id->name) == ID_TXT && STRPREFIX(tselem->id->name + 2, ".fabric:")) {
+        const std::string previous = std::string(".fabric:") + oldname;
+        for (Scene &scene : bmain->scenes) {
+          IDProperty *chat = IDP_GetPropertyFromGroup_null(scene.id.properties, "fabric_chat");
+          if (chat && chat->type == IDP_STRING && previous == IDP_string_get(chat)) {
+            IDP_AssignString(chat, tselem->id->name + 2);
+          }
+        }
       }
 
       WM_msg_publish_rna_prop(mbus, tselem->id, tselem->id, ID, name);
@@ -2314,6 +2325,10 @@ static void outliner_buttons(const bContext *C,
   else {
     len = MAX_ID_NAME - 2;
   }
+  if (tselem->id && GS(tselem->id->name) == ID_TXT &&
+      STRPREFIX(tselem->id->name + 2, ".fabric:")) {
+    len -= 8;
+  }
 
   spx = te->xs + 1.8f * UI_UNIT_X;
   dx = region->v2d.cur.xmax - (spx + restrict_column_width + 0.2f * UI_UNIT_X);
@@ -2633,6 +2648,9 @@ static BIFIconID tree_element_get_icon_from_id(const ID *id)
     case ID_NLA:
       return ICON_NLA;
     case ID_TXT: {
+      if (STRPREFIX(id->name + 2, ".fabric:")) {
+        return ICON_COMMUNITY;
+      }
       const Text *text = id_cast<Text *>(const_cast<ID *>(id));
       if (text->filepath == nullptr || (text->flags & TXT_ISMEM)) {
         return ICON_FILE_TEXT;

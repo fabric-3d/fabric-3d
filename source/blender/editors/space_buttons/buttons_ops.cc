@@ -13,11 +13,14 @@
 #include "MEM_guardedalloc.h"
 
 #include "DNA_userdef_types.h"
+#include "DNA_screen_types.h"
 
 #include "BLI_fileops.hh"
 #include "BLI_path_utils.hh"
 #include "BLI_string.hh"
 #include "BLI_utildefines.hh"
+#include "BLI_listbase.hh"
+#include "BLI_rect.hh"
 
 #include "BLT_translation.hh"
 
@@ -47,6 +50,61 @@
 #include "buttons_intern.hh" /* own include */
 
 namespace blender {
+
+static wmOperatorStatus fabric_width_exec(bContext *C, wmOperator *op)
+{
+  ScrArea *area = CTX_wm_area(C);
+  bScreen *screen = CTX_wm_screen(C);
+  if (!area || area->spacetype != SPACE_PROPERTIES || !screen) {
+    return OPERATOR_CANCELLED;
+  }
+  const int width = RNA_int_get(op->ptr, "width");
+  PointerRNA move = WM_operator_properties_create("SCREEN_OT_area_move");
+  RNA_int_set(&move, "x", area->totrct.xmin);
+  RNA_int_set(&move, "y", (area->totrct.ymin + area->totrct.ymax) / 2);
+  RNA_int_set(&move, "delta", BLI_rcti_size_x(&area->totrct) - width);
+  ARegion *previous = screen->active_region;
+  screen->active_region = nullptr;
+  const wmOperatorStatus status = WM_operator_name_call(
+      C, "SCREEN_OT_area_move", wm::OpCallContext::ExecDefault, &move, nullptr);
+  screen->active_region = previous;
+  WM_operator_properties_free(&move);
+  const int top_height = RNA_int_get(op->ptr, "outliner_height");
+  if (top_height > 0) {
+    int top = area->totrct.ymax;
+    bool has_outliner = false;
+    for (ScrArea &other : screen->areabase) {
+      if (other.spacetype == SPACE_OUTLINER && other.totrct.ymin > area->totrct.ymin &&
+          abs(other.totrct.xmax - area->totrct.xmax) < 5) {
+        top = other.totrct.ymax;
+        has_outliner = true;
+        break;
+      }
+    }
+    if (has_outliner) {
+      move = WM_operator_properties_create("SCREEN_OT_area_move");
+      RNA_int_set(&move, "x", (area->totrct.xmin + area->totrct.xmax) / 2);
+      RNA_int_set(&move, "y", area->totrct.ymax);
+      RNA_int_set(&move, "delta", top - top_height - area->totrct.ymax);
+      screen->active_region = nullptr;
+      WM_operator_name_call(C, "SCREEN_OT_area_move", wm::OpCallContext::ExecDefault, &move, nullptr);
+      screen->active_region = previous;
+      WM_operator_properties_free(&move);
+    }
+  }
+  return status;
+}
+
+void BUTTONS_OT_fabric_width(wmOperatorType *ot)
+{
+  ot->name = "Set Fabric sidebar width";
+  ot->idname = "BUTTONS_OT_fabric_width";
+  ot->description = "Initialize the native right-column width";
+  ot->exec = fabric_width_exec;
+  ot->flag = OPTYPE_INTERNAL;
+  RNA_def_int(ot->srna, "width", 400, 100, 4000, "Width", "Width in window pixels", 100, 4000);
+  RNA_def_int(ot->srna, "outliner_height", 0, 0, 2000, "Outliner Height", "Height in window pixels", 0, 2000);
+}
 
 /* -------------------------------------------------------------------- */
 /** \name Start / Clear Search Filter Operators

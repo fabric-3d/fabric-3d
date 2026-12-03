@@ -1,0 +1,9 @@
+{
+  "source_repository": "https://github.com/akatary01/fabric-3d",
+  "source_branch": "fabric3d/blender-view",
+  "source_revision": "8c220a262b0260dfb21e544afca8532132b2dbc3",
+  "reference_blender_tag": "v5.2.2",
+  "target_blender_revision": "fdfa4bfc8eacc693d185814ef5d5b99ec4d7752b",
+  "scope": "UI assets, native editors, window chrome, local presentation bridge and UI storage. No AI worker, cloud service or private model/geometry implementation.",
+  "history": "UI patch only; no private Fabric Git ancestry"
+}

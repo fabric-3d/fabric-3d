@@ -36,81 +36,6 @@
 
 namespace blender {
 
-#define CORNER_RESOLUTION 3
-
-static void do_vert_pair(gpu::VertBuf *vbo, uint pos, uint *vidx, int corner, int i)
-{
-  float inter[2];
-  inter[0] = cosf(corner * M_PI_2 + (i * M_PI_2 / (CORNER_RESOLUTION - 1.0f)));
-  inter[1] = sinf(corner * M_PI_2 + (i * M_PI_2 / (CORNER_RESOLUTION - 1.0f)));
-
-  /* Snap point to edge */
-  float div = 1.0f / max_ff(fabsf(inter[0]), fabsf(inter[1]));
-  float exter[2];
-  mul_v2_v2fl(exter, inter, div);
-  exter[0] = roundf(exter[0]);
-  exter[1] = roundf(exter[1]);
-
-  if (i == 0 || i == (CORNER_RESOLUTION - 1)) {
-    copy_v2_v2(inter, exter);
-  }
-
-  /* Small offset to be able to tell inner and outer vertex apart inside the shader.
-   * Edge width is specified in the shader. */
-  mul_v2_fl(inter, 1.0f - 0.0001f);
-  mul_v2_fl(exter, 1.0f);
-
-  GPU_vertbuf_attr_set(vbo, pos, (*vidx)++, inter);
-  GPU_vertbuf_attr_set(vbo, pos, (*vidx)++, exter);
-}
-
-static gpu::Batch *batch_screen_edges_get(int *corner_len)
-{
-  static gpu::Batch *screen_edges_batch = nullptr;
-
-  if (screen_edges_batch == nullptr) {
-    GPUVertFormat format = {0};
-    uint pos = GPU_vertformat_attr_add(&format, "pos", gpu::VertAttrType::SFLOAT_32_32);
-
-    gpu::VertBuf *vbo = GPU_vertbuf_create_with_format(format);
-    GPU_vertbuf_data_alloc(*vbo, CORNER_RESOLUTION * 2 * 4 + 2);
-
-    uint vidx = 0;
-    for (int corner = 0; corner < 4; corner++) {
-      for (int c = 0; c < CORNER_RESOLUTION; c++) {
-        do_vert_pair(vbo, pos, &vidx, corner, c);
-      }
-    }
-    /* close the loop */
-    do_vert_pair(vbo, pos, &vidx, 0, 0);
-
-    screen_edges_batch = GPU_batch_create_ex(GPU_PRIM_TRI_STRIP, vbo, nullptr, GPU_BATCH_OWNS_VBO);
-    gpu_batch_presets_register(screen_edges_batch);
-  }
-
-  if (corner_len) {
-    *corner_len = CORNER_RESOLUTION * 2;
-  }
-  return screen_edges_batch;
-}
-
-#undef CORNER_RESOLUTION
-
-/**
- * \brief Screen edges drawing.
- */
-static void drawscredge_area(const ScrArea &area, float edge_thickness)
-{
-  rctf rect;
-  BLI_rctf_rcti_copy(&rect, &area.totrct);
-  BLI_rctf_pad(&rect, edge_thickness, edge_thickness);
-
-  gpu::Batch *batch = batch_screen_edges_get(nullptr);
-  GPU_batch_program_set_builtin(batch, GPU_SHADER_2D_AREA_BORDERS);
-  GPU_batch_uniform_4fv(batch, "rect", (float *)&rect);
-  GPU_batch_draw(batch);
-}
-
 void ED_screen_draw_edges(wmWindow *win)
 {
   bScreen *screen = WM_window_get_active_screen(win);
@@ -125,35 +50,8 @@ void ED_screen_draw_edges(wmWindow *win)
     return;
   }
 
-  ARegion *region = screen->active_region;
-  ScrArea *active_area = nullptr;
-
-  if (region) {
-    /* Find active area from active region. */
-    const int pos[2] = {BLI_rcti_cent_x(&region->winrct), BLI_rcti_cent_y(&region->winrct)};
-    active_area = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, pos);
-  }
-
-  if (!active_area) {
-    for (ScrArea &area : screen->areabase) {
-      AZone *zone = ED_area_actionzone_find_xy(&area, win->runtime->eventstate->xy);
-      /* Get area from action zone, if not scroll-bar. */
-      if (zone && zone->type != AZONE_REGION_SCROLL) {
-        active_area = &area;
-        break;
-      }
-    }
-  }
-
-  if (G.moving & G_TRANSFORM_WM) {
-    active_area = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, win->runtime->eventstate->xy);
-    /* We don't want an active area when resizing, otherwise outline for active area flickers, see:
-     * #136314. */
-    if (active_area && !win->runtime->drawcalls.is_empty()) {
-      active_area = nullptr;
-    }
-  }
-
+  /* Fabric uses flat dividers, without active/inactive frames around every
+   * editor. Keep the native edges and resizing affordances below. */
   rcti scissor_rect;
   BLI_rcti_init_minmax(&scissor_rect);
   for (ScrArea &area : screen->areabase) {
@@ -176,50 +74,21 @@ void ED_screen_draw_edges(wmWindow *win)
   float col[4];
   ui::theme::get_color_4fv(TH_EDITOR_BORDER, col);
 
-  const float edge_thickness = float(U.border_width) * UI_SCALE_FAC;
-
-  /* Entire width of the evaluated outline as far as the shader is concerned. */
-  const float shader_scale = edge_thickness + EDITORRADIUS;
-  const float corner_coverage[10] = {
-      0.144f, 0.25f, 0.334f, 0.40f, 0.455, 0.5, 0.538, 0.571, 0.6, 0.625f};
-  const float shader_width = corner_coverage[U.border_width - 1];
-
-  GPU_blend(GPU_BLEND_ALPHA);
-
-  int verts_per_corner = 0;
-  gpu::Batch *batch = batch_screen_edges_get(&verts_per_corner);
-
-  GPU_batch_program_set_builtin(batch, GPU_SHADER_2D_AREA_BORDERS);
-  GPU_batch_uniform_1i(batch, "cornerLen", verts_per_corner);
-  GPU_batch_uniform_1f(batch, "scale", shader_scale);
-  GPU_batch_uniform_1f(batch, "width", shader_width);
-  GPU_batch_uniform_4fv(batch, "color", col);
-
-  for (ScrArea &area : screen->areabase) {
-    drawscredge_area(area, edge_thickness);
+  const float half_width = std::max(UI_SCALE_FAC * .5f, U.pixelsize * .5f);
+  const uint pos = GPU_vertformat_attr_add(immVertexFormat(), "pos", gpu::VertAttrType::SFLOAT_32_32);
+  immBindBuiltinProgram(GPU_SHADER_3D_UNIFORM_COLOR);
+  immUniformColor4fv(col);
+  for (const ScrEdge &edge : screen->edgebase) {
+    const int x1 = edge.v1->vec.x, x2 = edge.v2->vec.x;
+    const int y1 = edge.v1->vec.y, y2 = edge.v2->vec.y;
+    if (x1 == x2 && x1 > scissor_rect.xmin && x1 < scissor_rect.xmax) {
+      immRectf(pos, x1 - half_width, std::min(y1, y2), x1 + half_width, std::max(y1, y2));
+    }
+    else if (y1 == y2 && y1 > scissor_rect.ymin && y1 < scissor_rect.ymax) {
+      immRectf(pos, std::min(x1, x2), y1 - half_width, std::max(x1, x2), y1 + half_width);
+    }
   }
-
-  float outline1[4];
-  float outline2[4];
-  rctf bounds;
-  /* Outset by 1/2 pixel, regardless of UI scale or pixel size. #141550. */
-  const float padding = 0.5f;
-  ui::theme::get_color_4fv(TH_EDITOR_OUTLINE, outline1);
-  ui::theme::get_color_4fv(TH_EDITOR_OUTLINE_ACTIVE, outline2);
-  ui::draw_roundbox_corner_set(ui::CNR_ALL);
-  for (ScrArea &area : screen->areabase) {
-    BLI_rctf_rcti_copy(&bounds, &area.totrct);
-    BLI_rctf_pad(&bounds, padding, padding);
-    ui::draw_roundbox_4fv_ex(&bounds,
-                             nullptr,
-                             nullptr,
-                             1.0f,
-                             (&area == active_area) ? outline2 : outline1,
-                             U.pixelsize,
-                             EDITORRADIUS);
-  }
-
-  GPU_blend(GPU_BLEND_NONE);
+  immUnbindProgram();
   GPU_scissor_test(false);
 }
 

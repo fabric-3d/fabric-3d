@@ -867,6 +867,10 @@ class VIEW3D_HT_header(Header):
             draw_topbar_grease_pencil_layer_panel(context, layout)
 
     def draw(self, context):
+        from fabric_ui import simple_view, draw_simple_view_header
+        if simple_view():
+            draw_simple_view_header(self.layout, context)
+            return
         layout = self.layout
 
         tool_settings = context.tool_settings
@@ -1547,6 +1551,8 @@ class VIEW3D_MT_view(Menu):
 
         layout.prop(view, "show_region_toolbar")
         layout.prop(view, "show_region_ui")
+        layout.operator('fabric.thoughts_toggle', text='Thoughts', icon='FABRIC_SPARKLES',
+                        depress=context.window_manager.fabric.thoughts_open)
         layout.prop(view, "show_region_tool_header")
         layout.prop(view, "show_region_asset_shelf")
         layout.prop(view, "show_region_hud")

@@ -641,6 +641,7 @@ static const char *wm_area_name(const ScrArea *area)
     SPACE_NAME(SPACE_TOPBAR);
     SPACE_NAME(SPACE_STATUSBAR);
     SPACE_NAME(SPACE_SPREADSHEET);
+    SPACE_NAME(SPACE_FABRIC);
   }
 #undef SPACE_NAME
 
@@ -1194,12 +1195,11 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view, const 
   /* Draw into the window frame-buffer, in full window coordinates. */
   wmWindowViewport(win);
 
-/* We draw on all pixels of the windows so we don't need to clear them before.
- * Actually this is only a problem when resizing the window.
- * If it becomes a problem we should clear only when window size changes. */
-#if 0
-  GPU_clear_color(0, 0, 0, 0);
-#endif
+  /* Native editor padding is deliberately not covered by region blits. Clear
+   * it every frame so resize/hover cannot reveal stale white frame pixels. */
+  float divider_color[4];
+  ui::theme::get_color_4fv(TH_EDITOR_BORDER, divider_color);
+  GPU_clear_color(divider_color[0], divider_color[1], divider_color[2], 1.0f);
 
   /* Blit non-overlapping area regions. */
   ED_screen_areas_iter (win, screen, area) {

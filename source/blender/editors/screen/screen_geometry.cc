@@ -13,6 +13,8 @@
 #include "BLI_listbase.hh"
 #include "BLI_math_vector_c.hh"
 #include "BLI_rect.hh"
+#include "BLI_string.hh"
+#include "DNA_space_types.h"
 
 #include "BKE_screen.hh"
 
@@ -254,12 +256,51 @@ void screen_geom_vertices_scale(const wmWindow *win, bScreen *screen)
   WM_window_rect_calc(win, &window_rect);
   WM_window_screen_rect_calc(win, &screen_rect);
 
+  bool resize_x = false;
+  for (const ScrVert &vertex : screen->vertbase) {
+    resize_x |= vertex.vec.x > screen_rect.xmax - 1;
+  }
+  int previous_max_x = 0;
+  for (const ScrVert &vertex : screen->vertbase) {
+    previous_max_x = std::max(previous_max_x, int(vertex.vec.x));
+  }
+  resize_x |= previous_max_x != screen_rect.xmax - 1;
   bool needs_another_pass;
   int max_passes_left = 10; /* Avoids endless loop. Number is rather arbitrary. */
   do {
     needs_another_pass = screen_geom_vertices_scale_pass(win, screen, &screen_rect);
     max_passes_left--;
   } while (needs_another_pass && (max_passes_left > 0));
+
+  if (STRPREFIX(screen->id.name + 2, ".Fabric Simple")) {
+    ScrArea *browser = nullptr, *chat = nullptr, *header = nullptr;
+    for (ScrArea &area : screen->areabase) {
+      if (area.spacetype == SPACE_FABRIC) {
+        const int role = reinterpret_cast<SpaceFabric *>(area.spacedata.first())->role;
+        if (role == 0) browser = &area;
+        if (role == 2) header = &area;
+      }
+      if (area.spacetype == SPACE_PROPERTIES) chat = &area;
+    }
+    if (browser && chat && header && BLI_listbase_count(&screen->areabase) == 4) {
+      const int width = BLI_rcti_size_x(&screen_rect);
+      const int browser_edge = browser->v3->vec.x, chat_edge = chat->v1->vec.x;
+      const int sidebar_width = int(50 * UI_SCALE_FAC) +
+          std::clamp(int(width * .19f), int(151 * UI_SCALE_FAC), int(218 * UI_SCALE_FAC));
+      const int browser_x = screen_rect.xmin + sidebar_width;
+      const int chat_x = screen_rect.xmax - 1 -
+          std::max(int(220 * UI_SCALE_FAC), int((width - sidebar_width) * .36f));
+      const int header_edge = header->v1->vec.y;
+      const int header_y = screen_rect.ymax - 1 - int(41 * UI_SCALE_FAC);
+      for (ScrVert &vertex : screen->vertbase) {
+        if (resize_x) {
+          if (vertex.vec.x == browser_edge) vertex.vec.x = browser_x;
+          else if (vertex.vec.x == chat_edge) vertex.vec.x = chat_x;
+        }
+        if (vertex.vec.y == header_edge) vertex.vec.y = header_y;
+      }
+    }
+  }
 
   /* Global areas have a fixed size that only changes with the DPI.
    * Here we ensure that exactly this size is set. */

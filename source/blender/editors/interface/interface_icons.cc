@@ -1584,32 +1584,55 @@ static void svg_replace_color_attributes(std::string &svg,
     std::string hexcolor = fmt::format(
         "{:02x}{:02x}{:02x}{:02x}", color[0], color[1], color[2], color[3]);
 
-    size_t att_start = start;
-    while (true) {
-      constexpr static StringRef key = "fill=\"";
-      att_start = svg.find(key, att_start);
-      if (att_start == std::string::npos || att_start > end) {
-        break;
+    /* Outline icons must retain fill="none". Theme their strokes as well as
+     * their fills; otherwise native non-button icons become solid silhouettes
+     * and white strokes disappear on light backgrounds. */
+    size_t group_end = end;
+    for (const StringRef key : {StringRef("fill=\""), StringRef("stroke=\"")}) {
+      size_t att_start = start;
+      while (true) {
+        att_start = svg.find(key, att_start);
+        if (att_start == std::string::npos || att_start > group_end) {
+          break;
+        }
+        const size_t value_start = att_start + key.size();
+        const size_t att_end = svg.find("\"", value_start);
+        if (att_end == std::string::npos || att_end >= group_end) {
+          break;
+        }
+        if (svg.compare(value_start, att_end - value_start, "none") == 0) {
+          att_start = att_end + 1;
+          continue;
+        }
+        const std::string replacement = "#" + hexcolor;
+        const size_t old_size = att_end - value_start;
+        svg.replace(value_start, old_size, replacement);
+        group_end = group_end - old_size + replacement.size();
+        att_start = value_start + replacement.size() + 1;
       }
-      const size_t att_end = svg.find("\"", att_start + key.size());
-      if (att_end != std::string::npos && att_end < end) {
-        svg.replace(att_start, att_end - att_start, key + "#" + hexcolor);
-      }
-      att_start += StringRef(key + "#rrggbbaa\"").size();
     }
-
-    att_start = start;
-    while (true) {
-      constexpr static StringRef key = "fill:";
-      att_start = svg.find(key, att_start);
-      if (att_start == std::string::npos || att_start > end) {
-        break;
+    for (const StringRef key : {StringRef("fill:"), StringRef("stroke:")}) {
+      size_t att_start = start;
+      while (true) {
+        att_start = svg.find(key, att_start);
+        if (att_start == std::string::npos || att_start > group_end) {
+          break;
+        }
+        const size_t value_start = att_start + key.size();
+        const size_t att_end = svg.find_first_of(";\"", value_start);
+        if (att_end == std::string::npos || att_end >= group_end) {
+          break;
+        }
+        if (StringRef(svg).substr(value_start, att_end - value_start).trim() == "none") {
+          att_start = att_end + 1;
+          continue;
+        }
+        const std::string replacement = "#" + hexcolor;
+        const size_t old_size = att_end - value_start;
+        svg.replace(value_start, old_size, replacement);
+        group_end = group_end - old_size + replacement.size();
+        att_start = value_start + replacement.size() + 1;
       }
-      const size_t att_end = svg.find(";", att_start + key.size());
-      if (att_end != std::string::npos && att_end - att_start < end) {
-        svg.replace(att_start, att_end - att_start, key + "#" + hexcolor);
-      }
-      att_start += StringRef(key + "#rrggbbaa").size();
     }
   }
 }
@@ -1712,16 +1735,7 @@ static void icon_draw_size(float x,
         x, y, float(draw_size) / aspect, float(draw_size) / aspect, alpha, mono_rgba);
   }
   else if (di->type == ICON_TYPE_GEOM) {
-#ifdef USE_UI_TOOLBAR_HACK
-    /* TODO(@ideasman42): scale icons up for toolbar,
-     * we need a way to detect larger buttons and do this automatic. */
-    {
-      float scale = float(ICON_DEFAULT_HEIGHT_TOOLBAR) / float(ICON_DEFAULT_HEIGHT);
-      y = (y + (h / 2)) - ((h * scale) / 2);
-      w *= scale;
-      h *= scale;
-    }
-#endif
+
 
     /* If the theme is light, we will adjust the icon colors. */
     const bool invert = (srgb_to_grayscale_byte(btheme->tui.wcol_toolbar_item.inner) > 128);

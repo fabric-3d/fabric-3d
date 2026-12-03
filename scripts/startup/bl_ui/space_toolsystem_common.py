@@ -243,6 +243,10 @@ class ToolSelectPanelHelper:
 
     @staticmethod
     def _icon_value_from_icon_handle(icon_name):
+        from fabric_ui import tool_icon
+        fabric_icon = tool_icon(icon_name)
+        if fabric_icon is not None:
+            return fabric_icon
         import os
         if icon_name is not None:
             assert type(icon_name) is str

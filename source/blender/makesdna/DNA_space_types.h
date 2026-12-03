@@ -108,6 +108,18 @@ struct SpaceLink {
 /** \name Space Info
  * \{ */
 
+/** Fabric's native conversation browser and reference board. */
+struct SpaceFabric {
+  SpaceLink *next = nullptr, *prev = nullptr;
+  ListBaseT<ARegion> regionbase = {nullptr, nullptr};
+  char spacetype = 0;
+  eSpace_Link_Flag link_flag = {};
+  char _pad0[6] = {};
+  /* End 'SpaceLink' header. */
+  int role = 0;
+  char _pad1[4] = {};
+};
+
 /** Info Header. */
 struct SpaceInfo {
   SpaceLink *next = nullptr, *prev = nullptr;

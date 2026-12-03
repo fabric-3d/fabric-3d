@@ -17,6 +17,7 @@
 
 #include "BLI_bitmap.hh"
 #include "BLI_listbase.hh"
+#include "BLI_rect.hh"
 #include "BLI_span.hh"
 #include "BLI_string.hh"
 #include "BLI_string_ref.hh"
@@ -49,6 +50,7 @@
 #include "UI_interface.hh"
 #include "UI_interface_c.hh"
 #include "UI_interface_layout.hh"
+#include "UI_resources.hh"
 #include "UI_view2d.hh"
 
 #include "BLO_read_write.hh"
@@ -73,7 +75,7 @@ static SpaceLink *buttons_create(const ScrArea * /*area*/, const Scene * /*scene
   sbuts->runtime->tab_search_results = BLI_BITMAP_NEW(BCONTEXT_TOT, __func__);
 
   sbuts->spacetype = SPACE_PROPERTIES;
-  sbuts->mainb = sbuts->mainbuser = BCONTEXT_OBJECT;
+  sbuts->mainb = sbuts->mainbuser = BCONTEXT_FABRIC;
   sbuts->visible_tabs = uint(-1); /* 0xFFFFFFFF - All tabs visible by default. */
 
   /* header */
@@ -82,6 +84,13 @@ static SpaceLink *buttons_create(const ScrArea * /*area*/, const Scene * /*scene
   BLI_addtail(&sbuts->regionbase, region);
   region->regiontype = RGN_TYPE_HEADER;
   region->alignment = (U.uiflag & USER_HEADER_BOTTOM) ? RGN_ALIGN_BOTTOM : RGN_ALIGN_TOP;
+
+  /* Composer is a real bottom region. It reserves space before the navigation bar,
+   * so it spans the complete editor width instead of covering another region. */
+  region = BKE_area_region_new();
+  BLI_addtail(&sbuts->regionbase, region);
+  region->regiontype = RGN_TYPE_FOOTER;
+  region->alignment = RGN_ALIGN_BOTTOM;
 
   /* navigation bar */
   region = BKE_area_region_new();
@@ -130,8 +139,129 @@ static void buttons_free(SpaceLink *sl)
 }
 
 /* spacetype; init callback */
+void ED_buttons_ensure_regions(ScrArea *area)
+{
+  if (ARegion *navigation = BKE_area_find_region_type(area, RGN_TYPE_NAV_BAR)) {
+    navigation->alignment = RGN_ALIGN_LEFT;
+    navigation->sizex = 34;
+  }
+  /* Files made by upstream Blender do not contain our composer region yet. */
+  if (!BKE_area_find_region_type(area, RGN_TYPE_FOOTER)) {
+    ARegion *footer = BKE_area_region_new();
+    footer->regiontype = RGN_TYPE_FOOTER;
+    footer->alignment = RGN_ALIGN_BOTTOM;
+    BLI_insertlinkafter(&area->regionbase,
+                       BKE_area_find_region_type(area, RGN_TYPE_HEADER), footer);
+  }
+}
+
+void ED_buttons_position_navigation(ScrArea *area)
+{
+  if (area->spacetype != SPACE_PROPERTIES) return;
+  ARegion *nav = BKE_area_find_region_type(area, RGN_TYPE_NAV_BAR);
+  if (!nav || (nav->flag & (RGN_FLAG_HIDDEN | RGN_FLAG_POLL_FAILED))) return;
+  const int gap = int(8 * UI_SCALE_FAC);
+  const int width = BLI_rcti_size_x(&nav->winrct) + 1;
+  if (area->totrct.xmin < width + gap) return;
+  nav->winrct.xmax = area->totrct.xmin - gap - 1;
+  nav->winrct.xmin = nav->winrct.xmax - width + 1;
+  nav->overlap = true;
+  nav->winx = width;
+  nav->winy = BLI_rcti_size_y(&nav->winrct) + 1;
+}
+
+ScrArea *ED_buttons_navigation_area_at_xy(const bScreen *screen, const int xy[2])
+{
+  if (!screen) {
+    return nullptr;
+  }
+  for (ScrArea &area : screen->areabase) {
+    if (area.spacetype != SPACE_PROPERTIES) {
+      continue;
+    }
+    ARegion *nav = BKE_area_find_region_type(&area, RGN_TYPE_NAV_BAR);
+    if (nav && nav->overlap && nav->runtime->visible && ED_region_contains_xy(nav, xy)) {
+      /* Empty transparent space is still the viewport, not an invisible sidebar. */
+      rcti hit;
+      BLI_rcti_init_pt_radius(&hit, xy, int(2 * UI_SCALE_FAC));
+      if (ui::region_but_find_rect_over(nav, &hit)) {
+        return &area;
+      }
+    }
+  }
+  return nullptr;
+}
+
 static void buttons_init(wmWindowManager * /*wm*/, ScrArea * /*area*/) {}
 
+static bool buttons_fabric_footer_poll(const RegionPollParams *params)
+{
+  const auto *space = reinterpret_cast<const SpaceProperties *>(params->area->spacedata.first());
+  wmWindowManager *wm = CTX_wm_manager(params->context);
+  if (wm) {
+    PointerRNA ptr = RNA_id_pointer_create(&wm->id);
+    if (RNA_struct_find_property(&ptr,"fabric")) {
+      PointerRNA cfg = RNA_pointer_get(&ptr,"fabric");
+      if (cfg.data && RNA_struct_find_property(&cfg,"embedded_renderer") && RNA_boolean_get(&cfg,"embedded_renderer")) return false;
+    }
+  }
+  return space->mainbuser == BCONTEXT_FABRIC;
+}
+
+static void buttons_fabric_footer_init(wmWindowManager * /*wm*/, ARegion *region)
+{
+  ED_region_header_init(region);
+  region->flag |= RGN_FLAG_NO_USER_RESIZE;
+}
+
+static void buttons_fabric_footer_draw(const bContext *C, ARegion *region)
+{
+  ED_region_clear(C, region, TH_BACK);
+  const bool simple = STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple");
+  const float padding = (simple ? 23.0f : 14.0f) * UI_SCALE_FAC;
+  BLI_rctf_init(&region->v2d.cur, 0, region->winx, 0, region->winy);
+  region->v2d.tot = region->v2d.cur;
+  ui::view2d_view_ortho(&region->v2d);
+  for (HeaderType &type : region->runtime->type->headertypes) {
+    if (type.poll && !type.poll(C, &type)) {
+      continue;
+    }
+    ui::Block *block = ui::block_begin(C, region, type.idname, ui::EmbossType::Emboss);
+    ui::Layout &layout = ui::block_layout(block,
+        ui::LayoutDirection::Vertical, ui::LayoutType::Panel,
+        padding, region->winy - (simple ? 20 : 11) * UI_SCALE_FAC,
+        region->winx - 2 * padding, 1, 0, ui::style_get_dpi());
+    Header header = {};
+    header.type = &type;
+    header.layout = &layout;
+    type.draw(C, &header);
+    const int2 end = ui::block_layout_resolve(block);
+    const int height = int((region->winy - end.y + UI_UNIT_Y / 2) / UI_SCALE_FAC);
+    if (abs(region->sizey - height) > 1) {
+      region->sizey = height;
+      ED_area_tag_region_size_update(CTX_wm_area(C), region);
+    }
+    ui::block_end(C, block);
+    ui::blocklist_update_window_matrix(C, &region->runtime->uiblocks);
+    if (simple) {
+      const rctf frame = {14 * UI_SCALE_FAC, region->winx - 14 * UI_SCALE_FAC,
+                          10 * UI_SCALE_FAC, region->winy - 11 * UI_SCALE_FAC};
+      float outline[4];
+      ui::theme::get_color_4fv(TH_EDITOR_BORDER, outline);
+      ui::draw_roundbox_4fv(&frame, false, 0.0f, outline);
+    }
+    ui::block_draw(C, block);
+    break;
+  }
+  const rctf divider = {0.0f, float(region->winx), float(region->winy) - UI_SCALE_FAC, float(region->winy)};
+  float line_color[4];
+  ui::theme::get_color_4fv(TH_EDITOR_BORDER, line_color);
+  ui::draw_roundbox_corner_set(ui::CNR_ALL);
+  if (!simple) {
+    ui::draw_roundbox_4fv(&divider, true, 0.0f, line_color);
+  }
+  ui::view2d_view_restore(C);
+}
 static SpaceLink *buttons_duplicate(SpaceLink *sl)
 {
   SpaceProperties *sfile_old = reinterpret_cast<SpaceProperties *>(sl);
@@ -195,6 +325,7 @@ void ED_buttons_visible_tabs_menu(bContext *C, ui::Layout *layout, void * /*arg*
       "show_properties_texture",
       "show_properties_strip",
       "show_properties_strip_modifier",
+      "show_properties_fabric",
   };
 
   for (StringRefNull item : filter_items) {
@@ -226,6 +357,7 @@ Vector<eSpaceButtons_Context> ED_buttons_tabs_list(const SpaceProperties *sbuts,
     }
   };
 
+  add_tab(BCONTEXT_FABRIC);
   add_tab(BCONTEXT_TOOL);
 
   add_spacer();
@@ -269,6 +401,8 @@ Vector<eSpaceButtons_Context> ED_buttons_tabs_list(const SpaceProperties *sbuts,
 static const char *buttons_main_region_context_string(const short mainb)
 {
   switch (mainb) {
+    case BCONTEXT_FABRIC:
+      return "fabric";
     case BCONTEXT_SCENE:
       return "scene";
     case BCONTEXT_RENDER:
@@ -573,6 +707,11 @@ static void buttons_main_region_layout(const bContext *C, ARegion *region)
   /* Needed for RNA to get the good values! */
   buttons_context_compute(C, sbuts);
 
+  if (sbuts->mainbo != sbuts->mainb) {
+    ED_area_tag_region_size_update(CTX_wm_area(C),
+        BKE_area_find_region_type(CTX_wm_area(C), RGN_TYPE_FOOTER));
+  }
+
   if (ED_buttons_tabs_list(sbuts).is_empty()) {
     View2D *v2d = ui::view2d_fromcontext(C);
     v2d->scroll &= ~V2D_SCROLL_VERTICAL;
@@ -610,8 +749,31 @@ static void buttons_main_region_listener(const wmRegionListenerParams *params)
   }
 }
 
+static wmOperatorStatus buttons_fabric_prompt_focus_exec(bContext *C, wmOperator * /*op*/)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  PointerRNA owner = RNA_id_pointer_create(&wm->id);
+  PointerRNA cfg = RNA_pointer_get(&owner, "fabric");
+  ARegion *region = CTX_wm_region(C);
+  if (cfg.data && region && ui::textbutton_activate_rna(C, region, cfg.data, "prompt")) {
+    return OPERATOR_FINISHED;
+  }
+  return OPERATOR_CANCELLED;
+}
+
+static void BUTTONS_OT_fabric_prompt_focus(wmOperatorType *ot)
+{
+  ot->name = "Focus Fabric prompt";
+  ot->idname = "BUTTONS_OT_fabric_prompt_focus";
+  ot->description = "Continue typing after choosing a cloud specialist";
+  ot->exec = buttons_fabric_prompt_focus_exec;
+  ot->flag = OPTYPE_INTERNAL;
+}
+
 static void buttons_operatortypes()
 {
+  WM_operatortype_append(BUTTONS_OT_fabric_prompt_focus);
+  WM_operatortype_append(BUTTONS_OT_fabric_width);
   WM_operatortype_append(BUTTONS_OT_start_filter);
   WM_operatortype_append(BUTTONS_OT_clear_filter);
   WM_operatortype_append(BUTTONS_OT_toggle_pin);
@@ -677,6 +839,11 @@ static void buttons_header_region_message_subscribe(const wmRegionMessageSubscri
 /* -------------------------------------------------------------------- */
 /** \name Navigation Region Callbacks
  * \{ */
+
+static bool buttons_navigation_bar_region_poll(const RegionPollParams *params)
+{
+  return !STRPREFIX(CTX_wm_screen(params->context)->id.name + 2, ".Fabric Simple");
+}
 
 static void buttons_navigation_bar_region_init(wmWindowManager *wm, ARegion *region)
 {
@@ -1176,10 +1343,21 @@ void ED_spacetype_buttons()
   BLI_addhead(&st->regiontypes, art);
 
   /* regions: navigation bar */
+  art = MEM_new_zeroed<ARegionType>("Fabric native composer");
+  art->regionid = RGN_TYPE_FOOTER;
+  art->prefsizey = 162;
+  art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_VIEW2D | ED_KEYMAP_HEADER;
+  art->poll = buttons_fabric_footer_poll;
+  art->init = buttons_fabric_footer_init;
+  art->draw = buttons_fabric_footer_draw;
+  BLI_addhead(&st->regiontypes, art);
+
+  /* regions: navigation bar */
   art = MEM_new_zeroed<ARegionType>("spacetype nav buttons region");
   art->regionid = RGN_TYPE_NAV_BAR;
   art->prefsizex = AREAMINX;
   art->keymapflag = ED_KEYMAP_UI | ED_KEYMAP_FRAMES | ED_KEYMAP_NAVBAR;
+  art->poll = buttons_navigation_bar_region_poll;
   art->init = buttons_navigation_bar_region_init;
   art->draw = buttons_navigation_bar_region_draw;
   art->message_subscribe = buttons_navigation_bar_region_message_subscribe;

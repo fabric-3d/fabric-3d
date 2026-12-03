@@ -706,6 +706,7 @@ static bool buttons_context_path(
       found = buttons_context_path_collection(C, path, window);
       break;
     case BCONTEXT_TOOL:
+    case BCONTEXT_FABRIC:
       found = true;
       break;
     case BCONTEXT_OBJECT:
@@ -899,6 +900,9 @@ bool ED_buttons_should_sync_with_outliner(const bContext *C,
                                           const SpaceProperties *sbuts,
                                           ScrArea *area)
 {
+  if (sbuts->mainbuser == BCONTEXT_FABRIC) {
+    return false;
+  }
   ScrArea *active_area = CTX_wm_area(C);
   const bool auto_sync = ED_area_has_shared_border(active_area, area) &&
                          sbuts->outliner_sync == PROPERTIES_SYNC_AUTO;
@@ -1299,7 +1303,7 @@ int /*eContextResult*/ buttons_context(const bContext *C,
 static bool buttons_panel_context_poll(const bContext *C, PanelType * /*pt*/)
 {
   SpaceProperties *sbuts = CTX_wm_space_properties(C);
-  return sbuts->mainb != BCONTEXT_TOOL;
+  return !ELEM(sbuts->mainb, BCONTEXT_TOOL, BCONTEXT_FABRIC);
 }
 
 static void buttons_panel_context_draw(const bContext *C, Panel *panel)

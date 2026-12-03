@@ -115,6 +115,7 @@ enum eSpaceButtons_Context : short {
   BCONTEXT_STRIP = 18,
   BCONTEXT_STRIP_MODIFIER = 19,
   BCONTEXT_COMPOSITOR = 20,
+  BCONTEXT_FABRIC = 21,
 
   /* Keep last. */
   BCONTEXT_TOT,
@@ -1212,9 +1213,10 @@ enum eSpace_Type : char {
   SPACE_TOPBAR = 21,
   SPACE_STATUSBAR = 22,
   SPACE_SPREADSHEET = 23,
-  SPACE_PROJECT = 24
+  SPACE_PROJECT = 24,
+  SPACE_FABRIC = 25
 
-#define SPACE_TYPE_NUM (SPACE_PROJECT + 1)
+#define SPACE_TYPE_NUM (SPACE_FABRIC + 1)
 };
 
 /* use for function args */

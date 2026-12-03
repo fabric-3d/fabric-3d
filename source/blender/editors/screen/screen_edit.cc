@@ -42,6 +42,7 @@
 #include "ED_node.hh"
 #include "ED_scene.hh"
 #include "ED_screen.hh"
+#include "ED_buttons.hh"
 #include "ED_screen_types.hh"
 #include "ED_sequencer.hh"
 
@@ -1082,10 +1083,13 @@ void ED_screen_set_active_region(bContext *C, wmWindow *win, const int xy[2])
     return;
   }
 
-  ScrArea *area = nullptr;
+  ScrArea *area = ED_buttons_navigation_area_at_xy(screen, xy);
   ARegion *region_prev = screen->active_region;
 
   ED_screen_areas_iter (win, screen, area_iter) {
+    if (area) {
+      break;
+    }
     if (xy[0] > (area_iter->totrct.xmin + BORDERPADDING) &&
         xy[0] < (area_iter->totrct.xmax - BORDERPADDING))
     {
@@ -1289,7 +1293,8 @@ static int screen_global_header_size()
 
 static void screen_global_topbar_area_refresh(wmWindow *win, bScreen *screen)
 {
-  const short size = screen_global_header_size();
+  const bool simple = STRPREFIX(screen->id.name + 2, ".Fabric Simple");
+  const short size = simple ? 38 : 38 + screen_global_header_size();
   rcti rect;
 
   /* Use content rect to account for CSD, converted to inclusive bounds for area geometry. */
@@ -1300,13 +1305,21 @@ static void screen_global_topbar_area_refresh(wmWindow *win, bScreen *screen)
 
   screen_global_area_refresh(
       win, screen, SPACE_TOPBAR, GLOBAL_AREA_ALIGN_TOP, &rect, size, size, size);
+  for (ScrArea &area : win->global_areas.areabase) {
+    if (area.spacetype == SPACE_TOPBAR) {
+      if (ARegion *titlebar = BKE_area_find_region_type(&area, RGN_TYPE_FOOTER)) {
+        titlebar->sizey = 38;
+      }
+    }
+  }
 }
 
 static void screen_global_statusbar_area_refresh(wmWindow *win, bScreen *screen)
 {
   const short size_min = 1;
   const short size_max = 0.85f * screen_global_header_size();
-  const short size = (screen->flag & SCREEN_COLLAPSE_STATUSBAR) ? size_min : size_max;
+  const short size = size_min;
+  screen->flag |= SCREEN_COLLAPSE_STATUSBAR;
   rcti rect;
 
   /* Use content rect to account for CSD, converted to inclusive bounds for area geometry. */
@@ -1316,6 +1329,11 @@ static void screen_global_statusbar_area_refresh(wmWindow *win, bScreen *screen)
 
   screen_global_area_refresh(
       win, screen, SPACE_STATUSBAR, GLOBAL_AREA_ALIGN_BOTTOM, &rect, size, size_min, size_max);
+  for (ScrArea &area : win->global_areas.areabase) {
+    if (area.spacetype == SPACE_STATUSBAR) {
+      area.global->flag |= GLOBAL_AREA_IS_HIDDEN;
+    }
+  }
 }
 
 void ED_screen_global_areas_sync(wmWindow *win)

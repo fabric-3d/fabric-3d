@@ -1211,7 +1211,8 @@ static void template_ID(const bContext *C,
   }
 
   Block *block = layout.block();
-  block_align_begin(block);
+  const bool spaced_scene = template_ui.idcode == ID_SCE && template_ui.ptr.type == RNA_Window;
+  if (!spaced_scene) block_align_begin(block);
 
   if (idptr.has_type()) {
     type = idptr.type;
@@ -1235,6 +1236,8 @@ static void template_ID(const bContext *C,
                                     editable,
                                     live_icon);
   }
+
+  if (spaced_scene) layout.separator(0.25f);
 
   /* text button with name */
   if (id) {
@@ -1440,6 +1443,8 @@ static void template_ID(const bContext *C,
     }
   }
 
+  if (spaced_scene) layout.separator(0.25f);
+
   if ((flag & UI_ID_ADD_NEW) && (hide_buttons == false)) {
     template_id_def_new_but(
         block, id, template_ui, type, newop, editable, flag & UI_ID_OPEN, false, UI_UNIT_X);
@@ -1507,6 +1512,8 @@ static void template_ID(const bContext *C,
     }
   }
 
+  if (spaced_scene) layout.separator(0.25f);
+
   /* delete button */
   /* don't use RNA_property_is_unlink here */
   if ((!use_new_datablock_id_selector) && id && (flag & UI_ID_DELETE) && (hide_buttons == false)) {
@@ -1570,7 +1577,7 @@ static void template_ID(const bContext *C,
     }
     button->emboss = EmbossType::Emboss;
   }
-  block_align_end(block);
+  if (!spaced_scene) block_align_end(block);
 }
 
 ID *context_active_but_get_tab_ID(bContext *C)
@@ -1716,7 +1723,8 @@ static void template_id(Layout &layout,
       template_ID_tabs(C, row, template_ui, type, flag, newop, menu);
     }
     else {
-      Layout &row = layout.row(true);
+      Layout &row = layout.row(!(idcode == ID_SCE && ptr->type == RNA_Window));
+      if (idcode == ID_SCE && ptr->type == RNA_Window) row.alignment_set(LayoutAlign::Left);
       template_ID(
           C, row, template_ui, type, flag, newop, openop, unlinkop, text, live_icon, hide_buttons);
     }

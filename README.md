@@ -1,3 +1,7 @@
+# Fabric3D
+
+Fabric UI for Blender. See [UI and build notes](fabric/README.md).
+
 <!--
 Keep this document short & concise,
 linking to external resources instead of including content in-line.

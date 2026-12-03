@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The shared Fabric renderer inside the native Fabric3D window.
+
+Blender owns the scene, native tools and both view modes; the same web
+titlebar stays on top. Presentation commands run locally without a worker.
+"""
+import ctypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import threading
+import time
+import traceback
+from urllib.parse import unquote,urlsplit
+import bpy
+
+SERVER=None
+STARTED=False
+READY=False
+NEXT_START=0
+SIMPLE=True
+LIBRARY=None
+PORT=28471
+LAST_LAYOUT=None
+
+CONVERSATION_NONCE = None
+
+
+def startup_log(message):
+    folder=ui().STORE
+    folder.mkdir(parents=True,exist_ok=True)
+    with (folder/'renderer-startup.log').open('a') as stream:
+        stream.write(time.strftime('%Y-%m-%d %H:%M:%S ') + message + '\n')
+
+
+def ensure_started():
+    """Recover if the one-time startup callback was interrupted by file loading."""
+    global NEXT_START
+    if STARTED or bpy.app.background or not bpy.context.window or not available():return
+    if time.monotonic()<NEXT_START:return
+    NEXT_START=time.monotonic()+5
+    try:
+        startup_log('Starting shared renderer: '+ui().settings().view_mode)
+        if ui().settings().view_mode=='SIMPLE':
+            from . import view_host
+            view_host.show_simple()
+        else:
+            show(False)
+    except Exception:
+        startup_log(traceback.format_exc())
+        traceback.print_exc()
+
+
+def ui():
+    import fabric_ui
+    return fabric_ui
+
+
+def app():
+    return next((p for p in Path(bpy.app.binary_path).parents if p.suffix=='.app'),None)
+
+
+def ui_root():
+    root = app()
+    packaged = root / 'Contents/Resources/fabric-simple-ui' if root else None
+    if packaged and (packaged / 'index.html').is_file():
+        return packaged
+    return Path(__file__).resolve().parents[3] / 'fabric/ui'
+
+
+def available():
+    import sys
+    return (sys.platform == 'darwin' and (ui_root() / 'index.html').is_file()
+            and not os.environ.get('FABRIC_UI_NATIVE_ONLY'))
+
+
+def library():
+    global LIBRARY
+    if LIBRARY is None:
+        LIBRARY=ctypes.CDLL(None)
+        LIBRARY.GHOST_FabricEmbeddedView.argtypes=[ctypes.c_char_p,ctypes.c_bool]
+        LIBRARY.GHOST_FabricEmbeddedView.restype=ctypes.c_bool
+        LIBRARY.GHOST_FabricNextWebRequest.argtypes=[]
+        LIBRARY.GHOST_FabricNextWebRequest.restype=ctypes.c_char_p
+        LIBRARY.GHOST_FabricWebDeliver.argtypes=[ctypes.c_char_p]
+        LIBRARY.GHOST_FabricWebDeliver.restype=None
+        LIBRARY.GHOST_FabricWindowState.argtypes=[]
+        LIBRARY.GHOST_FabricWindowState.restype=ctypes.c_char_p
+        LIBRARY.GHOST_FabricWebLayout.argtypes=[ctypes.c_char_p]
+        LIBRARY.GHOST_FabricWebLayout.restype=None
+    return LIBRARY
+
+
+def static_server():
+    global SERVER
+    root=ui_root()
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested=unquote(urlsplit(self.path).path).lstrip('/') or 'index.html'
+            path=(root/requested).resolve()
+            if not path.is_relative_to(root.resolve()) or not path.is_file():
+                self.send_error(404);return
+            data=path.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type',mimetypes.guess_type(str(path))[0] or 'application/octet-stream')
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data: wss: ws://127.0.0.1:* ws://localhost:*; worker-src 'self' blob:")
+            self.end_headers()
+            try:self.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError):pass
+        def log_message(self,*args):pass
+    SERVER=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+    SERVER.daemon_threads=True
+    threading.Thread(target=SERVER.serve_forever,daemon=True).start()
+
+
+
+def show(simple=True):
+    global STARTED,SIMPLE
+    if not available():return False
+    module=ui()
+    if SERVER is None:static_server()
+    if not library().GHOST_FabricEmbeddedView(f'http://127.0.0.1:{PORT}/'.encode(),simple):
+        raise RuntimeError('The native Fabric window is unavailable.')
+    STARTED=True
+    SIMPLE=simple
+    update_layout(force=True)
+    return True
+
+
+def window_state():
+    raw=library().GHOST_FabricWindowState()
+    return json.loads(raw) if raw else None
+
+
+def update_layout(force=False):
+    global LAST_LAYOUT
+    if not STARTED:return
+    window=bpy.context.window
+    state=window_state()
+    if not window or not state:return
+    # RNA Window.width/height and NSView bounds are both logical points on
+    # macOS, while Blender editor/region rectangles use drawable pixels.
+    # Dividing the two logical widths always yielded 1 on a Retina display.
+    ratio=state['pixel_scale']
+    if ratio<=0 or state['width']<=0 or state['height']<=0:return
+    props=next((a for a in window.screen.areas if a.type=='PROPERTIES'),None)
+    chat=None
+    if props and props.spaces.active.context=='FABRIC':
+        # Respect the native Properties navigation rail. It owns its own space
+        # inside the editor; the chat uses only the native content region.
+        content=next((r for r in props.regions if r.type=='WINDOW'),None)
+        if content:
+            chat={'x':content.x/ratio,'y':state['height']-(content.y+content.height)/ratio,
+                  'w':content.width/ratio,'h':content.height/ratio}
+    view=max((a for a in window.screen.areas if a.type=='VIEW_3D'),key=lambda a:a.width*a.height,default=None)
+    viewport={}
+    counts=None
+    if view:
+        region=next((r for r in view.regions if r.type=='WINDOW'),None)
+        if region:
+            viewport={'x':region.x/ratio+8,'top':state['height']-(region.y+region.height)/ratio+12,
+                      'bottom':region.y/ratio+8,'w':max(100,region.width/ratio-16)}
+            with bpy.context.temp_override(area=view,region=region):
+                scope,total=ui().viewport_face_count(bpy.context)
+                triangles,quads=ui().FACE_STATS_CACHE.get('topology',(0,0))
+                counts=f'{scope} · {triangles:,} triangles · {quads:,} quads'
+    value={'chat':chat,'viewport':viewport,'counts':counts,'conversationNonce':CONVERSATION_NONCE,
+           'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
+    serialized=json.dumps(value,ensure_ascii=False)
+    if force or serialized!=LAST_LAYOUT:
+        LAST_LAYOUT=serialized
+        library().GHOST_FabricWebLayout(serialized.encode())
+
+
+def deliver(identity,result=None,error=None):
+    library().GHOST_FabricWebDeliver(json.dumps({'id':identity,'result':result,'error':str(error) if error else None},ensure_ascii=False).encode())
+
+
+def meta(request):
+    module=ui()
+    command,args=request['command'],request.get('args') or {}
+    if command=='fabric_renderer_state':
+        from .view_host import write_json
+        write_json(module.STORE/'renderer-state.json',args)
+        deliver(request['id'],{})
+        return True
+    if command=='fabric_renderer_error':
+        startup_log('Renderer error: '+json.dumps(args,ensure_ascii=False))
+        deliver(request['id'],{})
+        return True
+    if command=='fabric_renderer_ready':
+        global READY
+        if not READY:
+            READY=True
+            module.settings().embedded_renderer=True
+            for area in bpy.context.screen.areas:
+                if area.type=='PROPERTIES':
+                    for prop in area.spaces.active.bl_rna.properties:
+                        if prop.identifier.startswith('show_properties_'):
+                            setattr(area.spaces.active,prop.identifier,True)
+                    if area.spaces.active.context=='FABRIC':area.spaces.active.show_region_header=False
+            from . import view_host
+            view_host.publish_conversation()
+            startup_log('Shared renderer ready')
+            module.redraw()
+        update_layout(force=True)
+        deliver(request['id'],{})
+        return True
+    if command=='stop_scene':
+        from .view_host import stop_current
+        stop_current()
+        deliver(request['id'],{})
+        return True
+    if command=='fabric_recover_image':
+        from .view_host import recover_image
+        deliver(request['id'],recover_image(args))
+        return True
+    if command=='workspace_recover_conversation':
+        from .view_host import recover_conversation
+        deliver(request['id'],recover_conversation(args))
+        return True
+    if command=='workspace_conversation':
+        from . import view_host
+        view_host.activate_conversation(args)
+        deliver(request['id'],{})
+        return True
+    if command=='workspace_view':
+        from . import view_host
+        simple=args.get('mode')=='simple'
+        if simple:
+            view_host.show_simple()
+        else:
+            view_host.activate_conversation(args)
+            module.settings().view_mode='BLENDER'
+            module.save_preferences()
+            show(False)
+        deliver(request['id'],{})
+        return True
+    if command=='workspace_view_result':
+        path=module.STORE/'view-result.json'
+        deliver(request['id'],json.loads(path.read_text()) if path.is_file() else None)
+        return True
+    if command=='workspace_view_status':
+        path=module.STORE/'simple-ipc/health.json'
+        value=json.loads(path.read_text()) if path.is_file() else None
+        if value and value.get('snapshot') and value['snapshot']!=args.get('snapshot'):
+            snapshot=module.STORE/'view-live.json'
+            if snapshot.is_file():value['asset']=json.loads(snapshot.read_text())
+        deliver(request['id'],value)
+        return True
+    if command=='fabric_theme':
+        module.settings().paper_palette=args.get('paper','Paper')
+        module.settings().dark=bool(args.get('dark'))
+        module.apply_theme(module.settings().dark)
+        module.save_preferences()
+        deliver(request['id'],{})
+        return True
+    return False
+
+
+def pump():
+    ensure_started()
+    if not STARTED:return
+    update_layout()
+    module=ui()
+    for _ in range(20):
+        raw=library().GHOST_FabricNextWebRequest()
+        if not raw:break
+        request=json.loads(raw)
+        identity=request.get('id','')
+        if len(identity)!=32 or any(c not in '0123456789abcdef' for c in identity):continue
+        try:
+            if meta(request):continue
+            from . import ui_commands
+            deliver(identity, ui_commands.dispatch(request))
+        except Exception as error:
+            deliver(identity, error=error)
+
+
+def shutdown():
+    global SERVER, STARTED, READY
+    if SERVER:
+        SERVER.shutdown()
+        SERVER.server_close()
+    SERVER = None
+    STARTED = READY = False

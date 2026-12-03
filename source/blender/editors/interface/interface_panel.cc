@@ -1426,8 +1426,8 @@ bool panel_should_show_background(const ARegion *region, const PanelType *panel_
   }
 
   if (panel_type && panel_type->flag & PANEL_TYPE_NO_HEADER) {
-    if (region->regiontype == RGN_TYPE_TOOLS) {
-      /* We never want a background around active tools. */
+    if (ELEM(region->regiontype, RGN_TYPE_TOOLS, RGN_TYPE_NAV_BAR)) {
+      /* Active tools and native navigation tabs float without a backplate. */
       return false;
     }
     /* Without a header there is no background except for region overlap. */
@@ -1566,7 +1566,7 @@ void panel_category_tabs_draw_all(const bContext *C,
                                 LayoutDirection::Vertical,
                                 LayoutType::VerticalBar,
                                 rct_xmin,
-                                v2d->mask.ymax - 1,
+                                v2d->mask.ymax - 1 - 6 * UI_SCALE_FAC,
                                 w,
                                 0,
                                 0,
@@ -1889,9 +1889,14 @@ static bool uiAlignPanelStep(ARegion *region, const float factor, const bool dra
   }
 
   /* Y offset. */
-  int y = 0;
+  const PanelType *first_type = panel_sort[0].panel->type;
+  const bool padded_properties = region->regiontype == RGN_TYPE_WINDOW &&
+      first_type->space_type == SPACE_PROPERTIES && !STREQ(first_type->context, "fabric");
+  const bool padded_sidebar = region->regiontype == RGN_TYPE_UI &&
+      first_type->space_type == SPACE_VIEW3D;
+  int y = (padded_properties || padded_sidebar) ? -int(8 * UI_SCALE_FAC) : 0;
   if (BKE_region_panel_categories_search_filter_visible(region)) {
-    y = -UI_PANEL_SEARCH_BLOCK_MARGIN_HEIGHT;
+    y -= UI_PANEL_SEARCH_BLOCK_MARGIN_HEIGHT;
   }
   for (PanelSort &ps : panel_sort) {
     const bool show_background = panel_should_show_background(region, ps.panel->type);

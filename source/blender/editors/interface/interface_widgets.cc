@@ -30,6 +30,7 @@
 
 #include "BKE_context.hh"
 #include "BKE_path_templates.hh"
+#include "BKE_screen.hh"
 
 #include "RNA_access.hh"
 
@@ -912,11 +913,11 @@ static void shape_preset_trias_from_rect_menu(WidgetTrias *tria, const rcti *rec
   /* Center position and size. */
   tria->center[0] = centx = rect->xmin + 0.52f * BLI_rcti_size_y(rect);
   tria->center[1] = centy = rect->ymin + 0.52f * BLI_rcti_size_y(rect);
-  tria->size = size = 0.4f * height;
+  tria->size = size = std::min(0.35f * height, 8.0f * UI_SCALE_FAC);
 
   if (width > height * 1.1f) {
     /* For wider buttons align tighter to the right. */
-    tria->center[0] = centx = rect->xmax - 0.32f * height;
+    tria->center[0] = centx = rect->xmax - 8.0f * UI_SCALE_FAC;
   }
 
   for (int a = 0; a < 6; a++) {
@@ -1321,11 +1322,23 @@ static void widget_draw_icon(
 {
   if (but->flag & BUT_ICON_PREVIEW) {
     GPU_blend(GPU_BLEND_ALPHA);
+    /* Native toolbar previews and static outline glyphs share one optical size.
+     * Do not scale geometry previews up to the full 35px tool hit target. */
+    rcti preview_rect = *rect;
+    const bool tool = but_is_tool(but);
+    if (tool) {
+      const int size = std::min({BLI_rcti_size_x(rect), BLI_rcti_size_y(rect),
+                                 int(18.0f * UI_SCALE_FAC / but->block->aspect)});
+      preview_rect.xmin = (rect->xmin + rect->xmax - size) / 2;
+      preview_rect.xmax = preview_rect.xmin + size;
+      preview_rect.ymin = (rect->ymin + rect->ymax - size) / 2;
+      preview_rect.ymax = preview_rect.ymin + size;
+    }
     widget_draw_preview_icon(icon,
                              alpha,
                              but->block->aspect,
-                             !(but->drawflag & BUT_NO_PREVIEW_PADDING),
-                             rect,
+                             !tool && !(but->drawflag & BUT_NO_PREVIEW_PADDING),
+                             &preview_rect,
                              mono_color);
     GPU_blend(GPU_BLEND_NONE);
     return;
@@ -1340,6 +1353,9 @@ static void widget_draw_icon(
   const float height = ICON_DEFAULT_HEIGHT / aspect;
   bool force_outline = false;
 
+  const bool fabric_rail = but->block->panel && but->block->panel->type &&
+                           but->block->panel->type->space_type == SPACE_PROPERTIES &&
+                           but->block->panel->type->region_type == RGN_TYPE_NAV_BAR;
   /* calculate blend color */
   if (ELEM(but->type,
            ButtonType::Toggle,
@@ -1353,7 +1369,7 @@ static void widget_draw_icon(
     else if (but->flag & UI_HOVER) {
       /* pass */
     }
-    else {
+    else if (!fabric_rail) {
       alpha = 0.75f;
     }
   }
@@ -1430,7 +1446,7 @@ static void widget_draw_icon(
       icon_draw_ex(xs, ys, icon, aspect, alpha, 0.0f, color, outline, &but->icon_overlay_text);
     }
     else if (!((but->icon != ICON_NONE) && but_is_tool(but))) {
-      if (has_theme) {
+      if (has_theme && !fabric_rail) {
         alpha *= 0.8f;
       }
       icon_draw_ex(xs,
@@ -2426,7 +2442,7 @@ static void widget_draw_textbox(const uiFontStyle *fstyle,
   grip_rect.ymax = grip_rect.ymin + std::floor(textbox_grip_height() / but->block->aspect);
   grip_rect.xmin = grip_rect.xmax - text_padding - scrollbar_pad;
   /* Draw grip button if there is space enough. */
-  if (BLI_rcti_isect(&grip_rect, button_rect, nullptr)) {
+  if (textbox_is_resizable(textbox) && BLI_rcti_isect(&grip_rect, button_rect, nullptr)) {
     widget_draw_icon_centered(
         ICON_GRIP_CORNER_BOTTOM_RIGHT, textbox->block->aspect, 1.0f, &grip_rect, wcol->text);
   }
@@ -2491,6 +2507,17 @@ static void widget_draw_text(const uiFontStyle *fstyle,
                              Button *but,
                              rcti *rect)
 {
+  /* The compact viewport activity chip identifies the cloud agent in Fabric purple. */
+  uiWidgetColors activity_colors;
+  if ((but->block->name == "FABRIC_HT_thoughts" ||
+       but->block->name == "FABRIC_PT_thoughts") && but->drawstr.starts_with("@")) {
+    activity_colors = *wcol;
+    const bool light = wcol->text[0] < 128;
+    const uchar purple_light[3] = {105, 65, 168};
+    const uchar purple_dark[3] = {189, 158, 244};
+    copy_v3_v3_uchar(activity_colors.text, light ? purple_light : purple_dark);
+    wcol = &activity_colors;
+  }
   int drawstr_left_len = UI_MAX_DRAW_STR;
   const char *drawstr = but->drawstr.c_str();
   const char *drawstr_right = nullptr;
@@ -3079,9 +3106,12 @@ static void widget_draw_text_icon(const uiFontStyle *fstyle,
 
 #ifdef USE_UI_TOOLBAR_HACK
     if (is_tool) {
-      /* pass (even if its a menu toolbar) */
-      but->drawflag |= BUT_TEXT_LEFT;
-      but->drawflag |= BUT_ICON_LEFT;
+      if (!but->str.empty()) {
+        but->drawflag |= BUT_TEXT_LEFT | BUT_ICON_LEFT;
+      }
+      else {
+        but->drawflag &= ~BUT_ICON_LEFT;
+      }
     }
 #endif
 
@@ -3577,20 +3607,9 @@ static void widget_state_menu_item(WidgetType *wt,
  * \{ */
 
 /* outside of rect, rad to left/bottom/right */
-static void widget_softshadow(const rcti *rect, int roundboxalign, const float radin)
+static void widget_softshadow(const rcti * /*rect*/, int /*roundboxalign*/, const float /*radin*/)
 {
-  const float outline = U.pixelsize;
-
-  rctf shadow_rect;
-  BLI_rctf_rcti_copy(&shadow_rect, rect);
-  BLI_rctf_pad(&shadow_rect, -outline, -outline);
-
-  draw_roundbox_corner_set(roundboxalign);
-
-  const float shadow_alpha = theme::theme_get()->tui.menu_shadow_fac;
-  const float shadow_width = theme::get_menu_shadow_width();
-
-  draw_dropshadow(&shadow_rect, radin, shadow_width, 1.0f, shadow_alpha);
+  /* Fabric uses flat, square menu and popover surfaces. */
 }
 
 static void widget_menu_back(uiWidgetColors *wcol,
@@ -4378,18 +4397,21 @@ static void widget_menubut(uiWidgetColors *wcol,
   widgetbase_draw(&wtb, wcol);
 
   /* text space, arrows are about 0.6 height of button */
-  rect->xmax -= (6 * BLI_rcti_size_y(rect)) / 10;
+  rect->xmax -= int(12 * UI_SCALE_FAC);
 }
 
 /**
  * Draw menu buttons still with triangles when field is not embossed
  */
-static void widget_menubut_embossn(const Button * /*but*/,
+static void widget_menubut_embossn(const Button *but,
                                    uiWidgetColors *wcol,
                                    rcti *rect,
                                    const WidgetStateInfo * /*state*/,
                                    int /*roundboxalign*/)
 {
+  if (but->icon == ICON_THREE_DOTS) {
+    return;  /* A compact ellipsis is the whole menu affordance. */
+  }
   WidgetBase wtb;
   widget_init(&wtb);
   wtb.draw_inner = false;
@@ -4401,6 +4423,8 @@ static void widget_menubut_embossn(const Button * /*but*/,
   wtb.tria2 = wtb.tria1;
 
   widgetbase_draw(&wtb, wcol);
+  /* Reserve the same arrow lane in flat menus as embossed menus. */
+  rect->xmax -= int(12 * UI_SCALE_FAC);
 }
 
 /**
@@ -5720,6 +5744,29 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
   const ThemeUI *tui = &btheme->tui;
   const uiFontStyle *fstyle = &style->widget;
   WidgetType *wt = nullptr;
+  const ScrArea *area = CTX_wm_area(C);
+  if (area && ELEM(area->spacetype, SPACE_TOPBAR, SPACE_VIEW3D, SPACE_OUTLINER, SPACE_PROPERTIES, SPACE_ACTION) &&
+      ELEM(region->regiontype, RGN_TYPE_HEADER, RGN_TYPE_FOOTER, RGN_TYPE_TOOLS, RGN_TYPE_NAV_BAR))
+  {
+    /* 16px symbols match the shared Fabric UI; hit targets remain native. */
+    but->icon_scale = 1.0f;
+  }
+  if (area && area->spacetype == SPACE_TOPBAR && region->regiontype == RGN_TYPE_HEADER) {
+    but->icon_scale = 0.875f;
+  }
+  if (but->optype && ELEM(StringRef(but->optype->idname),
+                          "FABRIC_OT_copy_message", "FABRIC_OT_copy_activity")) {
+    /* A 14px glyph in a generous native hit target. */
+    but->icon_scale = 0.875f;
+  }
+  if (area && area->spacetype == SPACE_VIEW3D && region->regiontype == RGN_TYPE_TOOLS) {
+    but->icon_scale = 1.0f;
+  }
+  if (area && area->spacetype == SPACE_PROPERTIES && region->regiontype == RGN_TYPE_NAV_BAR) {
+    /* Native RNA rows otherwise retain left-aligned icon padding. Align the
+     * symbol and its selection square to the same horizontal center. */
+    but->drawflag &= ~BUT_ICON_LEFT;
+  }
 
   /* handle menus separately */
   if (but->emboss == EmbossType::Pulldown) {
@@ -5833,9 +5880,6 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
         wt = widget_type(WidgetStyle::Slider);
         break;
 
-      case ButtonType::Row:
-        wt = widget_type(WidgetStyle::Radio);
-        break;
 
       case ButtonType::ListRow:
         wt = widget_type(WidgetStyle::ListItem);
@@ -5850,8 +5894,45 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
         wt = widget_type(WidgetStyle::Name);
         break;
 
+      case ButtonType::Row:
       case ButtonType::Tab:
-        wt = widget_type(WidgetStyle::Tab);
+        if (region->regiontype == RGN_TYPE_NAV_BAR && CTX_wm_area(C) &&
+            CTX_wm_area(C)->spacetype == SPACE_PROPERTIES)
+        {
+          /* Fabric's Properties rail uses bare icons with one quiet selection
+           * marker. Keep the native tab buttons and their hit targets. */
+          wt = widget_type(WidgetStyle::Tab);
+          wt->custom = nullptr;
+          wt->draw = nullptr;
+          if (but->icon == ICON_WORLD) {
+            copy_v4_v4_uchar(but->col, tui->wcol_tab.text);
+            but->col[3] = 255;
+          }
+          if (but->flag & UI_SELECT) {
+            rctf selected;
+            BLI_rctf_rcti_copy(&selected, rect);
+            /* A 24px selection mark gives the 18px glyph a small buffer, independent
+             * of the larger native tab hit target. */
+            const float half_width = std::min(float(BLI_rcti_size_x(rect)) / 2.0f,
+                                              12.0f * UI_SCALE_FAC);
+            const float half_height = std::min(float(BLI_rcti_size_y(rect)) / 2.0f,
+                                               12.0f * UI_SCALE_FAC);
+            const float center_x = (selected.xmin + selected.xmax) / 2.0f;
+            const float center_y = (selected.ymin + selected.ymax) / 2.0f;
+            BLI_rctf_init(&selected, center_x - half_width, center_x + half_width,
+                          center_y - half_height, center_y + half_height);
+            float fill[4];
+            rgba_uchar_to_float(fill, tui->wcol_tab.inner_sel);
+            draw_roundbox_corner_set(CNR_ALL);
+            draw_roundbox_4fv(&selected, true, 0.0f, fill);
+            selected.xmax = selected.xmin + 1.0f * UI_SCALE_FAC;
+            rgba_uchar_to_float(fill, tui->wcol_tab.text);
+            draw_roundbox_4fv(&selected, true, 0.0f, fill);
+          }
+        }
+        else {
+          wt = widget_type(but->type == ButtonType::Tab ? WidgetStyle::Tab : WidgetStyle::Radio);
+        }
         break;
 
       case ButtonType::ButToggle:
@@ -6058,6 +6139,83 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
 
   const float zoom = 1.0f / but->block->aspect;
   wt->state(wt, &state, but->emboss);
+  if (area && ELEM(area->spacetype, SPACE_TOPBAR, SPACE_VIEW3D, SPACE_OUTLINER,
+                   SPACE_PROPERTIES, SPACE_ACTION) &&
+      ELEM(region->regiontype, RGN_TYPE_HEADER, RGN_TYPE_TOOL_HEADER) &&
+      !ELEM(but->type, ButtonType::Text, ButtonType::TextBox, ButtonType::SearchMenu,
+             ButtonType::Num, ButtonType::NumSlider, ButtonType::Color))
+  {
+    /* Keep native editing and click behavior; flatten only the drawn chrome. */
+    wt->wcol.inner[3] = 0;
+    wt->wcol.outline[3] = 0;
+    wt->wcol.shaded = 0;
+    if (but->flag & (UI_SELECT | UI_SELECT_DRAW | UI_HOVER)) {
+      copy_v4_v4_uchar(wt->wcol.inner, tui->wcol_tab.inner_sel);
+    }
+  }
+  if (area && area->spacetype == SPACE_FABRIC && but->optype &&
+      STREQ(but->optype->idname, "FABRIC_OT_conversation_open")) {
+    wt->wcol.inner[3] = 0;
+    wt->wcol.outline[3] = 0;
+    wt->wcol.shaded = 0;
+    if (but->flag & (UI_SELECT | UI_SELECT_DRAW | UI_HOVER)) {
+      copy_v4_v4_uchar(wt->wcol.inner, tui->wcol_tab.inner_sel);
+    }
+  }
+  if (but->optype && ELEM(StringRef(but->optype->idname), "FABRIC_OT_view_mode",
+                           "FABRIC_OT_simple_viewer", "FABRIC_OT_simple_conversations")) {
+    wt->custom = nullptr;
+    wt->draw = nullptr;
+    if (but->flag & (UI_SELECT | UI_SELECT_DRAW | UI_HOVER)) {
+      rctf background;
+      BLI_rctf_rcti_copy(&background, rect);
+      if (STREQ(but->optype->idname, "FABRIC_OT_simple_conversations")) {
+        const float half = 14.0f * UI_SCALE_FAC;
+        const float x = BLI_rctf_cent_x(&background), y = BLI_rctf_cent_y(&background);
+        BLI_rctf_init(&background, x - half, x + half, y - half, y + half);
+      }
+      float color[4];
+      rgba_uchar_to_float(color, tui->wcol_tab.inner_sel);
+      draw_roundbox_corner_set(CNR_ALL);
+      draw_roundbox_4fv(&background, true, 0.0f, color);
+    }
+  }
+  if (but->optype && STREQ(but->optype->idname, "FABRIC_OT_workspace_open")) {
+    wt->wcol.inner[3] = 0;
+    wt->wcol.outline[3] = 0;
+    wt->wcol.shaded = 0;
+    if (but->flag & (UI_SELECT | UI_SELECT_DRAW | UI_HOVER)) {
+      copy_v4_v4_uchar(wt->wcol.inner, tui->wcol_tab.inner_sel);
+    }
+  }
+  if (region->regiontype == RGN_TYPE_TOOLS && CTX_wm_area(C) &&
+      CTX_wm_area(C)->spacetype == SPACE_VIEW3D && but->optype &&
+      (STREQ(but->optype->idname, "WM_OT_tool_set_by_id") ||
+       STREQ(but->optype->idname, "FABRIC_OT_sculpt")))
+  {
+    wt->custom = nullptr;
+    wt->draw = nullptr;
+    if (but->flag & (UI_SELECT | UI_SELECT_DRAW | UI_HOVER)) {
+      rctf background;
+      BLI_rctf_rcti_copy(&background, rect);
+      float color[4];
+      rgba_uchar_to_float(color, tui->wcol_toolbar_item.inner_sel);
+      draw_roundbox_corner_set(CNR_ALL);
+      draw_roundbox_4fv(&background, true, 0.0f, color);
+    }
+  }
+  if (but->type == ButtonType::TextBox && but->block->name == "FABRIC_HT_composer") {
+    /* A single quiet composer surface. Native input behavior stays editable. */
+    wt->custom = nullptr;
+    wt->draw = nullptr;
+  }
+  if (but->optype && STREQ(but->optype->idname, "FABRIC_OT_send")) {
+    copy_v4_v4_uchar(wt->wcol.inner, tui->wcol_text.text);
+    copy_v4_v4_uchar(wt->wcol.text, tui->wcol_tab.inner);
+    copy_v4_v4_uchar(wt->wcol.outline, wt->wcol.inner);
+    wt->wcol.shaded = 0;
+    wt->wcol.roundness = 0;
+  }
   if (wt->custom) {
     wt->custom(but, &wt->wcol, rect, &state, roundboxalign, zoom);
   }

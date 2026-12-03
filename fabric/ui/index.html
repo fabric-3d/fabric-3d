@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fabric 3D</title><style>#fabric-splash{position:fixed;inset:29px 0 0 0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:light-dark(#f0efe9,#2b2b2b);color:light-dark(#1c1c1e,#f0f0f0);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .15s ease-out}#fabric-splash img{width:64px;height:64px;object-fit:contain}#fabric-splash strong{font-size:13px;letter-spacing:.18em;font-weight:600}#fabric-splash p{margin:0;min-height:1.4em;color:light-dark(#5c5c60,#b4b4b8)}#fabric-splash[data-done]{opacity:0;pointer-events:none}#fabric-splash[data-quiet],html[data-restart] #fabric-splash{inset:29px 0 auto 0;height:2px;gap:0;background:linear-gradient(90deg,transparent,light-dark(#1c1c1e,#f0f0f0),transparent) 0 0/40% 100% no-repeat;opacity:.35;animation:fabric-splash-line 1.1s linear infinite}#fabric-splash[data-quiet]>*,html[data-restart] #fabric-splash>*{display:none}@keyframes fabric-splash-line{from{background-position:-40% 0}to{background-position:140% 0}}@media (prefers-reduced-motion:reduce){#fabric-splash{transition:none}}</style><script src="splash.js"></script><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="redesign.css"><link rel="stylesheet" href="workspace-view.css"><script src="ipc-values.js"></script><script src="native-bridge.js"></script><script src="conversation-start.js"></script><script src="scene-loading.js"></script><body><div id="fabric-splash" role="status" aria-live="polite"><img src="icons/fabric-3d.png" alt=""><strong>FABRIC 3D</strong><p data-splash-status>Starting Fabric…</p></div><div id="fabric-review" aria-label="Fabric 3D">
+  <header class="titlebar">
+    <div class="window-tools">
+      <div class="app-menu-anchor">
+        <button type="button" class="titlebar-menu-button" data-file-menu aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu">File<svg class="menu-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
+        <div class="app-menu" id="file-menu" role="menu" aria-label="File" data-app-menu hidden>
+          <button type="button" role="menuitem" data-new>New conversation</button>
+          <button type="button" role="menuitem" data-open data-scene-only>Import…</button>
+          <button type="button" role="menuitem" data-export data-scene-only disabled>Export…</button>
+        </div>
+      </div>
+      <div class="app-menu-anchor">
+        <button type="button" class="titlebar-icon" data-settings aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-popup" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        <div class="app-menu settings-popup" id="settings-popup" role="dialog" aria-label="Settings" data-app-menu hidden>
+          <fieldset><legend>Appearance</legend>
+            <div class="settings-choice" data-appearance-choice><label><input type="radio" name="fabric-appearance" value="auto">Auto</label><label><input type="radio" name="fabric-appearance" value="light">Light</label><label><input type="radio" name="fabric-appearance" value="dark">Dark</label></div>
+          </fieldset>
+          <fieldset><legend>Paper color</legend><div class="settings-swatches" data-paper-choice></div></fieldset>
+          <button type="button" class="settings-link" data-open-config>All settings…</button>
+        </div>
+      </div>
+      <div class="workspace-view-toggle" role="group" aria-label="Workspace view">
+        <button type="button" data-workspace-view="simple" aria-pressed="true">Simple</button>
+        <span aria-hidden="true">|</span>
+        <button type="button" data-workspace-view="blender" aria-pressed="false">Blender</button>
+      </div>
+    </div>
+    <span class="wordmark"><img src="icons/fabric-3d.png" alt="">FABRIC 3D <small data-titlebar-version aria-label="App version"></small></span>
+    <div class="window-controls" aria-label="Window controls">
+      <button type="button" data-window="minimize" title="Minimize window" aria-label="Minimize window">—</button>
+      <button type="button" data-window="maximize" title="Maximize or restore window (F11 for full screen)" aria-label="Maximize or restore window"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/></svg></button>
+      <button type="button" data-window="close" title="Close window" aria-label="Close window">✕</button>
+    </div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Conversation history">
+      <div class="sidebar-head">
+        <button type="button" class="new-conversation" data-new><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New conversation</button>
+        <button type="button" class="panel-toggle" data-toggle-sidebar aria-label="Hide the conversation list" title="Hide the conversation list" aria-expanded="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button>
+      </div>
+      <input class="conversation-search" type="search" placeholder="Search conversations" aria-label="Search conversation titles and messages">
+      <div class="conversation-selection-bar" data-conversation-selection role="toolbar" aria-label="Selected conversations" hidden>
+        <span class="conversation-selection-count" data-selection-count role="status"></span>
+        <button type="button" data-selection-move aria-label="Move to project…"><span class="wide-label" aria-hidden="true">Move to project…</span><span class="narrow-label" aria-hidden="true">Move…</span></button>
+        <button type="button" data-selection-delete>Delete…</button>
+        <button type="button" data-selection-clear aria-label="Clear selection" title="Clear selection (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+      <div class="conversation-list" role="region" aria-label="Conversation history">
+        <section aria-labelledby="sidebar-projects-heading">
+          <div class="conversation-section-heading">
+            <h2 id="sidebar-projects-heading"><button type="button" data-conversation-section aria-expanded="true" aria-controls="sidebar-projects-list">Projects</button></h2>
+            <button type="button" data-add-project aria-label="New project"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          </div>
+          <div id="sidebar-projects-list" class="conversation-project-list"></div>
+        </section>
+        <section aria-labelledby="sidebar-conversations-heading">
+          <div class="conversation-section-heading">
+            <h2 id="sidebar-conversations-heading"><button type="button" data-conversation-section aria-expanded="true" aria-controls="sidebar-conversations-list">Conversations</button></h2>
+            <button type="button" data-new aria-label="New ungrouped conversation"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          </div>
+          <div id="sidebar-conversations-list" class="ungrouped-conversation-list"></div>
+        </section>
+        <p class="conversation-empty" role="status" hidden>No matching conversations</p>
+      </div>
+      <nav class="navigation-rail" aria-label="Workspace">
+        <button type="button" data-page="scene" aria-label="Conversations" title="Conversations" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 8H19a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1.5v3l-4-3H11a2 2 0 0 1-2-2v-1.5"/><path d="M5 3h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-4 3v-3a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2Z"/></svg><span>Back to the scene</span></button>
+        <button type="button" data-page="agents" aria-label="Agents" title="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/></svg><span>Agents</span></button>
+        <button type="button" data-page="diagnostics" aria-label="Diagnostics" title="Diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 3-3m4 2h8M3 13h5m4 0h8M3 18h5m4 0h8"/></svg><span>Diagnostics</span></button>
+        <button type="button" data-page="config" aria-label="Configuration" title="Configuration"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.1 17.9 3a5.5 5.5 0 0 0-7.1 7.1l-7.2 7.2a2.2 2.2 0 1 0 3.1 3.1l7.2-7.2A5.5 5.5 0 0 0 21 6.1l-3.1 3.2-3.2-3.2Z"/></svg><span>Configuration</span></button>
+      </nav>
+      <div class="sidebar-foot" data-sidebar-usage aria-live="polite"><strong>Usage · This session</strong><div data-usage-total>No usage reported</div><small data-usage-cached hidden></small><div data-usage-cost>Spend unavailable</div><small class="build-version" data-build-version hidden></small></div>
+    </aside>
+    <div class="splitter" data-splitter="sidebar" role="separator" aria-orientation="vertical" aria-label="Resize the conversation list" tabindex="0"></div>
+    <main class="workspace">
+      <header class="content-topbar">
+        <button type="button" class="panel-toggle" data-toggle-sidebar data-show-sidebar aria-label="Show the conversation list" title="Show the conversation list" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button>
+        <span data-title title="Double-click to rename">Untitled scene</span>
+        <div class="viewer-tabs" role="group" aria-label="Viewer mode" data-scene-tabs>
+          <button type="button" data-view="storyboard" data-short="Board" aria-pressed="false">Storyboard</button>
+          <button type="button" data-view="main" data-short="3D" aria-pressed="true">3D Editor</button>
+          <button type="button" data-view="animation" data-short="Anim" aria-pressed="false">Animation</button>
+        </div>
+        <div class="file-actions" data-file-actions>
+          <div class="viewer-actions" data-viewer-actions>
+            <small class="moves-status" data-moves-status role="status" hidden>Saving moves…</small>
+            <div class="history-actions" role="group" aria-label="Edit history">
+              <button type="button" data-undo aria-label="Undo" aria-keyshortcuts="Meta+Z Control+Z" title="Undo (⌘Z) · right-click for history" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6 4 11l5 5"/><path d="M4 11h9a6 6 0 0 1 6 6v1"/></svg>
+              </button>
+              <button type="button" data-redo aria-label="Redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" title="Redo (⇧⌘Z)" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6 5 5-5 5"/><path d="M20 11h-9a6 6 0 0 0-6 6v1"/></svg>
+              </button>
+              <button type="button" data-history-toggle aria-label="History" aria-keyshortcuts="Control+H Meta+Y" aria-expanded="false" aria-controls="history-panel" title="History: every step, its branches and what each changed (Ctrl+H)" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 4v4h4"/></svg>
+              </button>
+              <section class="history-panel" id="history-panel" data-history-panel role="dialog" aria-label="History" hidden>
+                <header class="history-head"><strong>History</strong><span data-history-count></span>
+                  <button type="button" class="history-close" data-history-close aria-label="Close the history" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                </header>
+                <div class="history-list" data-history-list role="listbox" tabindex="0" aria-label="Steps, newest first"><div class="history-spacer" data-history-spacer></div></div>
+                <p class="history-foot">Click a step to go back to it; the steps after it stay, to redo. Right-click an object to restore it from that step.</p>
+              </section>
+            </div>
+            <div class="edit-mode-tools" data-edit-tools role="group" aria-label="Edit mode">
+              <button type="button" data-edit-mode aria-pressed="false" aria-keyshortcuts="Tab" title="Edit the selected mesh's vertices (Tab)" disabled>Object mode</button>
+            </div>
+          </div>
+          <button type="button" class="bar-icon open-blender" data-open-blender aria-label="Open in Blender" title="Open this scene in Blender; your changes there come back here" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(-.4 2.2) scale(.9) rotate(16 13.5 14.5)"><path fill="currentColor" fill-rule="evenodd" d="M1.6 7.4 11 6.6A7.4 7.4 0 1 1 8.6 19.9L4.2 13.2l4.4-.2.2-1.9-6.6-.1A1 1 0 0 1 1.6 7.4ZM13.5 10.3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z"/><circle cx="13.5" cy="14.5" r="2.1" fill="currentColor"/></g><path class="open-badge" d="M17.8 2.4h3.8v3.8M21.6 2.4l-4.4 4.4"/></svg></button>
+          <button type="button" class="panel-toggle" data-toggle-chat aria-label="Hide the chat" title="Hide the chat" aria-expanded="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M10 3v10"/></svg></button>
+        </div>
+      </header>
+      <div class="scene-layout" data-panel="scene">
+        <section class="viewport-panel" aria-label="3D environment">
+          <section class="storyboard" data-view-storyboard aria-label="Storyboard" hidden>
+            <header class="storyboard-actions">
+              <input type="file" data-board-file accept="image/*" multiple hidden>
+              <button type="button" data-board-import>Add references…</button>
+              <div class="board-agents" hidden></div>
+            </header>
+            <p class="board-empty" data-board-empty>Drop an image here or ask an agent for a concept sketch.</p>
+            <p class="hint" data-board-reference-hint hidden>Check “Use in chat” to include a reference and add its notes to the prompt.</p>
+            <div class="board-grid" data-board-grid></div>
+            <form class="board-detail" data-board-detail hidden>
+              <label>Title <input name="title" maxlength="100"></label>
+              <div class="board-detail-actions">
+                <button type="button" data-board-delete>Remove</button>
+              </div>
+            </form>
+          </section>
+          <div class="stage">
+            <canvas class="viewport-surface" aria-hidden="true"></canvas>
+            <canvas class="viewport-overlay" width="820" height="520" aria-label="Empty 3D scene" aria-keyshortcuts="Control+A Meta+A" tabindex="0"></canvas>
+            <div class="rig-layer" data-rig-layer hidden>
+              <canvas aria-label="Skinned model and selectable joints" aria-keyshortcuts="Control+A Meta+A" tabindex="0"></canvas>
+              <p data-rig-status role="status"></p>
+              <p class="transform-status" data-transform-status role="status" aria-live="polite" hidden></p>
+              <form class="transform-panel" id="transform-panel" data-transform-panel aria-label="Exact transform of the selected object" hidden>
+                <strong data-transform-name></strong>
+                <fieldset><legend>Location</legend><label><span>X</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="location" data-index="0" aria-label="Location X"></label><label><span>Y</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="location" data-index="1" aria-label="Location Y"></label><label><span>Z</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="location" data-index="2" aria-label="Location Z"></label></fieldset>
+                <fieldset><legend>Rotation</legend><label><span>X</span><input type="number" step="1" inputmode="decimal" data-transform-field="rotation" data-index="0" aria-label="Rotation X in degrees"></label><label><span>Y</span><input type="number" step="1" inputmode="decimal" data-transform-field="rotation" data-index="1" aria-label="Rotation Y in degrees"></label><label><span>Z</span><input type="number" step="1" inputmode="decimal" data-transform-field="rotation" data-index="2" aria-label="Rotation Z in degrees"></label></fieldset>
+                <fieldset><legend>Scale</legend><label><span>X</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="scale" data-index="0" aria-label="Scale X"></label><label><span>Y</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="scale" data-index="1" aria-label="Scale Y"></label><label><span>Z</span><input type="number" step="0.01" inputmode="decimal" data-transform-field="scale" data-index="2" aria-label="Scale Z"></label></fieldset>
+              </form>
+              <details class="shape-keys" data-shape-keys hidden>
+                <summary>Face shapes <small data-shape-key-count></small></summary>
+                <div class="shape-key-list" data-shape-key-list></div>
+              </details>
+            </div>
+            <div class="cycles-live" data-cycles-live hidden>
+              <img data-cycles-live-image alt="" hidden>
+              <span class="cycles-live-status" data-cycles-live-status role="status"></span>
+            </div>
+            <div class="review-stack" data-review-stack hidden>
+              <div class="review-photos" id="review-photos" data-review-photos hidden></div>
+              <details class="review-components" data-review-components hidden>
+                <summary>Parts <small data-review-count></small></summary>
+                <div class="component-progress" data-component-progress aria-label="Component generation" hidden></div>
+              </details>
+            </div>
+            <dialog class="review-image-dialog" data-review-dialog aria-label="Agent image preview">
+              <header>
+                <div class="review-caption"><strong data-review-label></strong><small data-review-position></small></div>
+                <button type="button" data-review-close aria-label="Close image viewer">×</button>
+              </header>
+              <div class="review-gallery">
+                <button type="button" data-review-prev aria-label="Previous image">‹</button>
+                <div class="review-full-frame">
+                  <img data-review-full alt="">
+                </div>
+                <button type="button" data-review-next aria-label="Next image">›</button>
+              </div>
+            </dialog>
+            <img class="generation-silhouette" data-generation-silhouette alt="" aria-hidden="true" hidden>
+            <div class="scene-loading" data-scene-loading role="status" aria-live="polite" hidden>
+              <span class="running-spinner" aria-hidden="true"></span>
+              <span class="scene-loading-text" data-scene-loading-text>Opening scene…</span>
+              <span class="scene-loading-bar" data-scene-loading-bar role="progressbar" aria-label="Opening scene" aria-valuemin="0" aria-valuemax="100"><span></span></span>
+            </div>
+            <div class="viewport-status">
+              <div class="viewport-triangles" data-viewport-triangles aria-label="Scene triangle and quad counts">0 triangles</div>
+            </div>
+            <div class="viewport-toolstrip" data-tool-strip role="toolbar" aria-label="Viewport tools" aria-orientation="vertical" hidden>
+              <div class="tool-group" data-object-tools role="group" aria-label="Selection tools">
+                <button type="button" data-select-tool aria-label="Select" aria-pressed="true" title="Select (click; Shift-click adds)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5 18 13l-5.5.8L15.5 20l-2.3 1-3-6.2L6 18.5z"/></svg></button>
+                <button type="button" class="box-select-tool" data-box-select aria-label="Box select" aria-pressed="false" aria-keyshortcuts="B" title="Box select: drag to select (B for one box, C for a circle; Shift adds, Ctrl subtracts, Esc cancels; in a circle Shift or the middle button deselects)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1" stroke-dasharray="2 3"/></svg></button><button type="button" class="box-select-tool" data-circle-select aria-label="Circle select" aria-pressed="false" aria-keyshortcuts="C" title="Circle select (C): drag to paint a selection; Shift-drag or middle-drag deselects, the wheel sizes it, Esc ends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="2.4 2.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg></button>
+              </div>
+              <div class="tool-group" role="group" aria-label="See through">
+                <button type="button" class="xray-tool" data-xray aria-label="X-ray" aria-pressed="false" aria-keyshortcuts="Alt+Z" title="X-ray (Alt+Z): see through the meshes, and select what is behind as well"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="11" height="11" rx="1"/><rect x="9.5" y="8.5" width="11" height="11" rx="1" stroke-dasharray="2 2.4"/></svg></button>
+              </div>
+              <div class="tool-group transform-tools" data-transform-tools role="group" aria-label="Transform selected object" hidden>
+                <button type="button" data-transform-mode="translate" aria-label="Move" aria-pressed="true" aria-keyshortcuts="G"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+                <button type="button" data-transform-mode="rotate" aria-label="Rotate" aria-pressed="false" aria-keyshortcuts="R"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg></button>
+                <button type="button" data-transform-mode="scale" aria-label="Scale" aria-pressed="false" aria-keyshortcuts="S"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="10" height="10" rx="1"/><path d="M13 4h7v7M20 4l-8 8"/></svg></button>
+                <small data-transform-note hidden></small>
+              </div>
+              <div class="tool-group" data-object-tools>
+                <button type="button" class="layer-place" data-place-layer aria-label="Align selected meshes" title="Align: move, scale or rotate the selected meshes together" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M8 7h12v4H8zM8 14h7v4H8z"/></svg></button>
+              </div>
+              <div class="tool-group layer-placement" data-layer-placement role="group" aria-label="Align selected meshes" hidden>
+                <button type="button" data-place-mode="move" aria-label="Move" title="Move the selected meshes" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+                <button type="button" data-place-mode="scale" aria-label="Scale" title="Scale the selected meshes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="10" height="10" rx="1"/><path d="M13 4h7v7M20 4l-8 8"/></svg></button>
+                <button type="button" data-place-mode="rotate" aria-label="Rotate" title="Rotate the selected meshes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg></button>
+                <button type="button" data-place-save aria-label="Done" title="Keep this placement"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg></button>
+                <button type="button" data-place-cancel aria-label="Cancel" title="Put the meshes back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              </div>
+              <div class="tool-group edit-mode-options" data-edit-options role="group" aria-label="Edit Mode tools" hidden>
+                <button type="button" data-edit-tool="select" aria-label="Select" aria-pressed="true" title="Select: no gizmo; G, R and S still move the selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5 18 13l-5.5.8L15.5 20l-2.3 1-3-6.2L6 18.5z"/></svg></button>
+                <button type="button" class="box-select-tool" data-edit-pick="box" aria-label="Box select" aria-pressed="false" aria-keyshortcuts="B" title="Box select: drag to select (B for one box; Shift adds, Ctrl subtracts, Esc cancels)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1" stroke-dasharray="2 3"/></svg></button>
+                <button type="button" class="box-select-tool" data-edit-pick="circle" aria-label="Circle select" aria-pressed="false" aria-keyshortcuts="C" title="Circle select (C): drag to paint a selection; Shift-drag or middle-drag deselects, the wheel sizes it, Esc ends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="2.4 2.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg></button>
+                <button type="button" data-edit-tool="translate" aria-label="Move" aria-pressed="false" title="Move: handles on the selection (G moves with the mouse)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+                <button type="button" data-edit-tool="rotate" aria-label="Rotate" aria-pressed="false" title="Rotate: handles on the selection (R rotates with the mouse)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg></button>
+                <button type="button" data-edit-tool="scale" aria-label="Scale" aria-pressed="false" title="Scale: handles on the selection (S scales with the mouse)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="10" height="10" rx="1"/><path d="M13 4h7v7M20 4l-8 8"/></svg></button>
+                <span class="tool-separator" aria-hidden="true"></span>
+                <button type="button" data-select-mode="vertex" aria-label="Vertex" aria-pressed="true" aria-keyshortcuts="1" title="Select vertices (1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14z" stroke-opacity=".45"/><circle cx="12" cy="5" r="2.6" fill="currentColor"/><circle cx="5" cy="19" r="2.6" fill="currentColor"/><circle cx="19" cy="19" r="2.6" fill="currentColor"/></svg></button>
+                <button type="button" data-select-mode="edge" aria-label="Edge" aria-pressed="false" aria-keyshortcuts="2" title="Select edges (2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14z" stroke-opacity=".45"/><path d="M5 19 12 5" stroke-width="3"/></svg></button>
+                <button type="button" data-select-mode="face" aria-label="Face" aria-pressed="false" aria-keyshortcuts="3" title="Select faces (3)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14z" fill="currentColor" fill-opacity=".45"/></svg></button>
+                <span class="tool-separator" aria-hidden="true"></span>
+                <button type="button" data-proportional aria-label="Proportional editing" aria-pressed="false" aria-keyshortcuts="O" title="Proportional editing (O); the mouse wheel sets its radius while moving"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg></button>
+                <span class="viewport-popover-anchor">
+                  <button type="button" class="popover-toggle" data-popover-toggle="proportional-options" aria-label="Proportional falloff and Linked" aria-expanded="false" aria-controls="proportional-options" title="Falloff (Shift+O) and Linked (Alt+O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c5 0 6-12 9-12s4 12 9 12"/></svg></button>
+                  <div class="viewport-popover" id="proportional-options" data-popover role="group" aria-label="Proportional editing options" hidden>
+                    <label class="popover-row"><span>Falloff</span>
+                      <select data-falloff aria-label="Proportional falloff" title="Proportional falloff (Shift+O)">
+                        <option value="smooth">Smooth</option><option value="sphere">Sphere</option><option value="root">Root</option>
+                        <option value="linear">Linear</option><option value="sharp">Sharp</option><option value="constant">Constant</option>
+                      </select>
+                    </label>
+                    <label class="edit-connected popover-row" title="Proportional editing reaches only connected vertices (Alt+O)"><input type="checkbox" data-proportional-connected> Linked</label>
+                  </div>
+                </span>
+              </div>
+              <div class="tool-group">
+                <button type="button" data-transform-panel-toggle aria-label="Exact values" aria-pressed="false" aria-keyshortcuts="N" aria-controls="transform-panel" title="Exact location, rotation and scale (N)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+              </div>
+            </div>
+            <div class="viewport-header" data-viewport-header role="toolbar" aria-label="View options">
+              <button type="button" class="header-overflow" data-header-overflow aria-label="More view options" aria-expanded="false" aria-controls="viewport-header-items" title="View options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg></button>
+              <div class="viewport-header-items" id="viewport-header-items" data-header-items>
+                <div class="animation-status" data-animation-header hidden>
+                  <span data-animation-counter></span>
+                  <span data-render-status role="status"></span>
+                  <button type="button" class="animation-icon" data-animation-rendered aria-pressed="false" aria-label="Rendered" title="Toggle rendered MP4" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4m-4 4h4m10-4h4m-4 4h4"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/></svg>
+                  </button>
+                </div>
+                <div class="pose-controls" data-pose-controls hidden>
+                  <input type="hidden" data-pose-mode value="move">
+                  <select data-pose-axis aria-label="Joint drag axis"><option value="0">X</option><option value="1">Y</option><option value="2" selected>Z</option></select>
+                  <button type="button" data-reset-transforms disabled>Reset transforms</button>
+                </div>
+                <span class="header-control" data-display-control hidden><select aria-label="Display mode" data-display disabled><option value="Textured">Shaded</option><option>Mesh</option><option>Skeleton</option></select></span>
+                <select aria-label="Viewport shading" data-shading disabled>
+                  <option value="studio">Studio</option>
+                  <option value="toon">Toon</option>
+                  <option value="cycles">Cycles (live)</option>
+                </select>
+                <button type="button" class="header-icon" data-toggle-textures aria-label="Textures" aria-pressed="true" title="Toggle textures and neutral shading" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 12h16M12 4v16" /><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" fill-opacity=".35" stroke="none"/></svg></button>
+                <span class="viewport-popover-anchor" data-light-control hidden>
+                  <button type="button" class="header-icon popover-toggle" data-popover-toggle="light-popover" aria-label="Viewport light" aria-expanded="false" aria-controls="light-popover" title="Viewport light intensity"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg></button>
+                  <div class="viewport-popover" id="light-popover" data-popover role="group" aria-label="Viewport light" hidden>
+                    <label class="viewport-intensity popover-row" title="Viewport light intensity">
+                      <span aria-hidden="true">☀</span>
+                      <input type="range" aria-label="Light intensity" min="0" max="200" step="5" value="100" data-light-intensity>
+                      <output aria-hidden="true" data-light-value>100%</output>
+                    </label>
+                  </div>
+                </span>
+                <div class="axis-controls" role="group" aria-label="Viewport orientation">
+                  <button type="button" data-axis="x" aria-label="Lock to X axis" aria-pressed="false" title="View along X">X</button>
+                  <button type="button" data-axis="y" aria-label="Lock to Y axis" aria-pressed="false" title="View along Y">Y</button>
+                  <button type="button" data-axis="z" aria-label="Lock to Z axis" aria-pressed="false" title="View along Z">Z</button>
+                </div>
+                <span class="viewport-popover-anchor" data-render-menu hidden>
+                  <button type="button" class="header-icon popover-toggle" data-popover-toggle="render-popover" aria-label="Render" aria-expanded="false" aria-controls="render-popover" title="Render"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+                  <div class="viewport-popover" id="render-popover" data-popover role="group" aria-label="Render" hidden>
+                    <button type="button" class="secondary cycles-render" data-cycles-render title="Path-traced render from the current view (Blender Cycles)" hidden disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg><span>Render image</span></button>
+                    <div class="render-actions" data-render-actions hidden>
+                      <select data-render-shot aria-label="Render framing">
+                        <option value="scene">Scene camera</option>
+                        <option value="studio">Studio shot</option>
+                        <option value="close-up">Close-up</option>
+                      </select>
+                      <button type="button" class="secondary" data-render-animation disabled>Render MP4</button>
+                    </div>
+                  </div>
+                </span>
+              </div>
+            </div>
+            <aside class="outliner" data-outliner aria-label="Objects" hidden>
+              <button type="button" class="outliner-tab" data-outliner-tab aria-controls="outliner-panel" aria-expanded="false" aria-keyshortcuts="Shift+T" title="Object tree (Shift+T)"><span>Objects</span><b data-outliner-count>0</b></button>
+              <section class="outliner-panel" id="outliner-panel" data-outliner-panel aria-label="Object tree" hidden>
+                <header class="outliner-head"><strong>Objects</strong><span data-outliner-summary></span><button type="button" class="outliner-close" data-outliner-close aria-label="Close the object tree" aria-keyshortcuts="Shift+T" title="Close (Shift+T)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></header>
+                <div class="outliner-tree" data-outliner-tree role="tree" aria-label="Objects in the scene" aria-multiselectable="true" tabindex="0"></div>
+                <p class="outliner-empty" data-outliner-empty hidden>Nothing in the scene yet</p>
+                <div class="outliner-resize" data-outliner-resize aria-hidden="true"></div>
+              </section>
+            </aside>
+            <div class="selection-box" aria-hidden="true" hidden></div>
+            <button class="agent-pointer" type="button" data-agent-pointer hidden><span></span></button>
+            <div class="animation-toolbar" data-animation-toolbar hidden>
+              <div class="clip-controls">
+                <button type="button" class="secondary animation-icon" data-animation-play aria-label="Play" title="Play" disabled>
+                  <svg data-play-icon viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/></svg>
+                  <svg data-pause-icon viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M9 6v12m6-12v12" stroke-width="3"/></svg>
+                </button>
+                <select data-animation-clip aria-label="Animation clip"></select>
+              </div>
+            </div>
+            <div class="rendered-player" data-rendered-player hidden>
+              <video data-rendered-video controls playsinline preload="metadata" aria-label="Rendered animation" hidden></video>
+              <p data-rendered-placeholder role="status">Render this clip to see its MP4 here.</p>
+            </div>
+            <section class="cycles-overlay" data-cycles-overlay aria-label="Cycles render" hidden>
+              <header class="cycles-bar">
+                <span data-cycles-caption role="status"></span>
+                <button type="button" class="secondary" data-cycles-save hidden>Save PNG…</button>
+                <button type="button" class="secondary" data-cycles-close aria-keyshortcuts="Escape" title="Back to 3D (Esc)">Back to 3D</button>
+              </header>
+              <img data-cycles-image alt="" hidden>
+              <div class="cycles-busy" data-cycles-busy hidden>
+                <span class="running-spinner" aria-hidden="true"></span>
+                <span data-cycles-progress role="status">Rendering in Blender (Cycles)…</span>
+                <button type="button" class="secondary" data-cycles-cancel>Cancel</button>
+              </div>
+              <p class="cycles-error" data-cycles-error role="alert" hidden></p>
+            </section>
+          </div>
+          <section class="activity-drawer" data-activity-drawer aria-label="Activity">
+            <header class="activity-bar">
+              <div class="key-hints" data-key-hints role="note" aria-label="Keys for the 3D view"></div>
+              <button type="button" class="viewport-activity" data-viewport-activity aria-controls="viewport-step-history" aria-expanded="false" hidden>
+                <svg class="step-chevron" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="m2.5 7.5 3.5-3.5 3.5 3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="activity-label">Activity</span>
+                <span class="running-spinner" aria-hidden="true"></span>
+                <strong data-active-agent></strong><span data-active-action></span>
+                <small data-live-draft hidden>Live draft</small>
+              </button>
+              <span class="activity-idle" title="Fabric's steps show here while it works">No activity</span>
+              <button type="button" class="viewport-draft-toggle" data-draft-toggle aria-pressed="false" title="Show the agent's live draft geometry (untextured) instead of the last shaded model" hidden>Live draft</button>
+              <button type="button" class="viewport-draft-toggle" data-follow-agent aria-pressed="false" title="Frame each object the agent changes. Off keeps your camera where it is." hidden>Follow agent</button>
+              <button type="button" class="activity-log" data-show-diagnostics hidden>Full log</button>
+            </header>
+            <ol class="viewport-step-history" id="viewport-step-history" aria-label="Agent activity history" data-step-history hidden></ol>
+          </section>
+          <section class="animation-panel" data-view-animation aria-label="Animation timeline" hidden>
+            <div class="animation-accessories">
+              <span data-animation-cameras hidden><select data-animation-camera aria-label="Preview camera"></select></span>
+              <button type="button" class="secondary" data-export-render hidden>Export MP4…</button>
+            </div>
+            <input type="range" data-animation-frame aria-label="Scrub animation" min="1" max="1" value="1" disabled>
+            <div class="animation-keys" data-animation-keys aria-label="Keyframe tracks"></div>
+            <form class="animation-fields" data-animation-key hidden>
+              <label>Frame <input name="frame" type="number" min="1" max="3600" required></label>
+              <span data-key-space>World location</span>
+              <label>X <input name="x" type="number" step="any" required></label>
+              <label>Y <input name="y" type="number" step="any" required></label>
+              <label>Z <input name="z" type="number" step="any" required></label>
+              <button type="submit" class="primary">Save key</button>
+            </form>
+            <form class="animation-fields" data-animation-length hidden>
+              <label>End frame <input name="end" type="number" min="2" max="3600" required></label>
+              <button type="submit">Retime clip</button>
+            </form>
+            <span class="hint" role="status" data-animation-status>No animation clips</span>
+            <section class="simulations" data-simulations aria-label="Simulations" hidden>
+              <h3>Simulate</h3>
+              <ul data-simulation-list></ul>
+            </section>
+          </section>
+        </section>
+        <div class="splitter" data-splitter="chat" role="separator" aria-orientation="vertical" aria-label="Resize the chat" tabindex="0"></div>
+        <section class="chat" aria-label="Conversation">
+          <header class="chat-header"><span class="run-state" role="status"><i class="state-dot" aria-hidden="true"></i><span data-run-state></span></span><time data-run-time hidden></time><small class="paid-generations" data-paid-generations hidden></small><span class="usage-figure" data-conversation-usage tabindex="0" hidden></span><div class="usage-popover" data-usage-popover role="tooltip" hidden></div></header>
+          <p class="blender-notice" data-blender-status role="alert" hidden></p>
+          <p class="blender-notice network-notice" data-network-status role="alert" hidden></p>
+          <div class="blender-notice disk-notice" data-disk-status role="alert" hidden><span data-disk-text></span> <button type="button" class="secondary" data-disk-banner-cleanup>Clean up</button></div>
+          <div class="transcript" tabindex="0" role="log" aria-live="polite"></div>
+          <div class="decision-dock" data-decision-dock data-empty aria-live="polite"></div>
+          <div class="reference-choice" data-reference-choice hidden><button type="button" data-reference-drafts aria-label="Quick pose sketches" title="Quick pose sketches" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l1-4 8-8 3 3-8 8zM9 4l3 3"/></svg></button><button type="button" data-reference-attach aria-label="Attach reference" title="Attach reference"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 9 4.5-4.5a1.5 1.5 0 0 1 2.1 2.1l-6 6a3 3 0 0 1-4.2-4.2l6-6"/></svg></button><button type="button" data-reference-generate aria-label="Generate reference" title="Generate reference"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3M11 6h.01"/></svg></button><button type="button" data-reference-decline aria-label="Build without reference" title="Build without reference"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10m-4-4 4 4-4 4"/></svg></button></div>
+          <form class="composer">
+            <div class="attachments" aria-live="polite"></div>
+            <p class="composer-blocked" data-composer-blocked hidden>Choose one of the three answers above to continue.</p>
+            <div class="prompt-input"><div class="prompt-editor"><div class="prompt-highlight" aria-hidden="true"></div><textarea rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="agent-suggestions" placeholder="Describe a scene or paste an image…"></textarea></div><div id="agent-suggestions" role="listbox" aria-label="Mention an agent" hidden></div></div>
+            <div class="board-context" data-board-context hidden><button type="button" data-chat-board></button><button type="button" data-clear-board aria-label="Clear Storyboard references" title="Clear Storyboard references">×</button></div><div class="hint" data-context></div><div class="hint mention-hint" data-mention-hint role="status" hidden></div><div class="hint" data-work-status role="status"></div>
+            <div class="hint missing-image-recovery" data-missing-images hidden role="status"><span>A reference image is unavailable.</span> <button type="button" data-continue-without-images>Continue without missing images</button></div>
+            <div class="composer-footer">
+              <input data-attach-input type="file" accept="image/png,image/jpeg,image/webp,.glb,.gltf,.bin,.blend,.blender,.obj,.stl,.fbx,.ply,.meshy" multiple hidden>
+              <input data-open-input type="file" accept=".glb,.gltf,.blend,.blender,.obj,.stl,.fbx,.ply,.meshy" multiple hidden>
+              <button type="button" data-attach aria-label="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 9 4.4-4.4a1.5 1.5 0 0 1 2.1 2.1L7 12.2a2.8 2.8 0 0 1-4-4l6-6"/></svg> Attach</button>
+              <button type="button" class="point-tool" data-point-mode aria-pressed="false" aria-label="Point at the model" aria-keyshortcuts="Escape" title="Point at the model: click spots on it to show Fabric where you mean (Esc to stop)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.5s4.5-4.2 4.5-7.8a4.5 4.5 0 0 0-9 0c0 3.6 4.5 7.8 4.5 7.8z"/><circle cx="8" cy="6.6" r="1.6"/></svg></button>
+              <button type="button" class="paper-select conversation-agent" data-conversation-agent aria-haspopup="menu" aria-expanded="false" aria-label="Agent for this conversation" title="Agent and model for this conversation"><span></span></button>
+              <button type="button" class="secondary" data-restore-parts hidden>Restore generated parts</button><button type="button" class="secondary" data-retry-provider hidden>Retry provider</button><span class="composer-spacer"></span><button type="button" class="stop-button" data-stop hidden><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Stop</button>
+              <button type="button" data-ask-board-agent hidden>Ask agent</button>
+              <button class="primary" type="submit" aria-label="Send prompt" disabled><span data-send-label hidden></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3m-4 4 4-4 4 4"/></svg></button>
+            </div>
+          </form>
+        </section>
+      </div>
+      <section class="settings" data-panel="agents" hidden>
+        <div class="agents-header">
+          <h1>Agents</h1>
+          <div class="agents-toolbar">
+            <button type="button" class="secondary" data-restore-agents hidden>Restore built-in agents</button>
+            <button type="button" class="primary" data-add-agent>Add agent</button>
+          </div>
+        </div>
+        <p class="hint">Turn agents on or off, edit their instructions, tools and skills, or add your own. Mention an enabled agent with @ to send it a message. Effort controls how much the model reasons; Default uses the provider setting. Leave the time budget blank for unlimited time.</p>
+        <label class="check agents-solo"><input data-solo-mode type="checkbox" aria-label="Solo mode"><span><strong>Solo mode</strong>: one assistant does everything instead of the team of specialists below (experimental)</span></label>
+        <p class="hint" data-coordinator-note></p>
+        <p class="hint agents-status" data-agents-status role="status"></p>
+        <div class="agent-list"></div>
+        <div class="note-section" data-scene-tools hidden>
+          <h2>SCENE TOOLS</h2>
+          <div data-tool-list></div>
+        </div>
+      </section>
+      <section class="settings diagnostics" data-panel="diagnostics" hidden>
+        <div class="diagnostics-header">
+          <h1>Diagnostics</h1>
+          <div><button type="button" data-refresh-log>Refresh</button><button type="button" data-copy-log>Copy log</button><button type="button" data-clear-log>Clear log</button></div>
+        </div>
+        <p class="hint" data-log-path></p>
+        <textarea data-log-output aria-label="Diagnostic log" readonly spellcheck="false"></textarea>
+        <p class="hint" data-log-status role="status"></p>
+      </section>
+      <section class="settings config" data-panel="config" hidden>
+        <h1>Configuration</h1>
+        <section class="note-section config-group" aria-labelledby="config-agent">
+          <h2 id="config-agent">AGENT</h2>
+          <label>Default for new conversations
+            <select data-agent-backend aria-label="Default agent for new conversations">
+              <option value="codex">Codex (your subscription)</option>
+              <option value="claude">Claude (your subscription)</option>
+              <option value="fabric_cloud">Fabric Cloud</option>
+              <option value="custom_api">Custom API (OpenAI-compatible)</option>
+            </select>
+          </label>
+          <p class="hint">Each conversation keeps its own agent and model; change it from the menu beside Attach. Image generation, model generation and rigging use Fabric Cloud's public tools with every agent.</p>
+          <div class="config-fields" data-agent-fields="codex" hidden>
+            <label>Codex model<input data-codex-model placeholder="gpt-6-sol" maxlength="150" spellcheck="false"></label>
+            <p class="hint" data-codex-status role="status"></p>
+          </div>
+          <div class="config-fields" data-agent-fields="claude" hidden>
+            <label>Claude model
+              <select data-claude-model aria-label="Claude model">
+                <option value="">Claude Code default</option>
+                <option value="fable">Fable (latest)</option>
+                <option value="opus">Opus (latest)</option>
+                <option value="opus[1m]">Opus, 1M context</option>
+                <option value="sonnet">Sonnet (latest)</option>
+                <option value="sonnet[1m]">Sonnet, 1M context</option>
+                <option value="haiku">Haiku (latest)</option>
+                <option value="custom">Custom model ID…</option>
+              </select>
+            </label>
+            <label data-claude-model-custom hidden>Claude model ID<input data-claude-model-id placeholder="claude-opus-5-5" maxlength="150" spellcheck="false"></label>
+            <p class="hint" data-claude-status role="status"></p>
+          </div>
+          <div class="config-fields" data-turn-limit-fields hidden>
+            <label>Turn time limit (seconds)<input data-turn-time type="number" min="0" max="3600" step="10" placeholder="300" aria-label="Turn time limit in seconds"></label>
+            <label class="check"><input data-reviewer type="checkbox" checked aria-label="Review a first build once"> Take one second look at a first build (never at edits)</label>
+            <p class="hint">When one agent reply runs longer, Fabric stops it, keeps what it wrote and asks it to continue in smaller steps. 0 turns the limit off.</p>
+          </div>
+          <div class="config-fields">
+            <label>Blender step time limit (seconds)<input data-step-time type="number" min="0" max="3600" step="10" placeholder="120" aria-label="Blender step time limit in seconds"></label>
+            <p class="hint">When one Blender script runs longer, Fabric stops it, keeps the scene as it was and tries a faster way. Fabric's own imports and exports are not cut. 0 turns the limit off.</p>
+          </div>
+          <div class="config-fields" data-agent-fields="fabric_cloud" hidden>
+            <label>Access token<input data-fabric-server-token type="password" autocomplete="off" spellcheck="false" placeholder="Your Fabric access token"></label>
+            <p class="hint" data-fabric-account role="status"></p>
+          </div>
+          <form class="config-fields" data-agent-fields="custom_api" data-custom-api hidden>
+            <label data-custom-provider-field hidden>Provider
+              <select data-custom-provider aria-label="Custom API provider"></select>
+            </label>
+            <label>Name<input name="name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="Shown in each conversation's agent menu"></label>
+            <label>Base URL<input name="base" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
+            <label>Model<input name="model" maxlength="150" autocomplete="off" spellcheck="false" placeholder="gpt-6.1-sol"></label>
+            <label><span>API key <span class="optional">optional</span></span><input name="key" type="password" maxlength="4096" autocomplete="off" spellcheck="false"></label>
+            <p class="hint">Sent as a bearer token and kept in your system keychain. Leave blank for local servers such as Ollama or LM Studio.</p>
+            <div class="config-actions">
+              <button type="submit" class="primary">Save</button>
+              <button type="button" data-test-api>Test connection</button>
+              <button type="button" data-clear-key hidden>Remove saved key</button>
+              <button type="button" data-remove-provider hidden>Remove provider</button>
+            </div>
+            <p class="hint" data-dev-status role="status"></p>
+            <div class="config-images">
+              <p class="hint" data-custom-api-images role="status"></p>
+              <button type="button" data-recheck-images hidden>Re-check</button>
+            </div>
+          </form>
+        </section>
+        <section class="note-section config-group" aria-labelledby="config-drafts" data-openrouter-section hidden>
+          <h2 id="config-drafts">QUICK SKETCHES</h2>
+          <form class="config-fields" data-openrouter>
+            <label><span>OpenRouter API key <span class="optional">optional</span></span><input name="key" type="password" maxlength="512" autocomplete="off" spellcheck="false"></label>
+            <p class="hint">Quick Recraft pose sketches before the final reference. The key is sent only to openrouter.ai and kept in your system keychain; OPENROUTER_API_KEY or openrouter.env in Fabric's config folder take precedence.</p>
+            <div class="config-actions"><button type="submit" class="primary">Save</button></div>
+            <p class="hint" data-openrouter-status role="status"></p>
+          </form>
+        </section>
+        <section class="note-section config-group" aria-labelledby="config-computer" data-hardware>
+          <h2 id="config-computer">THIS COMPUTER</h2>
+          <p class="hardware-tier" data-hardware-tier role="status"></p>
+          <p class="hint hardware-specs" data-hardware-specs></p>
+          <label>Treat this computer as
+            <select data-hardware-choice aria-label="Treat this computer as">
+              <option value="auto">Auto (detected)</option>
+              <option value="weak">Weak: cheaper renders and shorter work</option>
+              <option value="normal">Normal</option>
+              <option value="strong">Strong: more render samples</option>
+            </select>
+          </label>
+          <p class="hint" data-hardware-defaults></p>
+          <p class="hint" data-hardware-status role="status"></p>
+        </section>
+        <section class="note-section config-group" aria-labelledby="config-usage">
+          <h2 id="config-usage">USAGE</h2>
+          <p class="hint">Output tokens only: input and cached tokens are never counted. Conversations from before this was recorded show "not recorded".</p>
+          <table class="usage-table" data-usage-table>
+            <thead><tr>
+              <th scope="col" aria-sort="none"><button type="button" data-usage-sort="name">Conversation</button></th>
+              <th scope="col" aria-sort="descending"><button type="button" data-usage-sort="out">Output tokens</button></th>
+              <th scope="col" aria-sort="none"><button type="button" data-usage-sort="paid">Paid generations</button></th>
+              <th scope="col" aria-sort="none"><button type="button" data-usage-sort="last">Last run</button></th>
+            </tr></thead>
+            <tbody data-usage-rows></tbody>
+          </table>
+        </section>
+        <section class="note-section config-group" aria-labelledby="config-output">
+          <h2 id="config-output">OUTPUT</h2>
+          <label>Export remeshing
+            <select data-topology aria-label="Model topology">
+              <option value="quads">Quads (remeshed, maps baked)</option>
+              <option value="triangles">Keep triangles</option>
+              <option value="source" selected>As generated</option>
+            </select>
+          </label>
+          <p class="hint">Generated meshes keep their geometry and texture resolution. Quad remeshing is optional at export. Face reduction requires a requested face budget and must pass detail checks.</p>
+          <label>Ask before using generated references
+            <select data-reference-approval aria-label="Ask before using generated references">
+              <option value="first">First reference only</option>
+              <option value="every">Every reference</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+          <p class="hint">First reference only: you review the reference for a new subject; views the agents make from it while building (an object in the scene, a part, a close-up) are used right away and shown in the chat.</p>
+        </section>
+        <section class="note-section config-group" data-feedback-config aria-labelledby="config-feedback" hidden>
+          <h2 id="config-feedback">FEEDBACK</h2>
+          <label>Ratings on replies
+            <select data-feedback-consent aria-label="Ratings on replies">
+              <option value="local">Keep on this computer</option>
+              <option value="send">Send to the Fabric team</option>
+            </select>
+          </label>
+          <p class="hint">Thumbs up and down, the reasons you pick, your comment and a short excerpt of the reply, with a random ID for this installation. Nothing is sent to the agents. Ratings made while kept local stay local.</p>
+          <p class="hint" data-feedback-status role="status"></p>
+        </section>
+        <section class="note-section config-group" aria-labelledby="config-collaboration">
+          <h2 id="config-collaboration">COLLABORATION</h2>
+          <label>Room code<input data-room-code placeholder="Paste a room code" spellcheck="false"></label>
+          <div class="config-actions">
+            <button type="button" data-room-create>Share current scene</button>
+            <button type="button" data-room-join>Join room</button>
+            <button type="button" data-room-leave>Leave</button>
+          </div>
+          <p class="hint" data-room-hint hidden>Rooms need a Fabric access token. Choose Fabric Cloud above to enter yours.</p>
+          <p data-room-status role="status"></p>
+        </section>
+        <section class="note-section config-group" data-managed-config aria-labelledby="config-managed" hidden>
+          <h2 id="config-managed">MANAGED DESKTOP</h2>
+          <p data-cloud-status role="status">Checking connection…</p>
+          <p class="hint">Set up at launch by your organization. Fabric Cloud reports this desktop's usage.</p>
+        </section>
+        <details class="note-section config-group config-about">
+          <summary>About this installation</summary>
+          <label>Installation ID<input data-install-id readonly spellcheck="false"></label>
+        </details>
+        <p class="hint app-version" data-app-version></p>
+      </section>
+    </main>
+  </div>
+  <div class="context-menu" role="menu" aria-label="Context actions" hidden></div>
+  <dialog class="export-dialog" aria-labelledby="export-heading">
+    <form>
+      <h2 id="export-heading">Export scene</h2>
+      <fieldset>
+        <legend>File format</legend>
+        <label><input type="radio" name="format" value="glb" checked autofocus><span>GLB</span><small>Triangulated</small></label>
+        <label><input type="radio" name="format" value="gltf"><span>glTF</span><small>Triangulated</small></label>
+        <label><input type="radio" name="format" value="blend"><span>Blender (.blend)</span><small>Keeps quads</small></label>
+        <label><input type="radio" name="format" value="fbx"><span>FBX</span><small>.fbx</small></label>
+        <label><input type="radio" name="format" value="obj"><span>OBJ</span><small>Mesh only</small></label>
+        <label><input type="radio" name="format" value="stl"><span>STL</span><small>Mesh only</small></label>
+        <label><input type="radio" name="format" value="ply"><span>PLY</span><small>Mesh only</small></label>
+      </fieldset>
+      <label class="export-optimize"><input type="checkbox" name="optimize" data-export-optimize>
+        <span>Remesh export</span><small>Optional quad remeshing; original geometry is kept by default</small></label>
+      <label class="export-topology">Topology
+        <select name="topology" aria-label="Export topology">
+          <option value="quads">Quads</option>
+          <option value="triangles">Keep triangles</option>
+          <option value="source">As generated</option>
+        </select>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-export>Cancel</button>
+        <button type="submit" class="primary">Export…</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="conversation-name" aria-labelledby="conversation-name-heading">
+    <form>
+      <h2 id="conversation-name-heading">Rename conversation</h2>
+      <label>Conversation name <input name="title" maxlength="96" required autofocus></label>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-rename>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="conversation-name" id="conversation-model" aria-labelledby="conversation-model-heading">
+    <form>
+      <h2 id="conversation-model-heading">Model for this conversation</h2>
+      <label><span data-conversation-model-label>Model ID</span><input name="model" maxlength="150" required spellcheck="false" autocomplete="off"></label>
+      <p class="hint" data-conversation-model-hint></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-model>Cancel</button>
+        <button type="submit" class="primary">Use model</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="conversation-name" id="conversation-project-name" aria-labelledby="conversation-project-heading">
+    <form>
+      <h2 id="conversation-project-heading">New project</h2>
+      <label>Project name <input name="title" maxlength="64" required autofocus></label>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-project>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <template id="conversation-project-actions">
+    <div class="conversation-project-actions">
+      <button type="button" data-project-new-chat>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+      </button>
+      <button type="button" data-project-delete>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11m-9.5 0 .5 9h7l.5-9m-6-2h4m-4 4v5m4-5v5"/></svg>
+      </button>
+    </div>
+  </template>
+  <dialog class="conversation-delete" id="conversation-project-delete" aria-labelledby="project-delete-heading" aria-describedby="project-delete-detail">
+    <form>
+      <h2 id="project-delete-heading">Delete project?</h2>
+      <p id="project-delete-detail"></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-project-delete autofocus>Cancel</button>
+        <button type="submit" class="primary">Delete project</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="conversation-name" id="conversation-project-move" aria-labelledby="conversation-project-move-heading">
+    <form>
+      <h2 id="conversation-project-move-heading">Move to project</h2>
+      <label>Project <select name="project" aria-label="Project" autofocus></select></label>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-move>Cancel</button>
+        <button type="submit" class="primary">Move</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="agent-editor" aria-labelledby="agent-editor-heading">
+    <form novalidate>
+      <h2 id="agent-editor-heading">Add agent</h2>
+      <div class="agent-editor-fields">
+        <label>Name<input name="name" autocomplete="off" spellcheck="false" required></label>
+        <label>ID <span class="hint">used in @mentions</span><input name="id" autocomplete="off" spellcheck="false" maxlength="32" pattern="[a-z0-9][a-z0-9\-]{0,31}"></label>
+        <label class="wide">Description<input name="description" autocomplete="off"></label>
+        <label class="wide">Role<select name="role" data-native-select></select></label>
+        <p class="hint wide" data-role-note></p>
+        <label class="wide" data-solo-field hidden>Do the work itself<select name="solo" data-native-select>
+          <option value="auto">Automatic: when no specialist is enabled</option>
+          <option value="on">Always: run tools itself, never hand off</option>
+          <option value="off">Never: only plan handoffs to specialists</option>
+        </select></label>
+      </div>
+      <label class="agent-instructions"><span>Instructions <span class="hint" data-instructions-count></span></span>
+        <textarea name="instructions" rows="10" spellcheck="false"></textarea></label>
+      <p class="hint" data-instructions-note></p>
+      <fieldset><legend>Fabric tools</legend><div class="agent-checks" data-agent-tools="fabric"></div></fieldset>
+      <fieldset><legend>Blender tools</legend><div class="agent-checks" data-agent-tools="blender"></div></fieldset>
+      <fieldset><legend>Skills</legend><div class="agent-checks" data-agent-skills></div></fieldset>
+      <p class="agent-editor-error" role="alert" data-agent-error></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-reset-agent hidden>Reset to default</button>
+        <span class="dialog-spacer"></span>
+        <button type="button" data-cancel-agent>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="agent-confirm" aria-labelledby="agent-confirm-heading" aria-describedby="agent-confirm-detail">
+    <form>
+      <h2 id="agent-confirm-heading"></h2>
+      <p id="agent-confirm-detail"></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-confirm autofocus>Cancel</button>
+        <button type="submit" class="primary">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="agent-confirm blender-detached" aria-labelledby="blender-detached-heading" aria-describedby="blender-detached-detail">
+    <form>
+      <h2 id="blender-detached-heading"></h2>
+      <p id="blender-detached-detail"></p>
+      <div class="dialog-actions">
+        <button type="button" data-blender-detached-cancel autofocus>Not now</button>
+        <span class="dialog-spacer"></span>
+        <button type="button" class="secondary" data-blender-detached-secondary hidden>Discard</button>
+        <button type="submit" class="primary">Reconnect</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="agent-confirm disk-dialog" id="disk-low" aria-labelledby="disk-low-heading" aria-describedby="disk-low-detail">
+    <form>
+      <h2 id="disk-low-heading">Disk space is low</h2>
+      <div class="disk-space"><strong data-disk-free></strong><span>available</span></div>
+      <p id="disk-low-detail"></p>
+      <p class="disk-usage" data-disk-usage></p>
+      <p class="disk-usage" data-disk-result role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" data-disk-cleanup>Check again</button>
+        <button type="button" data-disk-cancel autofocus>Cancel</button>
+        <button type="submit" class="primary" data-disk-continue>Continue</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="conversation-delete" id="conversation-delete" aria-labelledby="conversation-delete-heading" aria-describedby="conversation-delete-detail">
+    <form>
+      <h2 id="conversation-delete-heading">Delete conversation?</h2>
+      <p id="conversation-delete-detail"></p>
+      <ul class="conversation-delete-names" data-delete-names hidden></ul>
+      <p class="conversation-delete-kept" data-delete-kept hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel-delete autofocus>Cancel</button>
+        <button type="submit" class="primary" data-confirm-delete>Delete</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+<script src="keys.js"></script><script src="viewport.js"></script><script src="vendor/rig-view.js"></script><script src="rig-glb.js"></script><script src="glb-units.js"></script><script src="topology.js"></script><script src="polygon-store.js"></script><script src="live-scene.js"></script><script src="scene-ops.js"></script><script src="live-log.js"></script><script src="transform-gizmo.js"></script><script src="edit-mode.js"></script><script src="pointing.js"></script><script src="drop-import.js"></script><script src="rig-editor.js"></script><script src="animation.js"></script><script src="simulate.js"></script><script src="selection.js"></script><script src="key-hints.js"></script><script src="storyboard.js"></script><script src="durable-files.js"></script><script src="workspace.js"></script><script src="references.js"></script><script src="agents.js"></script><script src="vision.js"></script><script src="markdown.js"></script><script src="chat-pending.js"></script><script src="stream.js"></script><script src="agent-choice.js"></script><script src="placeholder.js"></script><script src="progress-cards.js"></script><script src="run-summary.js"></script><script src="chat-timeline.js"></script><script src="layout.js"></script><script src="object-visibility.js"></script><script src="outliner.js"></script><script src="solo-result.js"></script><script src="generation-silhouette.js"></script><script src="scene-actions.js"></script><script src="history-panel.js"></script><script src="move-queue.js"></script><script src="blender-detached.js"></script><script src="network-status.js"></script><script src="disk-status.js"></script><script src="hardware.js"></script><script src="render-images.js"></script><script src="transcript.js"></script><script src="feedback.js"></script><script src="conversation-selection.js"></script><script src="conversation-usage.js"></script><script src="app.js"></script></body></html>

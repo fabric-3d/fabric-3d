@@ -9,14 +9,18 @@
 #include "DNA_collection_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_space_types.h"
+#include "DNA_text_types.h"
 
 #include "BKE_layer.hh"
 #include "BKE_library.hh"
+#include "BKE_main.hh"
+#include "BKE_idprop.hh"
 
 #include "BLI_listbase.hh"
 #include "BLI_listbase_wrapper.hh"
 #include "BLI_map.hh"
 #include "BLI_set.hh"
+#include "BLI_string.hh"
 #include "BLI_vector.hh"
 
 #include "../outliner_intern.hh"
@@ -104,7 +108,34 @@ ListBaseT<TreeElement> TreeDisplayViewLayer::build_tree(const TreeSourceData &so
     }
   }
 
-  return tree;
+  /* Conversations are native tree entries, backed by persistent Text IDs. The
+   * active entry owns the normal scene hierarchy; objects keep their existing
+   * selection, visibility and collection controls. */
+  ListBaseT<TreeElement> conversations = {};
+  bool attached = false;
+  const IDProperty *active = IDP_GetPropertyFromGroup_null(scene->id.properties, "fabric_chat");
+  for (Text &text : source_data.bmain->texts) {
+    if (!STRPREFIX(text.id.name + 2, ".fabric:")) {
+      continue;
+    }
+    TreeElement *entry = add_id_element({.lb = &conversations, .expand = false}, &text.id);
+    entry->name = text.id.name + 10;
+    if (active && active->type == IDP_STRING && STREQ(IDP_string_get(active), text.id.name + 2)) {
+      BLI_movelisttolist(&entry->subtree, &tree);
+      attached = true;
+      for (TreeElement &child : entry->subtree) {
+        child.parent = entry;
+      }
+      TREESTORE(entry)->flag &= ~TSE_CLOSED;
+    }
+  }
+  if (conversations.is_empty()) {
+    return tree;
+  }
+  if (!attached) {
+    BLI_movelisttolist(&conversations, &tree);
+  }
+  return conversations;
 }
 
 void TreeDisplayViewLayer::add_view_layer(Scene &scene,

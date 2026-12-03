@@ -311,6 +311,12 @@ Vector<StringRef> textbox_wrap_placeholder(ButtonTextBox *textbox)
   return cache.wrapped_lines;
 }
 
+bool textbox_is_resizable(const ButtonTextBox *textbox)
+{
+  return textbox->block->name != "FABRIC_HT_composer" &&
+         textbox->block->name != "FABRIC_PT_thoughts";
+}
+
 float textbox_grip_height()
 {
   return UI_UNIT_Y * 0.55f;

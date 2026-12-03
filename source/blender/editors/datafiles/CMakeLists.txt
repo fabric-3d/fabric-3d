@@ -186,6 +186,13 @@ if(WITH_BLENDER)
     # Blender UI only.
 
     set(SVG_FILENAMES_NOEXT
+      fabric_attach
+      fabric_move
+      fabric_rotate
+      fabric_scale
+      fabric_box_select
+      fabric_stop
+      fabric_sparkles
       action
       action_slot
       action_tweak

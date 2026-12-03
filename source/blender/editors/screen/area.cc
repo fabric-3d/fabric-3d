@@ -38,6 +38,7 @@
 #include "ED_asset_shelf.hh"
 #include "ED_buttons.hh"
 #include "ED_image.hh"
+#include "ED_view3d.hh"
 #include "ED_screen.hh"
 #include "ED_screen_types.hh"
 #include "ED_space_api.hh"
@@ -321,6 +322,11 @@ static void region_draw_azones(ScrArea *area, ARegion *region)
         area_draw_azone(area, region, &az);
       }
       else if (az.type == AZONE_REGION) {
+        if (area->spacetype == SPACE_FABRIC ||
+            (area->spacetype == SPACE_VIEW3D &&
+             BKE_area_find_region_type(area, RGN_TYPE_CHANNELS))) {
+          continue;
+        }
         if (az.region && !(az.region->flag & RGN_FLAG_POLL_FAILED)) {
           /* only display tab or icons when the region is hidden */
           if (az.region->flag & (RGN_FLAG_HIDDEN | RGN_FLAG_TOO_SMALL)) {
@@ -1640,7 +1646,10 @@ static void region_overlap_fix(ScrArea *area, ARegion *region)
 
 bool ED_region_is_overlap(const int spacetype, const int regiontype)
 {
-  if (regiontype == RGN_TYPE_HUD) {
+  if (regiontype == RGN_TYPE_HUD ||
+      (spacetype == SPACE_PROPERTIES && regiontype == RGN_TYPE_NAV_BAR) ||
+      (spacetype == SPACE_VIEW3D && ELEM(regiontype, RGN_TYPE_FOOTER, RGN_TYPE_EXECUTE)))
+  {
     return true;
   }
   if ((U.uiflag2 & USER_REGION_OVERLAP) == 0) {
@@ -1744,13 +1753,25 @@ static void region_rect_recursive(
   int prefsizey;
 
   if (region->regiontype == RGN_TYPE_HEADER) {
-    prefsizey = ED_area_headersize();
+    if (area->spacetype == SPACE_PROPERTIES) {
+      const auto *space = reinterpret_cast<const SpaceProperties *>(area->spacedata.first());
+      prefsizey = space->mainbuser == BCONTEXT_FABRIC ? int(41 * UI_SCALE_FAC) : ED_area_headersize();
+    }
+    else if (area->spacetype == SPACE_FABRIC) {
+      prefsizey = int(69 * UI_SCALE_FAC);
+    }
+    else {
+      prefsizey = ED_area_headersize();
+    }
   }
   else if (region->regiontype == RGN_TYPE_TOOL_HEADER) {
     prefsizey = ED_area_headersize();
   }
   else if (region->regiontype == RGN_TYPE_FOOTER) {
-    prefsizey = ED_area_footersize();
+    prefsizey = ELEM(area->spacetype, SPACE_PROPERTIES, SPACE_VIEW3D, SPACE_TOPBAR, SPACE_FABRIC) ?
+                    UI_SCALE_FAC * (region->sizey > 1 ? region->sizey + 0.5f :
+                                                      region->runtime->type->prefsizey) :
+                    ED_area_footersize();
   }
   else if (region->regiontype == RGN_TYPE_SCRUBBING) {
     prefsizey = 0.9f * ED_area_footersize();
@@ -2290,6 +2311,7 @@ void ED_area_update_region_sizes(wmWindowManager *wm, wmWindow *win, ScrArea *ar
   rcti rect = area->totrct;
   rcti overlap_rect = rect;
   region_rect_recursive(area, area->regionbase.first(), &rect, &overlap_rect, 0);
+  ED_buttons_position_navigation(area);
 
   /* Dynamically sized regions may have changed region sizes, so we have to force azone update. */
   area_azone_init(win, screen, area);
@@ -2384,6 +2406,31 @@ void ED_area_init(bContext *C, const wmWindow *win, ScrArea *area)
   rcti window_rect;
   WM_window_screen_rect_calc(win, &window_rect);
 
+  /* Migrate upstream Properties layouts before region types and geometry are
+   * initialized. Adding regions in SpaceType.init is too late for this pass. */
+  if (area->spacetype == SPACE_PROPERTIES) {
+    ED_buttons_ensure_regions(area);
+  }
+  if (area->spacetype == SPACE_VIEW3D) {
+    ED_view3d_fabric_regions_ensure(C, area);
+  }
+  if (area->spacetype == SPACE_TOPBAR) {
+    ARegion *title = BKE_area_find_region_type(area, RGN_TYPE_FOOTER);
+    if (!title) {
+      title = BKE_area_region_new();
+      title->regiontype = RGN_TYPE_FOOTER;
+      BLI_addhead(&area->regionbase, title);
+    }
+    title->alignment = RGN_ALIGN_TOP;
+    title->sizey = 38;
+    const bool simple = STRPREFIX(screen->id.name + 2, ".Fabric Simple");
+    for (ARegion &region : area->regionbase) {
+      if (region.regiontype == RGN_TYPE_HEADER) {
+        if (simple) { region.flag |= RGN_FLAG_HIDDEN; }
+        else { region.flag &= ~RGN_FLAG_HIDDEN; }
+      }
+    }
+  }
   ED_area_and_region_types_init(area);
 
   /* area sizes */
@@ -2395,6 +2442,7 @@ void ED_area_init(bContext *C, const wmWindow *win, ScrArea *area)
   rcti rect = area->totrct;
   rcti overlap_rect = rect;
   region_rect_recursive(area, area->regionbase.first(), &rect, &overlap_rect, 0);
+  ED_buttons_position_navigation(area);
   area->flag &= ~AREA_FLAG_REGION_SIZE_UPDATE;
 
   /* default area handlers */
@@ -3158,6 +3206,13 @@ static ThemeColorID region_background_color_id(const bContext * /*C*/, const ARe
 
 void ED_region_clear(const bContext *C, const ARegion *region, const int /*ThemeColorID*/ colorid)
 {
+  if (CTX_wm_area(C) && CTX_wm_area(C)->spacetype == SPACE_PROPERTIES &&
+      region->regiontype == RGN_TYPE_NAV_BAR && region->overlap)
+  {
+    ui::view2d_view_restore(C);
+    GPU_clear_color(0, 0, 0, 0);
+    return;
+  }
   if (region->overlap) {
     /* view should be in pixelspace */
     ui::view2d_view_restore(C);
@@ -3705,6 +3760,17 @@ void ED_region_draw_overflow_indication(const ScrArea *area,
                                         const ARegion *region,
                                         const rcti *mask)
 {
+  /* Fabric's scene tree and chat use flat native dividers. Scrollbars
+   * communicate overflow without shadows along their shared boundaries. */
+  if (area->spacetype == SPACE_OUTLINER) {
+    return;
+  }
+  if (area->spacetype == SPACE_PROPERTIES) {
+    const SpaceProperties *properties = reinterpret_cast<const SpaceProperties *>(area->spacedata.first());
+    if (properties && properties->mainb == BCONTEXT_FABRIC) {
+      return;
+    }
+  }
   if (!(region->flag & RGN_FLAG_INDICATE_OVERFLOW)) {
     return;
   }
@@ -3919,7 +3985,8 @@ void ED_region_panels_draw(const bContext *C, ARegion *region)
                                   short(UI_PANEL_CATEGORY_MIN_WIDTH + ui::PANEL_MIN_DRAW_WIDTH) :
                                   std::min(region->runtime->type->prefsizex,
                                            ui::PANEL_MIN_DRAW_WIDTH);
-  if (region->winx >= (min_draw_size * UI_SCALE_FAC / aspect)) {
+  if ((CTX_wm_area(C)->spacetype == SPACE_PROPERTIES && region->regiontype == RGN_TYPE_NAV_BAR) ||
+      region->winx >= (min_draw_size * UI_SCALE_FAC / aspect)) {
     ui::panels_draw(C, region);
   }
   /* Draw region search on top of panels. */
@@ -4238,7 +4305,10 @@ void ED_region_header_layout(const bContext *C, ARegion *region)
   bool region_layout_based = region->flag & RGN_FLAG_DYNAMIC_SIZE;
   const ScrArea *area = CTX_wm_area(C);
   const bool is_global = area && ELEM(area->spacetype, SPACE_TOPBAR, SPACE_STATUSBAR);
-  const int offset = is_global ? 4.0f * UI_SCALE_FAC : int(UI_HEADER_OFFSET);
+  const bool activity_chip = area && area->spacetype == SPACE_VIEW3D &&
+                             region->regiontype == RGN_TYPE_FOOTER;
+  const int offset = activity_chip ? 3.0f * UI_SCALE_FAC :
+                     is_global ? 4.0f * UI_SCALE_FAC : int(UI_HEADER_OFFSET);
 
   /* Height of buttons and scaling needed to achieve it. */
   const int buttony = min_ii(UI_UNIT_Y, region->winy - 2 * UI_SCALE_FAC);
@@ -4358,7 +4428,9 @@ void ED_region_header_draw_with_button_sections(const bContext *C,
    * background color like normal. */
   if (region->overlap) {
     region_clear_fully_transparent(C);
-    ui::region_button_sections_draw(region, bgcolorid, align);
+    if (!CTX_wm_area(C) || CTX_wm_area(C)->spacetype != SPACE_VIEW3D) {
+      ui::region_button_sections_draw(region, bgcolorid, align);
+    }
   }
   else {
     ED_region_clear(C, region, bgcolorid);

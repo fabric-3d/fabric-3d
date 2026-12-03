@@ -100,5 +100,6 @@ void BUTTONS_OT_file_browse(wmOperatorType *ot);
  */
 void BUTTONS_OT_directory_browse(wmOperatorType *ot);
 void BUTTONS_OT_context_menu(wmOperatorType *ot);
+void BUTTONS_OT_fabric_width(wmOperatorType *ot);
 
 }  // namespace blender

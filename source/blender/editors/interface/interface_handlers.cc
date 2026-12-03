@@ -516,6 +516,8 @@ struct HandleButtonData {
   /* post activate */
   ButtonActivateType posttype = {};
   Button *postbut = nullptr;
+  bool fabric_mention = false;
+  int fabric_copy_index = -1;
 };
 
 struct AfterFunc {
@@ -4123,6 +4125,21 @@ static int do_but_textedit(
 #endif
   ButtonTextBox *textbox = but->type == ButtonType::TextBox ? static_cast<ButtonTextBox *>(but) :
                                                               nullptr;
+  const bool activity_text = textbox && but->rnaprop &&
+                             STREQ(RNA_property_identifier(but->rnaprop), "activity_text");
+  if (activity_text && event->val == KM_PRESS) {
+    const bool command = event->modifier & (KM_OSKEY | KM_CTRL);
+    if (command && event->type == EVT_XKEY) {
+      textedit_copypaste(but, text_edit, UI_TEXTEDIT_COPY);
+      return WM_UI_HANDLER_BREAK;
+    }
+    if (ELEM(event->type, EVT_DELKEY, EVT_BACKSPACEKEY, EVT_RETKEY, EVT_PADENTER) ||
+        (command && ELEM(event->type, EVT_VKEY, EVT_ZKEY)) ||
+        (event->utf8_buf[0] && !command))
+    {
+      return WM_UI_HANDLER_BREAK;
+    }
+  }
   int prev_pos = but->pos;
   switch (event->type) {
     case MOUSEMOVE:
@@ -4230,6 +4247,39 @@ static int do_but_textedit(
           }
 #endif
           button_activate_state(C, but, BUTTON_STATE_EXIT);
+          /* A click on Chat's Copy control must apply on the first click even
+           * when its composer owns text focus in a different native region. */
+          if (textbox && block->name == "FABRIC_HT_composer") {
+            ScrArea *area = CTX_wm_area(C);
+            for (ARegion &target_region : area->regionbase) {
+              if (target_region.regiontype != RGN_TYPE_WINDOW) {
+                continue;
+              }
+              Button *target = button_find_mouse_over_ex(
+                  &target_region, event->xy, true, false, nullptr, nullptr);
+              if (target && target->optype && target->opptr &&
+                  STREQ(target->optype->idname, "FABRIC_OT_copy_message"))
+              {
+                char index[32];
+                RNA_string_get(target->opptr, "index", index);
+                data->fabric_copy_index = atoi(index);
+                break;
+              }
+            }
+          }
+          if (textbox && !textbox_is_resizable(textbox)) {
+            float mx = event->xy[0], my = event->xy[1];
+            window_to_block_fl(data->region, block, &mx, &my);
+            for (Button &candidate : block->buttons()) {
+              if (candidate.optype && STREQ(candidate.optype->idname, "FABRIC_OT_send") &&
+                  button_contains_pt(&candidate, mx, my))
+              {
+                data->postbut = &candidate;
+                data->posttype = BUTTON_ACTIVATE_APPLY;
+                break;
+              }
+            }
+          }
           retval = WM_UI_HANDLER_BREAK;
         }
       }
@@ -4367,6 +4417,16 @@ static int do_but_textedit(
         }
         else {
           button_activate_state(C, but, BUTTON_STATE_EXIT);
+          if (textbox && !textbox_is_resizable(textbox)) {
+            /* Native post-button activation commits the text first, then sends. */
+            for (Button &candidate : block->buttons()) {
+              if (candidate.optype && STREQ(candidate.optype->idname, "FABRIC_OT_send")) {
+                data->postbut = &candidate;
+                data->posttype = BUTTON_ACTIVATE_APPLY;
+                break;
+              }
+            }
+          }
         }
         retval = WM_UI_HANDLER_BREAK;
         break;
@@ -4538,6 +4598,14 @@ static int do_but_textedit(
     }
     but->changed = true;
 
+    if (textbox && !textbox_is_resizable(textbox) &&
+        but->block->name == "FABRIC_HT_composer" && event->utf8_buf[0] == '@' &&
+        (but->pos == 1 || ELEM(text_edit.edit_string[but->pos - 2], ' ', '\n', '\t')))
+    {
+      RNA_int_set(&but->rnapoin, "prompt_caret", but->pos);
+      data->fabric_mention = true;
+      button_activate_state(C, but, BUTTON_STATE_EXIT);
+    }
     if (data->searchbox) {
       searchbox_update(C, data->searchbox, but, true); /* true = reset */
     }
@@ -5504,7 +5572,7 @@ static int do_but_TEXTBOX(bContext *C,
             break;
           }
         }
-        if (BLI_rctf_isect_pt(&grip_rect, UNPACK2(event->xy))) {
+        if (textbox_is_resizable(textbox) && BLI_rctf_isect_pt(&grip_rect, UNPACK2(event->xy))) {
           if (win->cursor != WM_CURSOR_NS_SCROLL) {
             WM_cursor_modal_set(win, WM_CURSOR_NS_SCROLL);
             data->changed_cursor = true;
@@ -5543,7 +5611,7 @@ static int do_but_TEXTBOX(bContext *C,
         return WM_UI_HANDLER_BREAK;
       }
       /* Try activate the text-box grip button. */
-      if (BLI_rctf_isect_pt(&grip_rect, UNPACK2(event->xy))) {
+      if (textbox_is_resizable(textbox) && BLI_rctf_isect_pt(&grip_rect, UNPACK2(event->xy))) {
         button_activate_state(C, textbox, BUTTON_STATE_TEXTBOX_RESIZING);
         WM_cursor_modal_set(win, WM_CURSOR_NS_SCROLL);
         data->changed_cursor = true;
@@ -10786,6 +10854,8 @@ static int handle_button_event(bContext *C, const wmEvent *event, Button *but)
   if (data && data->state == BUTTON_STATE_EXIT) {
     Button *post_but = data->postbut;
     const ButtonActivateType post_type = data->posttype;
+    const bool fabric_mention = data->fabric_mention;
+    const int fabric_copy_index = data->fabric_copy_index;
 
     /* Reset the button value when empty text is typed. */
     if ((data->cancel == false) && (data->text_edit.edit_string != nullptr) &&
@@ -10813,6 +10883,15 @@ static int handle_button_event(bContext *C, const wmEvent *event, Button *but)
 
     button_activate_exit(C, but, data, (post_but == nullptr), false);
 
+    if (fabric_mention) {
+      WM_operator_name_call(C, "FABRIC_OT_mention", wm::OpCallContext::InvokeDefault, nullptr, nullptr);
+    }
+    if (fabric_copy_index >= 0) {
+      PointerRNA props = WM_operator_properties_create("FABRIC_OT_copy_message");
+      RNA_string_set(&props, "index", std::to_string(fabric_copy_index).c_str());
+      WM_operator_name_call(C, "FABRIC_OT_copy_message", wm::OpCallContext::ExecDefault, &props, nullptr);
+      WM_operator_properties_free(&props);
+    }
     /* for jumping to the next button with tab while text editing */
     if (post_but) {
       /* The post_but still has previous ranges (without the changes in active button considered),
@@ -13622,7 +13701,16 @@ bool textbutton_activate_rna(const bContext *C,
   ARegion *region_ctx = CTX_wm_region(C);
   /* Temporary context override for activating the button. */
   CTX_wm_region_set(const_cast<bContext *>(C), region);
+  const bool fabric_prompt = but_text->type == ButtonType::TextBox &&
+                             STREQ(rna_prop_id, "prompt");
+  if (fabric_prompt) {
+    but_text->flag |= BUT_ACTIVATE_ON_INIT_NO_SELECT;
+  }
   button_active_only(C, region, block_text, but_text);
+  if (fabric_prompt) {
+    but_text->pos = but_text->selsta = but_text->selend =
+        RNA_int_get(&but_text->rnapoin, "prompt_caret");
+  }
   CTX_wm_region_set(const_cast<bContext *>(C), region_ctx);
   return true;
 }

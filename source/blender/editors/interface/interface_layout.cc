@@ -53,6 +53,10 @@
 #include "buttons/interface_textbox.hh"
 #include "interface_intern.hh"
 
+#ifdef __APPLE__
+extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans, int count, float height);
+#endif
+
 namespace blender::ui {
 
 struct ButtonItem;
@@ -459,6 +463,10 @@ static int text_icon_width_ex(Layout *layout,
     }
 
     float margin = pad_factor.text;
+    if (layout->block()->name == "FABRIC_HT_thoughts" && !icon) {
+      /* The reference's compact activity chip has 5px text-side padding. */
+      margin = 0.5f;
+    }
     if (icon) {
       margin += pad_factor.icon;
     }
@@ -2816,6 +2824,9 @@ void Layout::textbox(const bContext *C,
       CTX_wm_region(C),
       fmt::format("{}.{}", RNA_struct_identifier(ptr->type), propname),
       initial_visible_lines);
+  if (propname == "activity_text") {
+    textbox_state->visible_lines = initial_visible_lines;
+  }
   this->textbox_with_state(ptr, propname, textbox_state, name_opt, placeholder);
 }
 
@@ -2826,6 +2837,9 @@ void Layout::textbox_with_state(PointerRNA *ptr,
                                 std::optional<StringRefNull> placeholder)
 {
   Block *block = this->block();
+  if (block->name == "FABRIC_HT_composer") {
+    textbox_state->visible_lines = 2;
+  }
   PropertyRNA *prop = RNA_struct_find_property_check(*ptr, propname.c_str(), PROP_STRING);
 
   BLI_assert(textbox_state);
@@ -6202,8 +6216,74 @@ int2 block_layout_resolve(Block *block)
   /* Link hit-targets need final button positions from layout resolve. */
   label_markdown_create_link_buttons(block);
 
+  for (Button &button : block->buttons()) {
+    if (button.icon == ICON_THREE_DOTS && button.str.empty()) {
+      button.drawflag &= ~BUT_ICON_LEFT;
+    }
+  }
+  for (Button &but : block->buttons()) {
+    if (but.optype && STREQ(but.optype->idname, "FABRIC_OT_conversation_open")) {
+      but.drawflag |= BUT_TEXT_LEFT;
+      but.drawflag &= ~BUT_TEXT_RIGHT;
+    }
+  }
+  if (block->name == "FABRIC_HT_composer") {
+    Button *send = nullptr;
+    Button *stop = nullptr;
+    for (Button &but : block->buttons()) {
+      if (!but.optype) {
+        continue;
+      }
+      if (STREQ(but.optype->idname, "FABRIC_OT_send") && but.str.empty()) {
+        send = &but;
+      }
+      else if (STREQ(but.optype->idname, "FABRIC_OT_stop")) {
+        stop = &but;
+      }
+    }
+    if (send) {
+      /* The arrow action is square in the actual native hit rectangle, not
+       * merely styled as a square before nested layouts squeeze its width. */
+      const float side = BLI_rctf_size_y(&send->rect);
+      const bContext *context = static_cast<bContext *>(block->evil_C);
+      if (context && CTX_wm_screen(context) &&
+          STRPREFIX(CTX_wm_screen(context)->id.name + 2, ".Fabric Simple")) {
+        const ARegion *region = CTX_wm_region(context);
+        if (region) {
+          send->rect.xmax = std::min(send->rect.xmax, region->winx - 23.0f * UI_SCALE_FAC);
+        }
+      }
+      send->rect.xmin = send->rect.xmax - side;
+      send->drawflag &= ~BUT_ICON_LEFT;
+      if (stop) {
+        stop->rect.xmax = send->rect.xmin - 6.0f * UI_SCALE_FAC;
+        stop->rect.xmin = stop->rect.xmax - side;
+        stop->drawflag &= ~BUT_ICON_LEFT;
+      }
+    }
+  }
   return block_size;
 }
+void fabric_titlebar_update_hit_areas(const ARegion *region, const Block *block, void *ghost_window)
+{
+#ifdef __APPLE__
+  Vector<float> controls;
+  for (const Button &button : block->buttons()) {
+    if (ELEM(button.type, ButtonType::Label, ButtonType::Sepr, ButtonType::SeprLine,
+             ButtonType::SeprSpacer)) {
+      continue;
+    }
+    rctf rect;
+    block_to_window_rctf(region, block, &rect, &button.rect);
+    controls.append(rect.xmin);
+    controls.append(rect.xmax);
+  }
+  GHOST_FabricTitlebarSetControls(ghost_window, controls.data(), controls.size() / 2, region->winy);
+#else
+  UNUSED_VARS(region, block, ghost_window);
+#endif
+}
+
 bool block_layout_needs_resolving(const Block *block)
 {
   return !block->layouts.is_empty();

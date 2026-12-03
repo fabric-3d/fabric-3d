@@ -64,6 +64,7 @@
 #include "ED_undo.hh"
 #include "ED_util.hh"
 #include "ED_view3d.hh"
+#include "ED_buttons.hh"
 
 #include "GPU_context.hh"
 
@@ -3912,6 +3913,9 @@ static ScrArea *area_event_inside(bContext *C, const int xy[2])
   wmWindow *win = CTX_wm_window(C);
   bScreen *screen = CTX_wm_screen(C);
 
+  if (ScrArea *floating = ED_buttons_navigation_area_at_xy(screen, xy)) {
+    return floating;
+  }
   if (screen) {
     ED_screen_areas_iter (win, screen, area) {
       if (BLI_rcti_isect_pt_v(&area->totrct, xy)) {
@@ -4420,6 +4424,8 @@ void wm_event_do_handlers(bContext *C)
         }
 #endif
 
+        ScrArea *floating_navigation = wm_event_always_pass(event) ? nullptr :
+            ED_buttons_navigation_area_at_xy(screen, event->xy);
         ED_screen_areas_iter (&win, screen, area) {
           /* After restoring a screen from SCREENMAXIMIZED we have to wait
            * with the screen handling till the region coordinates are updated. */
@@ -4435,7 +4441,10 @@ void wm_event_do_handlers(bContext *C)
             ED_area_azones_update(area, event->xy);
           }
 
-          if (wm_event_inside_rect(event, &area->totrct)) {
+          if (floating_navigation && area != floating_navigation) {
+            continue;
+          }
+          if (area == floating_navigation || wm_event_inside_rect(event, &area->totrct)) {
             CTX_wm_area_set(C, area);
 
             action |= wm_event_do_handlers_area_regions(C, event, area);

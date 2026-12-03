@@ -96,6 +96,7 @@ const EnumPropertyItem rna_enum_space_type_items[] = {
 
     /* General. */
     RNA_ENUM_ITEM_HEADING(N_("General"), nullptr),
+    {SPACE_FABRIC, "FABRIC", ICON_COMMUNITY, "Fabric", "Conversations and reference board"},
     {SPACE_VIEW3D,
      "VIEW_3D",
      ICON_VIEW3D,
@@ -637,6 +638,7 @@ const EnumPropertyItem buttons_context_items[] = {
      ICON_SEQ_STRIP_MODIFIER,
      "Strip Modifiers",
      "Strip Modifier Properties"},
+    {BCONTEXT_FABRIC, "FABRIC", ICON_COMMUNITY, "Chat", "Fabric conversation"},
     {0, nullptr, 0, nullptr, nullptr},
 };
 
@@ -827,6 +829,8 @@ static StructRNA *rna_Space_refine(PointerRNA *ptr)
       return RNA_SpaceSpreadsheet;
     case SPACE_PROJECT:
       return RNA_SpaceProject;
+    case SPACE_FABRIC:
+      return RNA_SpaceFabric;
 
       /* Currently no type info. */
     case SPACE_SCRIPT:
@@ -5863,7 +5867,7 @@ static void rna_def_space_view3d(BlenderRNA *brna)
 
   rna_def_space_generic_show_region_toggles(srna,
                                             ((1 << RGN_TYPE_TOOL_HEADER) | (1 << RGN_TYPE_TOOLS) |
-                                             (1 << RGN_TYPE_UI) | (1 << RGN_TYPE_HUD) |
+                                             (1 << RGN_TYPE_CHANNELS) | (1 << RGN_TYPE_UI) | (1 << RGN_TYPE_HUD) |
                                              (1 << RGN_TYPE_ASSET_SHELF)));
 
   prop = RNA_def_property(srna, "camera", PROP_POINTER, PROP_NONE);
@@ -6364,6 +6368,7 @@ static void rna_def_space_properties_filter(StructRNA *srna)
       "show_properties_particles",      "show_properties_physics",
       "show_properties_effects",        "show_properties_strip",
       "show_properties_strip_modifier",
+      "show_properties_fabric",
   };
 
   for (const int i : IndexRange(BCONTEXT_TOT)) {
@@ -6418,6 +6423,16 @@ static void rna_def_space_properties(BlenderRNA *brna)
       prop, NC_SPACE | ND_SPACE_PROPERTIES, "rna_SpaceProperties_context_update");
 
   rna_def_space_properties_filter(srna);
+
+  prop = RNA_def_property(srna, "available_context_flags", PROP_INT, PROP_UNSIGNED);
+  RNA_def_property_int_sdna(prop, nullptr, "pathflag");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_flag(prop, PROP_HIDDEN);
+
+  prop = RNA_def_property(srna, "data_context_icon", PROP_INT, PROP_NONE);
+  RNA_def_property_int_sdna(prop, nullptr, "dataicon");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_flag(prop, PROP_HIDDEN);
 
   /* pinned data */
   prop = RNA_def_property(srna, "pin_id", PROP_POINTER, PROP_NONE);
@@ -8463,6 +8478,25 @@ static void rna_def_space_filebrowser(BlenderRNA *brna)
   RNA_api_space_filebrowser(srna);
 }
 
+static void rna_def_space_fabric(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "SpaceFabric", "Space");
+  RNA_def_struct_sdna(srna, "SpaceFabric");
+  RNA_def_struct_ui_text(srna, "Fabric", "Native conversations and reference board");
+  static const EnumPropertyItem roles[] = {
+      {0, "CONVERSATIONS", ICON_COMMUNITY, "Conversations", "Conversation browser"},
+      {1, "STORYBOARD", ICON_IMAGE_DATA, "Storyboard", "Scene reference images"},
+      {2, "SCENE_HEADER", ICON_SCENE_DATA, "Scene header", "Original Fabric scene and file controls"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *prop = RNA_def_property(srna, "role", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "role");
+  RNA_def_property_enum_items(prop, roles);
+  RNA_def_property_ui_text(prop, "Role", "Fabric editor content");
+  RNA_def_property_update(prop, NC_SPACE | ND_SPACE_CHANGED, nullptr);
+  rna_def_space_generic_show_region_toggles(srna, 1 << RGN_TYPE_HEADER);
+}
+
 static void rna_def_space_info(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -9821,6 +9855,7 @@ void RNA_def_space(BlenderRNA *brna)
   rna_def_space_console(brna);
   rna_def_console_line(brna);
   rna_def_space_info(brna);
+  rna_def_space_fabric(brna);
   rna_def_space_userpref(brna);
   rna_def_node_tree_path(brna);
   rna_def_space_node(brna);

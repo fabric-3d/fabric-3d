@@ -218,7 +218,7 @@ def description_from_data_path(base, data_path, *, prefix, value=Ellipsis):
 
 
 def operator_value_is_undo(value):
-    if value in {None, Ellipsis}:
+    if value is None or value is Ellipsis:
         return False
 
     # typical properties or objects

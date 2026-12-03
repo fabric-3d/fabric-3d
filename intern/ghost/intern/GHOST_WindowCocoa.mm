@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "GHOST_WindowCocoa.hh"
+#include <vector>
+#include <deque>
+#include <string>
 
 #include "GHOST_ContextNone.hh"
 #include "GHOST_Debug.hh"
@@ -18,6 +21,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
+#import <WebKit/WebKit.h>
 
 /* --------------------------------------------------------------------
  * Blender window delegate object.
@@ -98,6 +102,15 @@
    * Send our own to prevent artifacts. */
   system_cocoa_->handleWindowEvent(GHOST_kEventWindowSize, window_cocoa_);
 
+  NSWindow *window = notification.object;
+  if (window.parentWindow == nil) {
+    window.titleVisibility = NSWindowTitleHidden;
+    window.titlebarAppearsTransparent = YES;
+    window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+      [window standardWindowButton:(NSWindowButton)kind.integerValue].hidden = YES;
+    }
+  }
   window_cocoa_->setImmediateDraw(false);
 }
 
@@ -144,7 +157,58 @@
 
 @end
 
-@interface BlenderWindow : NSWindow
+/* Fabric's square, client-decorated main window. The title bar is Blender's
+ * own native Topbar; only the three window actions are AppKit controls. */
+@interface FabricWindowButton : NSButton
+@property(nonatomic) NSInteger fabricAction;
+@end
+
+@implementation FabricWindowButton
+- (void)drawRect:(NSRect)dirtyRect
+{
+  if (self.highlighted) {
+    [[NSColor colorWithWhite:0.5 alpha:0.18] setFill];
+    NSRectFill(self.bounds);
+  }
+  NSBezierPath *path = [NSBezierPath bezierPath];
+  path.lineWidth = 1.1;
+  NSPoint center = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+  if (self.fabricAction == 0) {
+    [path moveToPoint:NSMakePoint(center.x - 4, center.y)];
+    [path lineToPoint:NSMakePoint(center.x + 4, center.y)];
+  }
+  else if (self.fabricAction == 1) {
+    const bool full = self.window.styleMask & NSWindowStyleMaskFullScreen;
+    for (NSInteger sx : {-1, 1}) {
+      for (NSInteger sy : {-1, 1}) {
+        const CGFloat outer = full ? 3.0 : 6.0;
+        const CGFloat inner = full ? 6.0 : 3.0;
+        [path moveToPoint:NSMakePoint(center.x + sx*outer, center.y + sy*inner)];
+        [path lineToPoint:NSMakePoint(center.x + sx*outer, center.y + sy*outer)];
+        [path lineToPoint:NSMakePoint(center.x + sx*inner, center.y + sy*outer)];
+      }
+    }
+  }
+  else {
+    [path moveToPoint:NSMakePoint(center.x - 3.5, center.y - 3.5)];
+    [path lineToPoint:NSMakePoint(center.x + 3.5, center.y + 3.5)];
+    [path moveToPoint:NSMakePoint(center.x - 3.5, center.y + 3.5)];
+    [path lineToPoint:NSMakePoint(center.x + 3.5, center.y - 3.5)];
+  }
+  [NSColor.labelColor setStroke];
+  [path stroke];
+}
+@end
+
+@interface BlenderWindow : NSWindow {
+ @public
+  std::vector<std::pair<CGFloat, CGFloat>> fabricTitlebarControls_;
+  CGFloat fabricTitlebarHeight_;
+  WKWebView *fabricWebView_;
+  std::vector<NSRect> fabricNativePopups_;
+  BOOL fabricSimple_;
+  id fabricWebBridge_;
+}
 
 @property(nonatomic, readonly, assign) GHOST_SystemCocoa *systemCocoa;
 @property(nonatomic, readonly, assign) GHOST_WindowCocoa *windowCocoa;
@@ -189,6 +253,68 @@
 {
   /* Don't make other windows active when a dialog window is open. */
   return (window_cocoa_->isDialog() || !system_cocoa_->hasDialogWindow());
+}
+
+- (BOOL)canBecomeMainWindow
+{
+  return !window_cocoa_->isDialog();
+}
+
+- (void)fabricFullScreen:(id)sender
+{
+  [self toggleFullScreen:sender];
+}
+
+- (void)fabricClose:(id)sender
+{
+  /* Preserve Blender's save/close confirmation and recovery behavior. */
+  system_cocoa_->handleWindowEvent(GHOST_kEventWindowClose, window_cocoa_);
+}
+
+- (void)sendEvent:(NSEvent *)event
+{
+  if (fabricWebView_ && event.type == NSEventTypeLeftMouseDown &&
+      !(self.styleMask & NSWindowStyleMaskFullScreen)) {
+    NSPoint p = [self.contentView convertPoint:event.locationInWindow fromView:nil];
+    BOOL control = NO;
+    for (const auto &span : fabricTitlebarControls_) control |= p.x >= span.first && p.x <= span.second;
+    const NSPoint css = NSMakePoint(p.x, self.contentView.bounds.size.height - p.y);
+    for (const NSRect &rect : fabricNativePopups_) control |= NSPointInRect(css, rect);
+    if (p.y >= self.contentView.bounds.size.height - 39 && !control) {
+      if (event.clickCount == 2) [self zoom:nil];
+      else [self performWindowDragWithEvent:event];
+      return;
+    }
+  }
+  if (!fabricWebView_ && window_cocoa_ && !window_cocoa_->isDialog() && self.parentWindow == nil &&
+      event.type == NSEventTypeLeftMouseDown)
+  {
+    const NSPoint p = event.locationInWindow;
+    const NSSize size = self.contentView.bounds.size;
+    BOOL over_control = NO;
+    for (const auto &span : fabricTitlebarControls_) {
+      over_control |= p.x >= span.first && p.x <= span.second;
+    }
+    const BOOL empty_titlebar = p.y >= size.height - fabricTitlebarHeight_ &&
+        p.x < size.width - 114 && !over_control;
+    if (getenv("FABRIC3D_WINDOW_DIAGNOSTICS") && p.y >= size.height - fabricTitlebarHeight_) {
+      fprintf(stderr, "FABRIC_TITLEBAR_HIT x=%.1f y=%.1f height=%.1f controls=%zu excluded=%d fullscreen=%d\n",
+              p.x, p.y, size.height, fabricTitlebarControls_.size(), int(over_control),
+              int(bool(self.styleMask & NSWindowStyleMaskFullScreen)));
+    }
+    const BOOL clear_top_edge = p.y > size.height - 4 && p.x < size.width - 114;
+    if ((empty_titlebar || clear_top_edge) &&
+        !(self.styleMask & NSWindowStyleMaskFullScreen)) {
+      if (event.clickCount == 2) {
+        [self zoom:nil];
+      }
+      else {
+        [self performWindowDragWithEvent:event];
+      }
+      return;
+    }
+  }
+  [super sendEvent:event];
 }
 
 /* The drag & drop dragging destination methods. */
@@ -347,6 +473,12 @@ GHOST_WindowCocoa::GHOST_WindowCocoa(GHOST_SystemCocoa *systemCocoa,
       styleMask |= NSWindowStyleMaskMiniaturizable;
     }
 
+    const bool fabric_chrome = !is_dialog && parent_window == nullptr;
+    if (fabric_chrome) {
+      styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskClosable |
+                  NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
+    }
+
     window_ = [[BlenderWindow alloc] initWithSystemCocoa:systemCocoa
                                              windowCocoa:this
                                              contentRect:rect
@@ -391,15 +523,34 @@ GHOST_WindowCocoa::GHOST_WindowCocoa(GHOST_SystemCocoa *systemCocoa,
 
     window_.acceptsMouseMovedEvents = YES;
 
-    /* Fullscreen must be restored before updateDrawingSize() is called for correct drawing size
-     * computation. */
-    if (state == GHOST_kWindowStateFullScreen) {
-      setState(GHOST_kWindowStateFullScreen);
+    if (fabric_chrome) {
+      window_view_.wantsLayer = YES;
+      window_view_.layer.cornerRadius = 0;
+      window_.opaque = YES;
+      window_.hasShadow = YES;
+      window_.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+      const SEL actions[] = {@selector(miniaturize:), @selector(fabricFullScreen:), @selector(fabricClose:)};
+      const NSString *labels[] = {@"Minimize", @"Enter or exit full screen", @"Close"};
+      for (NSInteger i = 0; i < 3; i++) {
+        FabricWindowButton *button = [[FabricWindowButton alloc]
+            initWithFrame:NSMakeRect(window_view_.bounds.size.width - 112 + i * 36,
+                                     window_view_.bounds.size.height - 52, 36, 52)];
+        button.fabricAction = i;
+        button.title = @"";
+        button.bordered = NO;
+        button.target = window_;
+        button.action = actions[i];
+        button.accessibilityLabel = (NSString *)labels[i];
+        button.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+        [window_view_ addSubview:button];
+      }
     }
 
-    /* Make window key before computing drawing size, not doing so causes drawing offsets on
-     * certain setups, presumably due to this function refreshing the window bounds as a side
-     * effect (see #161048). */
+    /* Restore fullscreen before calculating the drawable dimensions. */
+    if ((state == GHOST_kWindowStateFullScreen || fabric_chrome) &&
+        !getenv("FABRIC3D_TEST_WINDOW")) {
+      setState(GHOST_kWindowStateFullScreen);
+    }
     [window_ makeKeyAndOrderFront:nil];
 
     updateDrawingSize();
@@ -1210,3 +1361,258 @@ void GHOST_WindowCocoa::endIME()
   [window_view_ endIME];
 }
 #endif /* WITH_INPUT_IME */
+
+
+extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans, int count, float height)
+{
+  auto *ghost = static_cast<GHOST_WindowCocoa *>(handle);
+  BlenderWindow *window = ghost ? ghost->getViewWindow() : nil;
+  /* Embedded titlebar buttons publish CSS hit spans. An empty fallback header
+   * redraw must not erase them and turn mode/window buttons into drag handles. */
+  if (window && window->fabricWebView_) return;
+  if (window) {
+    const CGFloat scale = window.backingScaleFactor;
+    window->fabricTitlebarHeight_ = height / scale;
+    window.movable = YES;
+    int index = 0;
+    for (NSView *view in window.contentView.subviews) {
+      if ([view isKindOfClass:[NSButton class]]) {
+        [view setFrame:NSMakeRect(window.contentView.bounds.size.width - 114 + index * 36,
+            window.contentView.bounds.size.height - window->fabricTitlebarHeight_,
+            36, window->fabricTitlebarHeight_)];
+        index++;
+      }
+    }
+    window->fabricTitlebarControls_.clear();
+    for (int i = 0; i < count; i++) {
+      window->fabricTitlebarControls_.emplace_back(spans[i * 2] / scale,
+                                                  spans[i * 2 + 1] / scale);
+    }
+  }
+}
+
+
+@interface FabricEmbeddedWebView : WKWebView {
+ @public
+  std::vector<NSRect> fabricRegions_;
+  BOOL fabricWholeSurface_;
+}
+@end
+@implementation FabricEmbeddedWebView
+- (NSView *)hitTest:(NSPoint)point
+{
+  NSPoint local = [self convertPoint:point fromView:self.superview];
+  const NSPoint css = NSMakePoint(local.x, self.isFlipped ? local.y : self.bounds.size.height-local.y);
+  for (const NSRect &rect : ((BlenderWindow *)self.window)->fabricNativePopups_)
+    if (NSPointInRect(css, rect)) return nil;
+  if (fabricWholeSurface_) return [super hitTest:point];
+  for (const NSRect &rect : fabricRegions_) if (NSPointInRect(css,rect)) return [super hitTest:point];
+  return nil;
+}
+@end
+
+static std::deque<std::string> fabric_web_requests;
+static BlenderWindow *fabric_web_window = nil;
+
+static void fabric_web_frame()
+{
+  BlenderWindow *window = fabric_web_window;
+  if (!window || !window->fabricWebView_) return;
+  NSRect bounds = window.contentView.bounds;
+  window->fabricWebView_.frame = bounds;
+  ((FabricEmbeddedWebView *)window->fabricWebView_)->fabricWholeSurface_ = window->fabricSimple_;
+  /* The shared renderer clears its unused surface in Blender mode. A CALayer
+   * mask uses a different coordinate system from WebKit on Retina displays;
+   * masking the whole web view hid the chat and exposed the obsolete header. */
+  window->fabricWebView_.layer.mask = nil;
+  NSString *script = [NSString stringWithFormat:@"window.__fabricSetMode && window.__fabricSetMode(%@,%g)",
+      window->fabricSimple_ ? @"true" : @"false", bounds.size.height];
+  [window->fabricWebView_ evaluateJavaScript:script completionHandler:nil];
+}
+
+@interface FabricEmbeddedBridge : NSObject <WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate>
+@end
+@implementation FabricEmbeddedBridge
+- (void)parentFrameChanged:(NSNotification *)notification { fabric_web_frame(); }
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation { fabric_web_frame(); }
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
+{
+  NSURL *url = action.request.URL;
+  const BOOL local = [url.host isEqual:@"127.0.0.1"] && url.port.intValue == 28471;
+  if (!local && action.navigationType == WKNavigationTypeLinkActivated &&
+      ([@"https" isEqual:url.scheme] || [@"http" isEqual:url.scheme])) {
+    [[NSWorkspace sharedWorkspace] openURL:url];
+  }
+  decisionHandler(local ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
+{
+  if (![message.body isKindOfClass:[NSString class]]) return;
+  NSData *data = [(NSString *)message.body dataUsingEncoding:NSUTF8StringEncoding];
+  NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if ([request[@"command"] isEqual:@"fabric_ui_regions"]) {
+    FabricEmbeddedWebView *web = (FabricEmbeddedWebView *)fabric_web_window->fabricWebView_;
+    web->fabricRegions_.clear();
+    web->fabricWholeSurface_ = fabric_web_window->fabricSimple_ || [request[@"args"][@"modal"] boolValue];
+    web.layer.mask = nil;
+    for (NSArray *values in request[@"args"][@"regions"]) {
+      NSRect css = NSMakeRect([values[0] doubleValue],[values[1] doubleValue],[values[2] doubleValue],[values[3] doubleValue]);
+      web->fabricRegions_.push_back(css);
+    }
+    return;
+  }
+  if ([request[@"command"] isEqual:@"fabric_titlebar_hits"]) {
+    fabric_web_window->fabricTitlebarControls_.clear();
+    for (NSArray *span in request[@"args"][@"controls"])
+      fabric_web_window->fabricTitlebarControls_.emplace_back([span[0] doubleValue], [span[1] doubleValue]);
+    return;
+  }
+  if ([request[@"command"] isEqual:@"window_action"]) {
+    NSString *action = request[@"args"][@"action"];
+    BlenderWindow *window = fabric_web_window;
+    if ([action isEqual:@"drag"]) {
+      NSEvent *event = NSApp.currentEvent;
+      if (event.type == NSEventTypeLeftMouseDown && !(window.styleMask & NSWindowStyleMaskFullScreen))
+        [window performWindowDragWithEvent:event];
+    }
+    else if ([action isEqual:@"minimize"]) [window miniaturize:nil];
+    else if ([action isEqual:@"fullscreen"]) [window fabricFullScreen:nil];
+    else if ([action isEqual:@"maximize"]) [window zoom:nil];
+    else if ([action isEqual:@"close"]) {
+      window->fabricSimple_ = NO; fabric_web_frame();
+      [window fabricClose:nil];
+    }
+    NSDictionary *reply = @{@"id": request[@"id"], @"result": [NSNull null]};
+    NSData *encoded = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+    NSString *json = [[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
+    [message.webView evaluateJavaScript:[@"window.__fabricDeliver(" stringByAppendingFormat:@"%@)",json] completionHandler:nil];
+    [json release];
+    return;
+  }
+  fabric_web_requests.emplace_back([(NSString *)message.body UTF8String]);
+}
+- (void)webView:(WKWebView *)webView runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+ initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))completionHandler
+{
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+  panel.canChooseDirectories = parameters.allowsDirectories;
+  [panel beginSheetModalForWindow:fabric_web_window completionHandler:^(NSModalResponse response) {
+    completionHandler(response == NSModalResponseOK ? panel.URLs : nil);
+  }];
+}
+@end
+
+extern "C" bool GHOST_FabricEmbeddedView(const char *url, bool simple)
+{
+  if (!fabric_web_window) {
+    for (NSWindow *candidate in NSApp.windows) {
+      if ([candidate isKindOfClass:[BlenderWindow class]] &&
+          !((BlenderWindow *)candidate).windowCocoa->isDialog()) {
+        fabric_web_window = (BlenderWindow *)candidate;
+        break;
+      }
+    }
+  }
+  BlenderWindow *window = fabric_web_window;
+  if (!window) return false;
+  window->fabricSimple_ = simple;
+  if (!window->fabricWebView_) {
+    if (!url || !url[0]) return false;
+    FabricEmbeddedBridge *bridge = [[FabricEmbeddedBridge alloc] init];
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    [configuration.userContentController addScriptMessageHandler:bridge name:@"fabricInvoke"];
+    FabricEmbeddedWebView *web = [[FabricEmbeddedWebView alloc] initWithFrame:window.contentView.bounds configuration:configuration];
+    web.wantsLayer = YES;
+    [web setValue:@NO forKey:@"drawsBackground"];
+    if (@available(macOS 12.0, *)) web.underPageBackgroundColor = NSColor.clearColor;
+    web.UIDelegate = bridge; web.navigationDelegate = bridge;
+    window->fabricWebView_ = web; window->fabricWebBridge_ = bridge;
+    for (NSView *view in window.contentView.subviews) if ([view isKindOfClass:[NSButton class]]) view.hidden = YES;
+    window.contentView.postsFrameChangedNotifications = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:bridge selector:@selector(parentFrameChanged:)
+        name:NSViewFrameDidChangeNotification object:window.contentView];
+    [window.contentView addSubview:web];
+    [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@(url)]]];
+    [configuration release];
+  }
+  fabric_web_frame();
+  window.systemCocoa->handleWindowEvent(GHOST_kEventWindowSize, window.windowCocoa);
+  [NSApp unhide:nil];
+  [window makeKeyAndOrderFront:nil];
+  [window makeFirstResponder: simple ? window->fabricWebView_ : window.contentView];
+  return true;
+}
+extern "C" const char *GHOST_FabricNextWebRequest()
+{
+  static std::string result;
+  if (fabric_web_requests.empty()) return nullptr;
+  result = std::move(fabric_web_requests.front()); fabric_web_requests.pop_front();
+  return result.c_str();
+}
+extern "C" void GHOST_FabricWebDeliver(const char *payload)
+{
+  if (!fabric_web_window || !fabric_web_window->fabricWebView_ || !payload) return;
+  NSString *json = [NSString stringWithUTF8String:payload];
+  if (!json) return;
+  NSString *script = [NSString stringWithFormat:@"window.__fabricDeliver(%@)",json];
+  [fabric_web_window->fabricWebView_ evaluateJavaScript:script completionHandler:nil];
+}
+
+extern "C" const char *GHOST_FabricWindowState()
+{
+  static std::string result;
+  if (!fabric_web_window) return nullptr;
+  NSRect bounds = fabric_web_window.contentView.bounds;
+  int visible = 0;
+  for (NSWindow *window in NSApp.windows)
+    if ([window isKindOfClass:[BlenderWindow class]] && window.visible) visible++;
+  NSDictionary *value = @{@"window": @(fabric_web_window.windowNumber),
+    @"width": @(bounds.size.width), @"height": @(bounds.size.height),
+    @"pixel_scale": @(fabric_web_window.windowCocoa->getNativePixelSize()),
+    @"simple": @(fabric_web_window->fabricSimple_), @"visible_windows": @(visible)};
+  NSData *encoded = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+  result.assign((const char *)encoded.bytes, encoded.length);
+  return result.c_str();
+}
+extern "C" void GHOST_FabricWebLayout(const char *payload)
+{
+  if (!fabric_web_window || !payload) return;
+  NSString *json = [NSString stringWithUTF8String:payload];
+  if (!json) return;
+  NSString *script = [NSString stringWithFormat:@"window.__fabricSetLayout && window.__fabricSetLayout(%@)",json];
+  [fabric_web_window->fabricWebView_ evaluateJavaScript:script completionHandler:nil];
+}
+
+// Blender popups share its Metal surface, beneath WebKit. Cut their rectangles
+// out of both WebKit drawing and hit testing, in logical top-left CSS points.
+extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count)
+{
+  auto *ghost = static_cast<GHOST_WindowCocoa *>(handle);
+  BlenderWindow *window = ghost ? ghost->getViewWindow() : nil;
+  if (!window || window != fabric_web_window || !window->fabricWebView_) return;
+  FabricEmbeddedWebView *web = (FabricEmbeddedWebView *)window->fabricWebView_;
+  std::vector<NSRect> next;
+  NSMutableArray *values = [NSMutableArray array];
+  if (!window->fabricSimple_) {
+    const CGFloat scale = window.windowCocoa->getNativePixelSize();
+    for (int i = 0; i < count; i++) {
+      const float *r = rects + i * 4;
+      NSRect css = NSMakeRect(r[0] / scale, window.contentView.bounds.size.height - r[3] / scale,
+                             (r[2] - r[0]) / scale, (r[3] - r[1]) / scale);
+      next.push_back(css);
+      [values addObject:@[@(css.origin.x), @(css.origin.y), @(css.size.width), @(css.size.height)]];
+    }
+  }
+  bool changed = next.size() != window->fabricNativePopups_.size();
+  if (!changed) for (size_t i = 0; i < next.size(); i++)
+    if (!NSEqualRects(next[i], window->fabricNativePopups_[i])) { changed = true; break; }
+  if (!changed) return;
+  window->fabricNativePopups_ = std::move(next);
+  NSData *encoded = [NSJSONSerialization dataWithJSONObject:values options:0 error:nil];
+  NSString *json = [[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding] autorelease];
+  NSString *script = [NSString stringWithFormat:@"window.__fabricSetNativePopups && window.__fabricSetNativePopups(%@)", json];
+  [web evaluateJavaScript:script completionHandler:nil];
+}

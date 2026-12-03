@@ -19,6 +19,7 @@ set(SRC
   info_report.cc
   info_stats.cc
   space_info.cc
+  space_fabric.cc
   textview.cc
 
   info_intern.hh

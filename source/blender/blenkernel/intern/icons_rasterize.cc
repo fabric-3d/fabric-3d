@@ -6,6 +6,8 @@
  * \ingroup bke
  */
 
+#include <algorithm>
+
 #include "BLI_bitmap_draw_2d.hh"
 #include "BLI_math_color_c.hh"
 #include "BLI_math_geom_c.hh"
@@ -91,24 +93,26 @@ ImBuf *BKE_icon_geom_rasterize(const Icon_Geom *geom, const uint size_x, const u
 
   data.rect = reinterpret_cast<uint *>(ibuf->byte_data_for_write());
 
-  float scale[2];
-  const bool use_scale = (rect_size[0] != 256) || (rect_size[1] != 256);
-
-  if (use_scale) {
-    scale[0] = float(rect_size[0]) / 256.0f;
-    scale[1] = float(rect_size[1]) / 256.0f;
-  }
-
-  for (int t = 0; t < coords_len; t += 1, pos += 3, col += 3) {
-    if (use_scale) {
-      ARRAY_SET_ITEMS(data.pt[0], int(pos[0][0] * scale[0]), int(pos[0][1] * scale[1]));
-      ARRAY_SET_ITEMS(data.pt[1], int(pos[1][0] * scale[0]), int(pos[1][1] * scale[1]));
-      ARRAY_SET_ITEMS(data.pt[2], int(pos[2][0] * scale[0]), int(pos[2][1] * scale[1]));
+  float min_xy[2] = {255, 255}, max_xy[2] = {0, 0};
+  for (int i = 0; i < coords_len * 3; i++) {
+    if (geom->colors[i][3] == 0) {
+      continue;
     }
-    else {
-      ARRAY_SET_ITEMS(data.pt[0], UNPACK2(pos[0]));
-      ARRAY_SET_ITEMS(data.pt[1], UNPACK2(pos[1]));
-      ARRAY_SET_ITEMS(data.pt[2], UNPACK2(pos[2]));
+    for (int axis = 0; axis < 2; axis++) {
+      min_xy[axis] = std::min(min_xy[axis], float(geom->coords[i][axis]));
+      max_xy[axis] = std::max(max_xy[axis], float(geom->coords[i][axis]));
+    }
+  }
+  const float extent = std::max({max_xy[0] - min_xy[0], max_xy[1] - min_xy[1], 1.0f});
+  const float fit = (256.0f * 20.0f / 24.0f) / extent;
+  const float offset[2] = {128.0f - (min_xy[0] + max_xy[0]) * .5f * fit,
+                            128.0f - (min_xy[1] + max_xy[1]) * .5f * fit};
+  const float scale[2] = {float(rect_size[0]) / 256.0f, float(rect_size[1]) / 256.0f};
+  for (int t = 0; t < coords_len; t += 1, pos += 3, col += 3) {
+    for (int vertex = 0; vertex < 3; vertex++) {
+      for (int axis = 0; axis < 2; axis++) {
+        data.pt[vertex][axis] = int((pos[vertex][axis] * fit + offset[axis]) * scale[axis]);
+      }
     }
     data.color = col;
     if ((col[0] == col[1]) && (col[0] == col[2])) {

@@ -19,6 +19,7 @@
 namespace blender {
 
 /* ********* exports for space_view3d/ module ********** */
+void ED_view3d_fabric_regions_ensure(const struct bContext *C, struct ScrArea *area);
 struct ARegion;
 struct BMEdge;
 struct BMElem;

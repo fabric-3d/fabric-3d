@@ -19,6 +19,7 @@
 
 #include "BLI_listbase.hh"
 #include "BLI_utildefines.hh"
+#include "BLI_string.hh"
 
 #include "BKE_annotations.h"
 #include "BKE_armature.hh"
@@ -1910,6 +1911,17 @@ static wmOperatorStatus outliner_item_do_activate_from_cursor(bContext *C,
     }
 
     TreeStoreElem *activate_tselem = TREESTORE(activate_te);
+
+    if (activate_tselem->id && activate_te->idcode == ID_TXT &&
+        STRPREFIX(activate_tselem->id->name + 2, ".fabric:"))
+    {
+      PointerRNA properties = WM_operator_properties_create("FABRIC_OT_conversation_open");
+      RNA_string_set(&properties, "conversation", activate_tselem->id->name + 2);
+      WM_operator_name_call(C, "FABRIC_OT_conversation_open", wm::OpCallContext::ExecDefault,
+                            &properties, nullptr);
+      WM_operator_properties_free(&properties);
+      return OPERATOR_FINISHED;
+    }
 
     Collection *parent_collection = nullptr;
     if (recurse) {

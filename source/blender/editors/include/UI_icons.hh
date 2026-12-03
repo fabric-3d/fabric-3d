@@ -49,6 +49,15 @@ DEF_ICON(NOT_FOUND)
  * it takes the space of an icon but is empty. */
 DEF_ICON(BLANK1)
 
+/* Fabric3D native controls (Lucide ISC). */
+DEF_ICON(FABRIC_ATTACH)
+DEF_ICON(FABRIC_MOVE)
+DEF_ICON(FABRIC_ROTATE)
+DEF_ICON(FABRIC_SCALE)
+DEF_ICON(FABRIC_BOX_SELECT)
+DEF_ICON(FABRIC_STOP)
+DEF_ICON(FABRIC_SPARKLES)
+
 /* Keep the order among the pairs because these icons
  * are used for toggles that require a consecutive order. */
 /* TOGGLES */

@@ -1,1 +1,6 @@
-<svg height="1100" viewBox="0 0 1500 1100" width="1500" xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"><sodipodi:namedview pagecolor="#303030" showgrid="true"><inkscape:grid id="grid5" units="px" spacingx="100" spacingy="100" color="#4772b3" opacity="0.2" visible="true" /></sodipodi:namedview><g fill="#fff"><path d="m405.50174 437a.50005.50005 0 0 0 -.33203.84375c1.3239 1.43817 3.0824 4.1582 6.3457 4.1582 3.26331 0 5.02376-2.72003 6.34766-4.1582a.50037481.50037481 0 1 0 -.73633-.67773c-1.43556 1.55946-2.90607 3.83593-5.61133 3.83593-2.70525 0-4.17576-2.27647-5.61132-3.83593a.50005.50005 0 0 0 -.40235-.16602z" opacity=".6" transform="matrix(100 0 0 100 -40401.364 -43198.4697)"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 24 24"><g id="blender_text" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+  <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+  <path d="m2 2 20 20" />
+</g></svg>
