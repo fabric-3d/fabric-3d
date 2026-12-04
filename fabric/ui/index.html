@@ -25,13 +25,10 @@
         <span aria-hidden="true">|</span>
         <button type="button" data-workspace-view="blender" aria-pressed="false">Blender</button>
       </div>
+      <button type="button" data-activity-toggle aria-expanded="false" aria-controls="viewport-step-history">Activity</button>
     </div>
     <span class="wordmark"><img src="icons/fabric-3d.png" alt="">FABRIC 3D <small data-titlebar-version aria-label="App version"></small></span>
-    <div class="window-controls" aria-label="Window controls">
-      <button type="button" data-window="minimize" title="Minimize window" aria-label="Minimize window">—</button>
-      <button type="button" data-window="maximize" title="Maximize or restore window (F11 for full screen)" aria-label="Maximize or restore window"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/></svg></button>
-      <button type="button" data-window="close" title="Close window" aria-label="Close window">✕</button>
-    </div>
+    <button type="button" class="cloud-connection" data-cloud-connection role="status" aria-live="polite" title="Check cloud connection">Cloud · connecting…</button>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="Conversation history">
@@ -65,8 +62,8 @@
       </div>
       <nav class="navigation-rail" aria-label="Workspace">
         <button type="button" data-page="scene" aria-label="Conversations" title="Conversations" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 8H19a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1.5v3l-4-3H11a2 2 0 0 1-2-2v-1.5"/><path d="M5 3h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-4 3v-3a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2Z"/></svg><span>Back to the scene</span></button>
-        <button type="button" data-page="agents" aria-label="Agents" title="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/></svg><span>Agents</span></button>
-        <button type="button" data-page="diagnostics" aria-label="Diagnostics" title="Diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 3-3m4 2h8M3 13h5m4 0h8M3 18h5m4 0h8"/></svg><span>Diagnostics</span></button>
+        <button type="button" data-page="agents" hidden aria-label="Agents" title="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/></svg><span>Agents</span></button>
+        <button type="button" data-page="diagnostics" hidden aria-label="Diagnostics" title="Diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 3-3m4 2h8M3 13h5m4 0h8M3 18h5m4 0h8"/></svg><span>Diagnostics</span></button>
         <button type="button" data-page="config" aria-label="Configuration" title="Configuration"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.1 17.9 3a5.5 5.5 0 0 0-7.1 7.1l-7.2 7.2a2.2 2.2 0 1 0 3.1 3.1l7.2-7.2A5.5 5.5 0 0 0 21 6.1l-3.1 3.2-3.2-3.2Z"/></svg><span>Configuration</span></button>
       </nav>
       <div class="sidebar-foot" data-sidebar-usage aria-live="polite"><strong>Usage · This session</strong><div data-usage-total>No usage reported</div><small data-usage-cached hidden></small><div data-usage-cost>Spend unavailable</div><small class="build-version" data-build-version hidden></small></div>
@@ -176,6 +173,7 @@
               <span class="scene-loading-text" data-scene-loading-text>Opening scene…</span>
               <span class="scene-loading-bar" data-scene-loading-bar role="progressbar" aria-label="Opening scene" aria-valuemin="0" aria-valuemax="100"><span></span></span>
             </div>
+            <div class="material-bake-status" data-material-bake role="status" aria-live="polite" hidden></div>
             <div class="viewport-status">
               <div class="viewport-triangles" data-viewport-triangles aria-label="Scene triangle and quad counts">0 triangles</div>
             </div>
@@ -338,7 +336,7 @@
               <span class="activity-idle" title="Fabric's steps show here while it works">No activity</span>
               <button type="button" class="viewport-draft-toggle" data-draft-toggle aria-pressed="false" title="Show the agent's live draft geometry (untextured) instead of the last shaded model" hidden>Live draft</button>
               <button type="button" class="viewport-draft-toggle" data-follow-agent aria-pressed="false" title="Frame each object the agent changes. Off keeps your camera where it is." hidden>Follow agent</button>
-              <button type="button" class="activity-log" data-show-diagnostics hidden>Full log</button>
+              <button type="button" class="activity-log" data-open-activity-log hidden>Full log</button>
             </header>
             <ol class="viewport-step-history" id="viewport-step-history" aria-label="Agent activity history" data-step-history hidden></ol>
           </section>
@@ -370,7 +368,7 @@
         </section>
         <div class="splitter" data-splitter="chat" role="separator" aria-orientation="vertical" aria-label="Resize the chat" tabindex="0"></div>
         <section class="chat" aria-label="Conversation">
-          <header class="chat-header"><span class="run-state" role="status"><i class="state-dot" aria-hidden="true"></i><span data-run-state></span></span><time data-run-time hidden></time><small class="paid-generations" data-paid-generations hidden></small><span class="usage-figure" data-conversation-usage tabindex="0" hidden></span><div class="usage-popover" data-usage-popover role="tooltip" hidden></div></header>
+          <header class="chat-header"><span class="native-properties-controls"><button type="button" data-properties-chat title="Chat" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 3H4a2 2 0 0 0-2 2v13l5-4h13a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z"/></svg></button><button type="button" data-properties-menu title="Properties" aria-label="Properties" aria-haspopup="menu">⌄</button></span><span class="run-state" role="status"><i class="state-dot" aria-hidden="true"></i><span data-run-state></span></span><time data-run-time hidden></time><small class="paid-generations" data-paid-generations hidden></small><span class="usage-figure" data-conversation-usage tabindex="0" hidden></span><div class="usage-popover" data-usage-popover role="tooltip" hidden></div></header>
           <p class="blender-notice" data-blender-status role="alert" hidden></p>
           <p class="blender-notice network-notice" data-network-status role="alert" hidden></p>
           <div class="blender-notice disk-notice" data-disk-status role="alert" hidden><span data-disk-text></span> <button type="button" class="secondary" data-disk-banner-cleanup>Clean up</button></div>
@@ -751,4 +749,4 @@
     </form>
   </dialog>
 </div>
-<script src="keys.js"></script><script src="viewport.js"></script><script src="vendor/rig-view.js"></script><script src="rig-glb.js"></script><script src="glb-units.js"></script><script src="topology.js"></script><script src="polygon-store.js"></script><script src="live-scene.js"></script><script src="scene-ops.js"></script><script src="live-log.js"></script><script src="transform-gizmo.js"></script><script src="edit-mode.js"></script><script src="pointing.js"></script><script src="drop-import.js"></script><script src="rig-editor.js"></script><script src="animation.js"></script><script src="simulate.js"></script><script src="selection.js"></script><script src="key-hints.js"></script><script src="storyboard.js"></script><script src="durable-files.js"></script><script src="workspace.js"></script><script src="references.js"></script><script src="agents.js"></script><script src="vision.js"></script><script src="markdown.js"></script><script src="chat-pending.js"></script><script src="stream.js"></script><script src="agent-choice.js"></script><script src="placeholder.js"></script><script src="progress-cards.js"></script><script src="run-summary.js"></script><script src="chat-timeline.js"></script><script src="layout.js"></script><script src="object-visibility.js"></script><script src="outliner.js"></script><script src="solo-result.js"></script><script src="generation-silhouette.js"></script><script src="scene-actions.js"></script><script src="history-panel.js"></script><script src="move-queue.js"></script><script src="blender-detached.js"></script><script src="network-status.js"></script><script src="disk-status.js"></script><script src="hardware.js"></script><script src="render-images.js"></script><script src="transcript.js"></script><script src="feedback.js"></script><script src="conversation-selection.js"></script><script src="conversation-usage.js"></script><script src="app.js"></script></body></html>
+<script src="keys.js"></script><script src="viewport.js"></script><script src="vendor/rig-view.js"></script><script src="rig-glb.js"></script><script src="glb-units.js"></script><script src="topology.js"></script><script src="polygon-store.js"></script><script src="live-scene.js"></script><script src="scene-ops.js"></script><script src="live-log.js"></script><script src="transform-gizmo.js"></script><script src="edit-mode.js"></script><script src="pointing.js"></script><script src="drop-import.js"></script><script src="rig-editor.js"></script><script src="animation.js"></script><script src="simulate.js"></script><script src="selection.js"></script><script src="key-hints.js"></script><script src="storyboard.js"></script><script src="durable-files.js"></script><script src="workspace.js"></script><script src="references.js"></script><script src="agents.js"></script><script src="vision.js"></script><script src="markdown.js"></script><script src="chat-pending.js"></script><script src="stream.js"></script><script src="agent-choice.js"></script><script src="placeholder.js"></script><script src="progress-cards.js"></script><script src="run-summary.js"></script><script src="chat-timeline.js"></script><script src="layout.js"></script><script src="object-visibility.js"></script><script src="outliner.js"></script><script src="solo-result.js"></script><script src="generation-silhouette.js"></script><script src="scene-actions.js"></script><script src="history-panel.js"></script><script src="move-queue.js"></script><script src="blender-detached.js"></script><script src="network-status.js"></script><script src="disk-status.js"></script><script src="hardware.js"></script><script src="render-images.js"></script><script src="transcript.js"></script><script src="feedback.js"></script><script src="conversation-selection.js"></script><script src="conversation-usage.js"></script><script src="cloud-questions.js"></script><script src="app.js"></script></body></html>

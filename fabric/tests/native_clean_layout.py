@@ -13,8 +13,8 @@ factory = next(area.spaces.active for area in old_screen.areas if area.type == '
 name = '.Clean Layout Test-' + uuid.uuid4().hex[:8]
 assert 'FINISHED' in bpy.ops.screen.fabric_blender_layout(name=name)
 screen = bpy.data.screens[name]
-assert sorted(area.type for area in screen.areas) == ['OUTLINER', 'PROPERTIES', 'VIEW_3D']
-assert not any(area.type == 'DOPESHEET_EDITOR' for area in screen.areas)
+assert sorted(area.type for area in screen.areas) == ['DOPESHEET_EDITOR', 'OUTLINER', 'PROPERTIES', 'VIEW_3D']
+assert any(area.type == 'DOPESHEET_EDITOR' and area.ui_type == 'TIMELINE' for area in screen.areas)
 view = next(area.spaces.active for area in screen.areas if area.type == 'VIEW_3D')
 assert view.show_gizmo and view.show_region_toolbar
 assert view.region_3d.view_perspective == 'PERSP'
@@ -28,4 +28,4 @@ assert tuple(bpy.context.selected_objects) == selection
 assert bpy.context.view_layer.objects.active == active
 assert bpy.context.workspace == workspace and bpy.context.screen == old_screen
 print('NATIVE_CLEAN_LAYOUT_PASS', json.dumps({'areas': [area.type for area in screen.areas],
-    'timeline': False, 'native_gizmo': True, 'same_scene': True, 'same_selection': True}))
+    'timeline': True, 'native_gizmo': True, 'same_scene': True, 'same_selection': True}))

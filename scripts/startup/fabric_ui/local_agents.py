@@ -1,0 +1,492 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Local CLI communication and generic MCP tools; no private Fabric harness.
+
+Codex/Claude use their own installed CLI and existing sign-in. Native operations
+share the same main-thread executor and conversation identity as cloud sessions.
+"""
+import base64
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from urllib.request import Request
+
+from . import cloud_connection, cloud_sessions
+
+INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
+Use the fabric MCP tools to inspect and edit that scene. Native tool calls apply
+immediately, including while Simple view is visible. Use ordinary bpy, bmesh and
+mathutils through execute_blender_code. Inspect actual results and report failures
+honestly. No private Fabric helper functions are injected. Cloud model services
+are separate and can be reached through fabric_cloud_request. Never claim a
+model or tool succeeded without its returned result. Ask real questions through
+request_user, and read get_user_notes between stages for user steering.
+Display generated images with show_image using their actual output path before
+claiming they are visible in Fabric. Use fetch_reference_image to retrieve and
+verify web references; a search result URL alone is not a retrieved reference.
+If retrieval fails, report it or try another accessible source. Image outputs are
+review candidates; do not treat them as approved references without user consent.
+Use upload_artifact for attachments or generated files needed by a cloud model.
+It sends the actual file bytes and the required filename query parameter. Do not
+POST JSON to /v1/artifacts or claim an upload succeeded without its artifact ID.
+The user authorizes the requested scene work only. Never push Git branches or
+tags, publish, send messages to other people, or change unrelated files/accounts.
+No Git push is authorized by a scene request. Use the native MCP tools for scene
+work instead of writing an unexecuted plan or editing a different Blender file.
+'''
+
+
+def tool(name, description, properties=None, required=None):
+    return {'name': name, 'description': description,
+            'inputSchema': {'type': 'object', 'properties': properties or {}, 'required': required or []}}
+
+
+TOOLS = [
+    tool('get_scene_info', 'Inspect objects, transforms, materials, frame and render dimensions in the owning live scene.', {'object': {'type': 'string'}}),
+    tool('execute_blender_code', 'Run actual bpy Python in the owning live scene. Print measurements or set result to a JSON value. Only standard bpy, bmesh and mathutils are provided; private Fabric helper functions are not installed.', {'code': {'type': 'string'}, 'mode': {'type': 'string', 'enum': ['edit']}}, ['code']),
+    tool('blender_ui_info', 'Inspect the real native workspace, areas and mode.'),
+    tool('blender_operator_info', 'Inspect a native Blender operator and its RNA arguments.', {'operator': {'type': 'string'}}, ['operator']),
+    tool('blender_operator', 'Run a native Blender operator. Inspect its arguments first.', {'operator': {'type': 'string'}, 'properties': {'type': 'object'}, 'editor': {'type': 'string'}}, ['operator']),
+    tool('capture_viewport', 'Inspect the actual native viewport as an image.'),
+    tool('get_user_notes', 'Read steering messages sent while this run is working.'),
+    tool('request_user', 'Ask a question and wait for the actual user reply. Include image artifact IDs to show references for approval.', {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string'}}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['question']),
+    tool('fetch_reference_image', 'Download and verify a public reference image, display it in Fabric and return its artifact ID. An HTTP error means it was not retrieved.', {'url': {'type': 'string'}, 'source_page': {'type': 'string'}, 'name': {'type': 'string'}}, ['url']),
+    tool('show_image', 'Display an image produced in this local session. Use the real output file path, including Codex image-generation output paths.', {'path': {'type': 'string'}, 'name': {'type': 'string'}, 'reference': {'type': 'boolean'}}, ['path']),
+    tool('view_attachment', 'View an image attached to this request by its exact name.', {'name': {'type': 'string'}}, ['name']),
+    tool('import_attachment', 'Import an attached GLB, glTF, FBX or OBJ into the owning live scene.', {'name': {'type': 'string'}}, ['name']),
+    tool('upload_artifact', 'Upload actual attachment/library/runtime file bytes to Fabric Cloud. name is the destination filename, including its extension. Use artifact for a retained image/binary handle or path for a file generated in this local session; omit both to upload an attachment/library entry by its exact name or ID.', {'name': {'type': 'string'}, 'artifact': {'type': 'string'}, 'path': {'type': 'string'}}, ['name']),
+    tool('fabric_cloud_request', 'Use Fabric Cloud model/tool/job APIs. Read schemas with GET before submitting a job. Provider credentials remain on the server. Binary outputs are retained as artifact handles.', {'route': {'type': 'string'}, 'method': {'type': 'string', 'enum': ['GET', 'POST']}, 'payload': {'type': 'object'}}, ['route']),
+    tool('import_cloud_asset', 'Import a binary GLB/FBX/OBJ artifact returned by fabric_cloud_request into the live scene.', {'artifact': {'type': 'string'}, 'format': {'type': 'string', 'enum': ['glb', 'fbx', 'obj']}}, ['artifact', 'format']),
+]
+
+
+def registry_fallback(view):
+    if view.get('agents') or not any(cloud_connection.find_cli(name) for name in ('codex', 'claude')):return view
+    return {'agents': [{'id': 'all', 'name': 'Fabric', 'description': 'Works on the live scene using the selected local agent.',
+                        'role': 'coordinator', 'enabled': True, 'hidden': False, 'coordinator': True, 'builtin': True}],
+            'source': 'local', 'cloud_error': view.get('error')}
+
+
+def python_executable():
+    # sys.executable inside the addon is Blender, not a Python CLI.
+    executable = shutil.which('python3') or ('/usr/bin/python3' if Path('/usr/bin/python3').is_file() else None)
+    if not executable:raise RuntimeError('Python 3 is needed to connect the local agent to Fabric native tools.')
+    return executable
+
+
+def signal_process(process, sig=signal.SIGTERM):
+    if process.poll() is not None:return
+    try:os.killpg(process.pid, sig)
+    except ProcessLookupError:pass
+    except PermissionError:
+        # A short-lived CLI may have exited between poll and killpg on macOS.
+        if process.poll() is None:
+            try:process.send_signal(sig)
+            except ProcessLookupError:pass
+
+
+def codex_default_model(executable):
+    """Ask the installed CLI's own catalog; don't guess a model or edit config."""
+    process = subprocess.Popen([executable, 'app-server', '--stdio'], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    events = queue.Queue()
+    def read():
+        for line in process.stdout:events.put(line)
+        events.put(None)
+    reader = threading.Thread(target=read, daemon=True);reader.start()
+    def request(identity, method, params):
+        process.stdin.write(json.dumps({'id': identity, 'method': method, 'params': params}) + '\n');process.stdin.flush()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            try:line = events.get(timeout=.25)
+            except queue.Empty:continue
+            if line is None:return {}
+            try:value = json.loads(line)
+            except ValueError:continue
+            if value.get('id') == identity:return value.get('result') or {}
+        return {}
+    try:
+        if not request(1, 'initialize', {'clientInfo': {'name': 'fabric3d', 'version': '1.0'}}):return None
+        process.stdin.write(json.dumps({'method': 'initialized'}) + '\n');process.stdin.flush()
+        models = request(2, 'model/list', {'includeHidden': False, 'limit': 100}).get('data') or []
+        selected = next((m for m in models if m.get('isDefault') and not m.get('hidden')), None)
+        model = selected.get('model') if selected else None
+        return model if isinstance(model, str) and re.fullmatch(r'[\w./:-]{1,150}', model) else None
+    except (OSError, ValueError):return None
+    finally:
+        signal_process(process)
+        try:process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            signal_process(process, signal.SIGKILL);process.wait(timeout=2)
+        reader.join(timeout=.5)
+        process.stdin.close();process.stdout.close()
+
+
+def launch_args(backend, executable, folder, config, model=None, effort=None, resume=None, images=None):
+    bridge = Path(__file__).with_name('local_mcp.py')
+    python = python_executable()
+    if backend == 'codex':
+        args = [executable, '-a', 'never', '-s', 'workspace-write', 'exec']
+        if resume:args += ['resume', resume]
+        args += ['--json', '--skip-git-repo-check']
+        overrides = {'mcp_servers.fabric.command': python, 'mcp_servers.fabric.args': [str(bridge), str(config)],
+                     'mcp_servers.fabric.default_tools_approval_mode': 'approve',
+                     'mcp_servers.fabric.tool_timeout_sec': 1800, 'mcp_servers.fabric.startup_timeout_sec': 30}
+        if effort:overrides['model_reasoning_effort'] = effort
+        for key, value in overrides.items():args += ['-c', key + '=' + json.dumps(value)]
+        if model:args += ['--model', model]
+        for image in images or []:args += ['--image', str(image)]
+        return args + ['--', '-']
+    args = [executable, '-p', '--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json',
+            '--include-partial-messages', '--tools', '', '--strict-mcp-config', '--mcp-config', str(config),
+            '--allowedTools', 'mcp__fabric__*', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
+            '--append-system-prompt', INSTRUCTIONS]
+    if resume:args += ['--resume', resume]
+    if model:args += ['--model', model]
+    if effort:args += ['--effort', effort]
+    return args
+
+
+class LocalJob(cloud_sessions.Job):
+    local = True
+    def __init__(self, args, scene, root):
+        super().__init__(args, scene)
+        self.backend = args.get('agentBackend')
+        self.executable = cloud_connection.find_cli(self.backend)
+        if not self.executable:raise RuntimeError(self.backend.title() + ' CLI is not installed. Install and sign in to use it.')
+        identity = hashlib.sha256(str(args.get('sceneId')).encode()).hexdigest()
+        self.folder = Path(root) / 'local-agents' / identity / self.backend
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.model = args.get('codexModel' if self.backend == 'codex' else 'claudeModel') or None
+        self.effort = args.get('conversationEffort') or (args.get('agentEfforts') or {}).get(args.get('agent'))
+        self.process = None
+        self.notes = []
+        self.answers = {}
+        self.note_lock = threading.Lock()
+        self.artifacts = {}
+        self.summary = ''
+        self.usage = {}
+        self.session_file = self.folder / ('session-' + hashlib.sha256(str(self.model).encode()).hexdigest()[:12] + '.json')
+        self.server = None
+        self.bridge_token = secrets.token_urlsafe(32)
+        self.stream_turn = 0
+        from .image_sources import RuntimeImages
+        self.runtime_images = RuntimeImages(self.images)
+
+    def native_result(self, future):
+        while True:
+            try:return future.result(timeout=.25)
+            except FutureTimeout:
+                if future.done():raise
+                if self.stopped.is_set() and future.cancel():return {'error': 'Stopped before native execution.'}
+
+    def terminate(self):
+        process = self.process
+        if process and process.poll() is None:
+            signal_process(process)
+
+    def message(self, value):
+        kind = value.get('type')
+        if kind == 'note':
+            with self.note_lock:self.notes.append({'id': value['id'], 'message': value['message']})
+        elif kind == 'answer':
+            with self.question_lock:future = self.answers.get(value['id'])
+            if future and not future.done():future.set_result(value['result'])
+        elif kind == 'stop':self.stopped.set();self.terminate()
+        elif kind == 'control':raise RuntimeError('This control applies to cloud provider jobs; stop or message the local agent instead.')
+        return {'accepted': True}
+
+    def native(self, name, args):
+        identity = secrets.token_hex(16)
+        self.event({'type': 'execute', 'id': identity, 'tool': name, 'arguments': args})
+        return self.executed[identity]
+
+    def attachment(self, name):
+        return next((item for item in self.args.get('attachments', []) + self.args.get('imageLibrary', [])
+                     if item.get('name') == name or item.get('id') == name), None)
+
+    def call(self, name, args):
+        if self.stopped.is_set():raise RuntimeError('Request stopped.')
+        cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': name.replace('_', ' ')})
+        if name == 'get_user_notes':
+            with self.note_lock:notes, self.notes = self.notes, []
+            if notes:cloud_sessions.emit(self.channel, {'kind': 'notes_taken', 'ids': [n['id'] for n in notes]})
+            return {'notes': notes}
+        if name == 'request_user':
+            identity, future = secrets.token_hex(16), Future()
+            with self.question_lock:self.answers[identity] = future
+            self.event({'type': 'question', 'id': identity, 'agent': self.args.get('agent'),
+                        'question': args['question'], 'options': args.get('options', []),
+                        'images': self.images.resolve(args.get('artifacts', []))})
+            try:
+                while not self.stopped.is_set():
+                    try:return future.result(timeout=.25)
+                    except FutureTimeout:continue
+                raise RuntimeError('Request stopped.')
+            finally:
+                with self.question_lock:self.answers.pop(identity, None);self.pending_questions.discard(identity)
+        if name == 'fetch_reference_image':
+            from .image_sources import resolve_remote
+            item = resolve_remote(self.folder.parents[2], args['url'])
+            value = self.images.register(base64.b64decode(item['base64']), item['mime'],
+                args.get('name') or item['name'], 'reference', source=item['source'], sourcePage=args.get('source_page'))
+            return {'artifact': value['id'], 'mime': value['mime'], 'name': value['name'], 'displayed': True}
+        if name == 'show_image':
+            from .image_sources import read_runtime_file, session_folder
+            roots = [self.folder]
+            if self.session:roots.append(session_folder(self.session))
+            item = read_runtime_file(args['path'], roots)
+            value = self.images.register(base64.b64decode(item['base64']), item['mime'], args.get('name') or item['name'],
+                'reference' if args.get('reference') else 'generated', createdAt=item['createdAt'])
+            return {'artifact': value['id'], 'mime': value['mime'], 'displayed': True}
+        if name in {'view_attachment', 'import_attachment'}:
+            item = self.attachment(args.get('name'))
+            if not item:raise ValueError('No attached file has that exact name.')
+            data = item.get('data') or item.get('base64')
+            base64.b64decode(data, validate=True)
+            if name == 'view_attachment':
+                mime = mimetypes.guess_type(item['name'])[0]
+                if mime not in {'image/png', 'image/jpeg', 'image/webp'}:raise ValueError('Attachment is not a supported image.')
+                return {'base64': data, 'mime': mime, 'name': item['name']}
+            return self.native('import_asset', {'base64': data, 'format': Path(item['name']).suffix.lstrip('.').lower()})
+        if name == 'upload_artifact':
+            filename=args['name']
+            raw=None;mime=mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+            if args.get('artifact') and args.get('path'):raise ValueError('Choose one artifact handle or one runtime path.')
+            if args.get('artifact'):
+                identity=args['artifact']
+                raw=self.artifacts.get(identity)
+                if raw is None:
+                    item=self.images.resolve([identity])[0]
+                    raw=base64.b64decode(item['base64'],validate=True);mime=item['mime']
+            elif args.get('path'):
+                from .image_sources import session_folder
+                path=Path(args['path']);roots=[self.folder]
+                if self.session:roots.append(session_folder(self.session))
+                if path.is_symlink() or not any(path.resolve().is_relative_to(root.resolve()) for root in roots):
+                    raise ValueError('Only files produced in this runtime session can be uploaded by path.')
+                if path.suffix.lower() not in {'.png','.jpg','.jpeg','.webp','.glb','.gltf','.fbx','.obj','.blend','.stl','.ply'}:
+                    raise ValueError('Choose an image or mesh file produced in this session.')
+                if path.stat().st_size>50_000_000:raise ValueError('Artifact exceeds 50 MB.')
+                raw=path.read_bytes();mime=mimetypes.guess_type(path.name)[0] or mime
+            else:
+                item=self.attachment(filename)
+                if not item:raise ValueError('No attached or library file has that exact name or ID.')
+                raw=base64.b64decode(item.get('data') or item.get('base64') or '',validate=True)
+                # Library IDs are source selectors; use the real filename on upload.
+                filename=item.get('name') or filename
+                mime=mimetypes.guess_type(filename)[0] or mime
+            return self.client.upload_artifact(filename,raw,mime)
+        if name == 'fabric_cloud_request':
+            route = args['route']
+            if not re.fullmatch(r'/v1/(?:models|jobs|tools|artifacts|images|image-segments|mesh-jobs|model-capabilities|model-tunings|upsample|edit|rig-motion)(?:[/?][A-Za-z0-9_./?=&%:-]*)?', route):
+                raise ValueError('Only Fabric model/tool/job/artifact API routes are available.')
+            method = args.get('method', 'GET')
+            from urllib.parse import urlsplit
+            if method == 'POST' and urlsplit(route).path.rstrip('/') == '/v1/artifacts':
+                raise ValueError('Use upload_artifact for file uploads. It sends file bytes to POST /v1/artifacts?name=<filename>; fabric_cloud_request sends JSON.')
+            if method not in {'GET', 'POST'}:raise ValueError('Use GET or POST.')
+            body = json.dumps(args.get('payload', {})).encode() if method == 'POST' else None
+            request = Request(self.client.url + route, data=body, headers={'Authorization': 'Bearer ' + self.client.token, 'Content-Type': 'application/json'})
+            from urllib.error import HTTPError
+            try:
+                with self.client.opener.open(request, timeout=1800) as response:
+                    raw, mime = response.read(), response.headers.get_content_type()
+            except HTTPError as error:
+                if error.code == 422:raise RuntimeError(cloud_sessions.validation_error_message(error)) from None
+                raise
+            if mime == 'application/json':
+                result = json.loads(raw)
+                self.images.consume(result)
+                return result
+            identity = secrets.token_hex(12)
+            self.artifacts[identity] = raw
+            self.images.register(raw, mime, 'Generated image', identity=identity)
+            return {'artifact': identity, 'mime': mime, 'bytes': len(raw)}
+        if name == 'import_cloud_asset':
+            raw = self.artifacts.get(args['artifact'])
+            if raw is None:raise ValueError('That artifact is not retained in this run.')
+            return self.native('import_asset', {'base64': base64.b64encode(raw).decode(), 'format': args['format']})
+        if name not in {t['name'] for t in TOOLS}:raise ValueError('Unknown Fabric native tool.')
+        return self.native(name, args)
+
+    def broker(self):
+        owner = self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):pass
+            def do_POST(self):
+                if self.path != '/rpc' or not secrets.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + owner.bridge_token):
+                    self.send_error(403);return
+                try:
+                    length = int(self.headers.get('Content-Length', 0))
+                    if not 0 < length <= 512000:raise ValueError('Invalid MCP request size.')
+                    request = json.loads(self.rfile.read(length))
+                    if request['method'] == 'tools/list':value = {'tools': TOOLS}
+                    elif request['method'] == 'tools/call':
+                        try:
+                            result = owner.call(request['params']['name'], request['params'].get('arguments') or {})
+                            content = [{'type': 'text', 'text': json.dumps(result)}]
+                            # Capture results have a single base64 image nested in result.
+                            picture = result.get('result', result) if isinstance(result, dict) else {}
+                            if isinstance(picture, dict) and picture.get('mime', '').startswith('image/') and picture.get('base64'):
+                                content = [{'type': 'image', 'mimeType': picture['mime'], 'data': picture['base64']}]
+                            value = {'content': content, 'isError': bool(isinstance(result, dict) and result.get('error'))}
+                        except Exception as error:value = {'content': [{'type': 'text', 'text': str(error)}], 'isError': True}
+                    else:raise ValueError('Unknown MCP request.')
+                    data = json.dumps({'result': value}).encode()
+                except Exception as error:data = json.dumps({'error': str(error)}).encode()
+                self.send_response(200);self.send_header('Content-Type', 'application/json');self.send_header('Content-Length', str(len(data)));self.end_headers()
+                try:self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):pass
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return 'http://127.0.0.1:' + str(self.server.server_address[1]) + '/rpc'
+
+    def stream(self, text):
+        if not text:return
+        self.summary = text
+        cloud_sessions.emit(self.channel, {'kind': 'text-delta', 'turn': self.stream_turn, 'agent': self.args.get('agent'), 'text': text})
+
+    def parse(self, event):
+        kind = event.get('type')
+        identity = event.get('thread_id') if self.backend == 'codex' else event.get('session_id')
+        if isinstance(identity, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identity):self.session = identity
+        if self.backend == 'codex':
+            item = event.get('item') or {}
+            if kind in {'item.started', 'item.updated', 'item.completed'} and item.get('type') == 'agent_message':self.stream(item.get('text', ''))
+            if kind == 'item.completed':
+                try:
+                    self.runtime_images.item(item, self.session)
+                    self.runtime_images.collect(self.session, force=True)
+                except (OSError, ValueError) as error:
+                    cloud_sessions.emit(self.channel, {'kind': 'image_error', 'message': str(error)})
+            if kind == 'turn.completed':
+                usage = event.get('usage') or {}
+                incoming, outgoing = usage.get('input_tokens', 0), usage.get('output_tokens', 0)
+                self.usage = {'total_tokens': incoming + outgoing, 'cached_input_tokens': usage.get('cached_input_tokens', 0)}
+            if kind in {'error', 'turn.failed'}:
+                error = event.get('error')
+                raise RuntimeError(str(error.get('message') if isinstance(error, dict) else error or event.get('message') or 'Codex turn failed.'))
+        else:
+            if kind == 'stream_event':
+                raw = event.get('event') or {}
+                if raw.get('type') == 'content_block_start' and raw.get('content_block', {}).get('type') == 'text':self.summary = '';self.stream_turn += 1
+                if raw.get('type') == 'content_block_delta' and raw.get('delta', {}).get('type') == 'text_delta':self.stream(self.summary + raw['delta'].get('text', ''))
+            if kind == 'assistant':
+                self.stream('\n'.join(p.get('text', '') for p in event.get('message', {}).get('content', []) if p.get('type') == 'text'))
+            if kind == 'result':
+                if event.get('is_error'):raise RuntimeError(str(event.get('result') or event.get('errors') or 'Claude turn failed.'))
+                self.stream(event.get('result') or self.summary)
+                usage = event.get('usage') or {}
+                self.usage = {'total_tokens': sum(usage.get(k, 0) for k in ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']),
+                              'cached_input_tokens': usage.get('cache_read_input_tokens', 0)}
+
+    def run(self):
+        from .ui_commands import atomic_write
+        stderr = []
+        try:
+            if self.stopped.is_set():return self.finish(stopped=True)
+            endpoint = self.broker()
+            config = self.folder / ('bridge-' + secrets.token_hex(8) + '.json')
+            atomic_write(config, json.dumps({'url': endpoint, 'token': self.bridge_token}).encode())
+            mcp_config = self.folder / ('mcp-' + secrets.token_hex(8) + '.json')
+            atomic_write(mcp_config, json.dumps({'mcpServers': {'fabric': {'command': python_executable(), 'args': [str(Path(__file__).with_name('local_mcp.py')), str(config)]}}}).encode())
+            atomic_write(self.folder / 'AGENTS.md', INSTRUCTIONS.encode())
+            resume = None
+            launch_model = self.model or (codex_default_model(self.executable) if self.backend == 'codex' else None)
+            if self.session_file.is_file():
+                saved = json.loads(self.session_file.read_text())
+                if saved.get('model') == self.model and saved.get('runtime_model') == launch_model:resume = saved.get('id')
+            if self.backend == 'codex' and resume:self.runtime_images.prime(resume)
+            images = []
+            for item in self.args.get('attachments', []) + self.args.get('imageLibrary', []):
+                mime = mimetypes.guess_type(item.get('name', ''))[0]
+                if mime in {'image/png', 'image/jpeg', 'image/webp'}:
+                    retained = self.images.inline({**item, 'mime': mime}, 'attached')
+                    if retained:
+                        for alias in [item.get('name'), item.get('id')]:
+                            if alias:self.images.aliases[str(alias)] = retained['id']
+            for item in self.args.get('attachments', []):
+                suffix = Path(item.get('name', '')).suffix.lower()
+                if suffix not in {'.png', '.jpg', '.jpeg', '.webp'}:continue
+                raw = base64.b64decode(item['data'], validate=True)
+                if len(raw) > 50000000:raise ValueError('Image attachment is too large.')
+                image = self.folder / (hashlib.sha256(raw).hexdigest() + suffix)
+                atomic_write(image, raw);images.append(image)
+            command = launch_args(self.backend, self.executable, self.folder, mcp_config if self.backend == 'claude' else config,
+                                  launch_model, self.effort, resume, images)
+            prompt = INSTRUCTIONS + '\nCurrent request context:\n' + json.dumps({k: self.args.get(k) for k in ['conversation', 'selection', 'renderView', 'referenceApproved', 'referenceDeclined']})
+            prompt += '\nAttachments: ' + json.dumps([{'name': a.get('name')} for a in self.args.get('attachments', [])]) + '\nUser request:\n' + self.args.get('prompt', '')
+            env = dict(os.environ)
+            env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
+            env.update(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', ENABLE_TOOL_SEARCH='false')
+            self.process = subprocess.Popen(command, cwd=self.folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+            if self.backend == 'claude':
+                parts = [{'type': 'image', 'source': {'type': 'base64', 'media_type': mimetypes.guess_type(str(image))[0], 'data': base64.b64encode(image.read_bytes()).decode()}} for image in images]
+                parts.append({'type': 'text', 'text': prompt})
+                prompt = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': parts}}) + '\n'
+            self.process.stdin.write(prompt);self.process.stdin.close()
+            events = queue.Queue()
+            def read_stdout():
+                for line in self.process.stdout:events.put(line)
+                events.put(None)
+            def read_stderr():
+                for line in self.process.stderr:
+                    stderr.append(line)
+                    if len(stderr) > 80:del stderr[:40]
+            readers = [threading.Thread(target=read_stdout, daemon=True), threading.Thread(target=read_stderr, daemon=True)]
+            for reader in readers:reader.start()
+            cloud_sessions.emit(self.channel, {'kind': 'stage', 'agent': self.args.get('agent'), 'canSteer': True, 'message': 'Connected to local ' + self.backend.title()})
+            cloud_sessions.emit(self.channel, {'kind': 'turn-start', 'turn': self.stream_turn, 'agent': self.args.get('agent')})
+            started = time.monotonic()
+            while True:
+                if self.stopped.is_set():self.terminate();break
+                limit = self.args.get('turnTimeS')
+                if limit and time.monotonic() - started > limit:raise RuntimeError('Local agent time limit reached. Native changes are kept.')
+                try:line = events.get(timeout=.1)
+                except queue.Empty:
+                    if self.backend == 'codex':self.runtime_images.collect(self.session)
+                    continue
+                if line is None:break
+                try:event = json.loads(line)
+                except ValueError:continue
+                self.parse(event)
+            try:code = self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                signal_process(self.process, signal.SIGKILL);code = self.process.wait(timeout=3)
+            if self.session:atomic_write(self.session_file, json.dumps({'id': self.session, 'model': self.model, 'runtime_model': launch_model}).encode())
+            if self.stopped.is_set():return self.finish(stopped=True)
+            if code:raise RuntimeError(self.backend.title() + ' stopped: ' + ''.join(stderr)[-2000:])
+            if not self.summary:raise RuntimeError(self.backend.title() + ' exited without a reply. Check its CLI sign-in.')
+            if self.backend == 'codex':self.runtime_images.collect(self.session, force=True)
+            if self.usage:cloud_sessions.emit(self.channel, {'kind': 'usage', 'agent': self.args.get('agent'), 'usage': self.usage})
+            return self.finish({'summary': self.summary, 'usage': self.usage})
+        except Exception:
+            self.terminate()
+            raise
+        finally:
+            if self.process:
+                signal_process(self.process)
+                try:self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    signal_process(self.process, signal.SIGKILL)
+                    self.process.wait(timeout=2)
+                for reader in locals().get('readers', []):reader.join(timeout=.5)
+                for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+                    if stream and not stream.closed:stream.close()
+            if self.server:self.server.shutdown();self.server.server_close()
+            for name in ('config', 'mcp_config'):
+                if name in locals():locals()[name].unlink(missing_ok=True)

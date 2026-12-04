@@ -1,0 +1,112 @@
+"""Local protocol fixture. No model, cloud or paid provider is contacted."""
+import json
+import threading
+import time
+import struct
+import zlib
+from urllib.parse import urlsplit, parse_qs
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = 'fixture-access-token'
+CODE = "bpy.ops.mesh.primitive_cube_add(location=(3, 2, 1))\nbpy.context.object.name='Cloud Fixture Cube'\nprint('Created native fixture')"
+
+def png_chunk(kind, data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+def fixture_png(a=(220,70,60),b=(60,150,220)):
+    return b'\x89PNG\r\n\x1a\n'+png_chunk(b'IHDR',struct.pack('>2I5B',64,64,8,2,0,0,0))+png_chunk(b'IDAT',zlib.compress(b''.join(b'\0'+b''.join(bytes(a if (x//8+y//8)%2 else b) for x in range(64)) for y in range(64))))+png_chunk(b'IEND',b'')
+IMAGE = fixture_png()
+
+
+class FakeCloud:
+    def __init__(self, token=TOKEN):
+        self.token = token
+        self.sessions = {}
+        self.requests = []
+        self.uploads = []
+        self.deny = False
+        self.deny_agents = False
+        self.missing = False
+        self.redirect = False
+        self.drop_poll = False
+        owner = self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):pass
+            def respond(self, value, status=200):
+                data = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            def allowed(self):
+                owner.requests.append((self.command, self.path, self.headers.get('Authorization')))
+                if owner.deny or owner.deny_agents and self.path in {'/v1/desktop/agents','/v1/ui/bootstrap'} or self.headers.get('Authorization') != 'Bearer ' + owner.token:
+                    self.respond({'error': 'denied'}, 403);return False
+                if owner.missing:self.respond({}, 404);return False
+                if owner.redirect:
+                    self.send_response(302);self.send_header('Location', owner.url + '/leaked');self.end_headers();return False
+                return True
+            def do_GET(self):
+                if not self.allowed():return
+                if self.path == '/v1/jobs/image-fixture/result':return self.respond({'data': {}, 'artifacts': [{'role':'reference_image','artifact':{'id':'image-fixture','name':'Fixture reference.png','media_type':'image/png','size':len(IMAGE)}}]})
+                if self.path == '/v1/artifacts/image-fixture/content':
+                    self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(IMAGE)));self.end_headers();self.wfile.write(IMAGE);return
+                if self.path == '/ready':return self.respond({'ready': True})
+                if self.path == '/v1/ui/bootstrap':return self.respond({'endpoints': {'http_sessions': '/v1/sessions'}})
+                if self.path == '/v1/desktop/agents':
+                    return self.respond({'agents': [{'id': 'all', 'name': 'Fabric', 'role': 'coordinator', 'coordinator': True,
+                                                     'enabled': True, 'hidden': False, 'builtin': True,
+                                                     'instructions': 'Must stay on the server', 'skills': ['private']} ]})
+                if '/events?' in self.path:
+                    if owner.drop_poll:
+                        owner.drop_poll = False
+                        self.connection.shutdown(2);self.connection.close();return
+                    identity = self.path.split('/')[3]
+                    if identity not in owner.sessions:return self.respond({}, 404)
+                    job = owner.sessions[identity]
+                    after = int(self.path.split('after=')[1])
+                    done = job['done']
+                    events = [e for e in job['events'] if e['sequence'] > after]
+                    # Deliberate replay of the last event tests the client cursor.
+                    if after:events.insert(0, job['events'][after - 1])
+                    if len(events) <= 1:time.sleep(.025)
+                    return self.respond({'events': events, 'after': len(job['events']), 'done': done})
+                self.respond({}, 404)
+            def do_POST(self):
+                if not self.allowed():return
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                if urlsplit(self.path).path == '/v1/artifacts':
+                    name = parse_qs(urlsplit(self.path).query).get('name', [''])[0]
+                    if not name:return self.respond({'detail':[{'loc':['query','name'],'msg':'Field required','type':'missing'}]},422)
+                    owner.uploads.append({'name':name,'data':raw,'mime':self.headers.get('Content-Type')})
+                    return self.respond({'id':'uploaded-image','name':name,'media_type':self.headers.get('Content-Type')},201)
+                body = json.loads(raw)
+                if self.path == '/v1/sessions':
+                    identity = 'fixture-' + str(len(owner.sessions) + 1)
+                    owner.sessions[identity] = {'hello': body, 'messages': [], 'done': False, 'events': [
+                        {'sequence': 1, 'event': {'type': 'started', 'agent': 'all'}},
+                        {'sequence': 2, 'event': {'type': 'progress', 'agent': 'all', 'message': 'Creating test cube'}},
+                        {'sequence': 3, 'event': {'type': 'execute', 'id': 'native-1', 'tool': 'execute_blender_code',
+                                                'arguments': {'mode': 'edit', 'code': CODE}}}]}
+                    return self.respond({'id': identity, 'transport': 'http-poll-v1', 'after': 0}, 201)
+                if self.path.endswith('/messages'):
+                    identity = self.path.split('/')[3]
+                    job = owner.sessions[identity]
+                    job['messages'].append(body)
+                    def event(value):job['events'].append({'sequence': len(job['events']) + 1, 'event': value})
+                    if body['type'] == 'tool_result':
+                        if 'error' in body['result']:
+                            event({'type': 'error', 'message': body['result']['error']});job['done'] = True
+                        else:
+                            event({'type': 'message', 'agent': 'all', 'message': 'I updated the open Blender scene.'})
+                            event({'type': 'question', 'id': 'question-1', 'agent': 'all', 'question': 'Keep this native cube?', 'options': ['Keep cube', 'Stop']})
+                    elif body['type'] == 'answer':
+                        event({'type': 'completed', 'agent': 'all', 'summary': 'Created the native test cube.'});job['done'] = True
+                    elif body['type'] == 'stop':
+                        event({'type': 'stopped'});job['done'] = True
+                    return self.respond({'accepted': True}, 202)
+                self.respond({}, 404)
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server.daemon_threads = True
+        self.url = 'http://127.0.0.1:' + str(self.server.server_address[1])
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def close(self):self.server.shutdown();self.server.server_close()

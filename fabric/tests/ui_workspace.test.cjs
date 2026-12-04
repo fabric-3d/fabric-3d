@@ -9,7 +9,7 @@ const IPC = require('../ui/ipc-values.js');
 
 function bridge(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-ui-store-'));
-  const script = `import importlib.util,json,sys\nspec=importlib.util.spec_from_file_location('ui_commands',sys.argv[1])\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nfor line in sys.stdin:\n r=json.loads(line)\n try: out={'id':r['id'],'result':m.dispatch(r,sys.argv[2])}\n except Exception as e: out={'id':r['id'],'error':str(e)}\n print(json.dumps(out),flush=True)\n`;
+  const script = `import importlib.util,json,sys,types,pathlib\npkg=types.ModuleType('fabric_ui');pkg.__path__=[str(pathlib.Path(sys.argv[1]).parent)];sys.modules['fabric_ui']=pkg\nspec=importlib.util.spec_from_file_location('fabric_ui.ui_commands',sys.argv[1])\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nfor line in sys.stdin:\n r=json.loads(line)\n try: out={'id':r['id'],'result':m.dispatch(r,sys.argv[2])}\n except Exception as e: out={'id':r['id'],'error':str(e)}\n print(json.dumps(out),flush=True)\n`;
   const worker = spawn(process.env.PYTHON || 'python3', ['-u', '-c', script,
     path.resolve(__dirname, '../../scripts/startup/fabric_ui/ui_commands.py'), root]);
   const pending = new Map();
@@ -81,11 +81,16 @@ test('invalid writes and path traversal preserve the last valid workspace record
   assert.equal(fs.existsSync(path.join(root, 'outside.json')), false);
 });
 
-test('UI build reports unavailable AI services and does not accept credentials', async t => {
+test('UI detects local clients, separates cloud connectivity from execution, and rejects provider credentials', async t => {
   const {invoke, root} = bridge(t);
-  assert.equal((await invoke('service_status')).ui_only, true);
-  assert.deepEqual((await invoke('agents_list')).agents, []);
-  await assert.rejects(invoke('generate_scene', {prompt: 'Make a cube'}), /UI-only build/);
+  const status=await invoke('service_status');
+  assert.equal(status.ui_only, false);
+  assert.equal(status.cloud_sessions, true);
+  assert.equal(status.local_runtime, true);
+  assert.equal(typeof status.codex, 'boolean');
+  assert.equal(status.server_url, 'https://akatary.com/fabric3d');
+  assert.equal(status.cloud.agents, false);
+  await assert.rejects(invoke('generate_scene', {prompt: 'Make a cube'}), /asynchronous native session bridge/);
   await assert.rejects(invoke('save_dev_settings', {key: 'test-secret'}), /UI-only build/);
   assert.equal(fs.existsSync(path.join(root, 'ui-workspace')), false);
 });

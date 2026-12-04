@@ -7,8 +7,22 @@ file format remain intact. `PROVENANCE.json` records the source and target revis
 The interface includes the Fabric titlebar, Simple/Blender view switch, Paper
 palettes and light/dark appearance, shared chat/composer and activity surfaces,
 conversation browser, reference board, native Outliner and Properties icon rail.
-The default native layout uses a full-height viewport and no bottom timeline or
-status bar. Blender's editors, workspaces, native tools and file menus remain available.
+Layout and Modeling start with the timeline frame grid collapsed and playback
+controls visible at the bottom. Window → Toggle Timeline expands/collapses the
+frame grid; N opens the initially collapsed native
+sidebar. Modeling starts in Object Mode with Select Box. Activity stays in the viewport.
+Blender's editors, workspaces, native tools and file menus remain available.
+File → Export uses a local file selector and Blender exporters for GLB, glTF,
+Blend, FBX, OBJ, STL and PLY. It preserves the open document and does not need
+Fabric services. Simple previews retain hidden rig dependencies and evaluated
+animation, including retargeted motion.
+
+Switching to Simple view automatically bakes procedural mesh materials to 1024px
+PBR textures in a separate Blender process. The viewport shows preparation progress
+and updates when the embedded textures are ready. Unchanged previews reuse a local
+cache; shader, texture and mesh changes invalidate it. Original materials, UVs and
+render settings stay intact. Unsupported shaders retain their original preview
+with a visible notice. Strand geometry and lighting can still differ between views.
 
 The macOS shared shell uses WKWebView in the existing Blender window. Its local
 presentation bridge handles workspace files and native view changes directly;
@@ -16,9 +30,26 @@ it does not require a Rust/Tauri worker. UI records are stored separately under
 Blender's versioned `Fabric3D` configuration directory. Binary images and scene
 snapshots survive the JSON bridge without losing their bytes.
 
-AI execution, provider sign-in, cloud deployment, agent definitions and Fabric's
-private modeling algorithms are outside this UI port. AI actions report that
-services are not included. Native modeling and rendering remain Blender operations.
+Embedded agent requests identify the live native scene by conversation ID and
+send metadata rather than complete GLB or `.blend` copies. Native undo and
+clipboard snapshots stay in the local content-addressed `native-snapshots`
+directory; the renderer holds small references. Older saved base64 snapshots
+are converted locally as they open. Preview geometry is sampled and compacted
+without reducing the native mesh. Failed requests report an unverified scene
+state unless a scene update was confirmed.
+
+Chat can use the installed Codex or Claude Code CLI with its existing sign-in,
+or Fabric Cloud through its HTTP desktop-session API. Local agents connect to
+standard native Blender tools through the bundled stdio MCP bridge. Each backend
+keeps a separate CLI session per conversation and model. Provider credentials,
+private Fabric skills and modeling algorithms are not packaged in this GUI.
+Cloud model services remain available through the bundled public connection.
+The prompt picker lists only available backends. Codex-generated images are
+collected from their own runtime session and kept with the chat; existing outputs
+can be recovered without regeneration. Remote reference images are fetched in the
+background, cached locally, and displayed with source attribution and explicit
+reference controls. Blocked or invalid sources show a retrieval error.
+See [CLOUD_PROTOCOL.md](CLOUD_PROTOCOL.md) for the client/server contract.
 
 ## Build on macOS arm64
 
@@ -39,7 +70,7 @@ cmake --build ../fabric-build --target blender bf_intern_draco_bridge \
 cmake --install ../fabric-build --prefix "$PWD/../fabric-build/bin"
 ```
 
-The app is produced in `../fabric-build/bin/Blender.app`; its display name is
+The app is produced in `../fabric-build/bin/Fabric3D.app`; its display name is
 Fabric3D and its bundle identity is `com.fabric3d.fabric3d`. CMake installs the web
 assets and license notices into the bundle. A normal build needs no additional
 Fabric service, executable or package step. Other platforms use the native UI

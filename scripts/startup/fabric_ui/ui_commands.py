@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Local presentation/storage commands for the embedded Fabric interface.
 
-This module does not start a worker, contact a service, run a model, or load
-Fabric's private tools. Blender remains the owner of native scene operations.
+This module does not run a model or load Fabric's private tools. Cloud
+readiness checks run in a background thread. Blender remains the owner of native scene operations.
 """
 import base64
 import hashlib
@@ -66,8 +66,11 @@ class UIStore:
     def workspace(self, command, args, options):
         if command == 'workspace_open':
             index = self.root / 'index.json'
-            return {'migration': True, 'index': index.read_text() if index.is_file() else None,
-                    'deleted': self.read_json(self.root / 'deleted.json', [])}
+            deleted = self.read_json(self.root / 'deleted.json', [])
+            value = self.read_json(index)
+            if value:
+                value['projects'] = [item for item in value.get('projects', []) if item.get('sceneId') not in deleted]
+            return {'migration': True, 'index': json.dumps(value) if value else None, 'deleted': deleted}
         if command == 'workspace_save_index':
             value = json.loads(args)
             if not isinstance(value, dict) or not isinstance(value.get('projects', []), list):
@@ -76,6 +79,7 @@ class UIStore:
             previous = set(self.read_json(self.root / 'deleted.json', []))
             previous.update(item for item in deleted if IDENTIFIER.fullmatch(item))
             self.write_json(self.root / 'deleted.json', sorted(previous))
+            value['projects'] = [item for item in value.get('projects', []) if item.get('sceneId') not in previous]
             self.write_json(self.root / 'index.json', value)
             return {'generation': time.time_ns(), 'kept': []}
         if command == 'workspace_write_scene':
@@ -123,10 +127,48 @@ def dispatch(request, root=None):
     if command.startswith('workspace_'):
         return store.workspace(command, args, options)
     if command == 'service_status':
-        return {'ui_only': True, 'native_host': True, 'codex': False, 'claude': False,
+        from . import cloud_connection
+        return {'ui_only': False, 'native_host': True, 'cloud_sessions': True, 'local_runtime': True, 'cloud_configured': True,
+                'codex': bool(cloud_connection.find_cli('codex')),
+                'claude': bool(cloud_connection.find_cli('claude')),
+                'cloud': cloud_connection.status(), 'server_url': cloud_connection.URL,
                 'managed': False, 'configured': False, 'image_service': False, 'clear_models': False}
+    if command == 'connection_status':
+        from . import cloud_connection
+        return cloud_connection.status(recheck=bool(args.get('recheck')))
+    if command == 'cloud_configure':
+        from . import cloud_connection
+        import fabric_ui
+        cfg = fabric_ui.settings()
+        url = args.get('url', cfg.cloud_url)
+        cloud_connection.configure(url)
+        cfg.cloud_url = url
+        fabric_ui.save_preferences()
+        return {'configured': True}
+    if command == 'fabric_properties_chat':
+        import bpy
+        area = next(a for a in bpy.context.screen.areas if a.type == 'PROPERTIES')
+        area.spaces.active.context = 'FABRIC'
+        area.spaces.active.show_region_header = False
+        area.tag_redraw()
+        return None
+    if command == 'fabric_properties_menu':
+        import bpy
+        area = next(a for a in bpy.context.screen.areas if a.type == 'PROPERTIES')
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        with bpy.context.temp_override(area=area, region=region):
+            bpy.ops.wm.call_menu(name='PROPERTIES_MT_fabric_contexts')
+        return None
+    if command == 'open_preferences':
+        import bpy
+        bpy.context.preferences.active_section = 'SYSTEM'
+        bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
+        return None
     if command == 'agents_list':
-        return {'agents': [], 'error': UNAVAILABLE}
+        from . import cloud_sessions
+        return cloud_sessions.registry()
+    if command == 'generate_scene':
+        raise RuntimeError('Cloud generation must use the asynchronous native session bridge.')
     if command == 'dev_settings':
         return {'providers': [], 'default': None}
     if command == 'openrouter_status':
@@ -204,7 +246,14 @@ def dispatch(request, root=None):
             return history['assets'][args['key']]
         store.write_json(path, history)
         return None
-    if command in {'edit_scene', 'copy_scene_objects', 'paste_scene_objects', 'native_scene_history'}:
+    if command in {'edit_scene', 'scene_user_ops'}:
+        from . import view_host
+        args = dict(args)
+        args['scene_id'] = args.get('scene_id') or args.get('sceneId') or args.get('conversation')
+        args['glb'] = args.get('glb') or args.get('data')
+        args['during_run'] = args.get('during_run') or args.get('duringRun', False)
+        return view_host.edit_scene(args)
+    if command in {'copy_scene_objects', 'paste_scene_objects', 'native_scene_history'}:
         from . import view_host
         handlers = {'edit_scene': view_host.edit_scene, 'copy_scene_objects': view_host.copy_objects,
                     'paste_scene_objects': view_host.paste_objects, 'native_scene_history': view_host.restore_scene}
@@ -216,7 +265,7 @@ def dispatch(request, root=None):
         import bpy
         bpy.ops.wm.url_open(url=args['url'])
         return None
-    if command in {'generate_scene', 'agents_save', 'agents_restore', 'agents_delete',
+    if command in {'agents_save', 'agents_restore', 'agents_delete',
                    'agents_enable', 'save_dev_settings', 'test_custom_api', 'save_openrouter_key',
                    'check_custom_api_images', 'fabric_account', 'connection_status', 'conversation_title'}:
         raise RuntimeError(UNAVAILABLE)

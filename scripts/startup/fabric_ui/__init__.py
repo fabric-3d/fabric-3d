@@ -14,6 +14,7 @@ import uuid
 
 import bpy
 from bpy.app.handlers import persistent
+from .file_export import FABRIC_OT_export_file
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Header, Menu, Operator, Panel, PropertyGroup
 
@@ -36,6 +37,24 @@ STATUS = 'Ready'
 BUSY = False
 FOCUS = {'agent': 'Fabric', 'point': None, 'object': None}
 PREVIEWS = None
+PAPER_COLORS = {
+    'Paper': ('f0efe9', '2b2b2b'), 'Sky': ('d9ecff', '24323d'),
+    'Lemon': ('fff6cc', '363126'), 'Mint': ('ddf4e5', '25372c'),
+    'Rose': ('ffe1dc', '3d2d2b'), 'Stone': ('dedede', '2c2c2c')}
+PAPER_ITEMS = [(name, name, 'Use ' + name + ' paper', 'NONE', index)
+               for index, name in enumerate(PAPER_COLORS)]
+
+
+def paper_palette_items(_self, _context):
+    return PAPER_ITEMS
+
+
+def paper_palette_changed(self, context):
+    if INITIALIZED:
+        apply_theme(self.dark)
+        save_preferences()
+
+
 DRAW_HANDLE = None
 LAST_TAB = {}
 WORKSPACE = None
@@ -90,7 +109,7 @@ def persist():
 def redraw():
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
-            if area.type in {'PROPERTIES', 'OUTLINER', 'VIEW_3D', 'TOPBAR', 'FABRIC'}:
+            if area.type in {'PROPERTIES', 'OUTLINER', 'VIEW_3D', 'TOPBAR', 'FABRIC', 'PREFERENCES'}:
                 area.tag_redraw()
 
 
@@ -474,8 +493,8 @@ def pump():
 
 
 def coding_items(self, context):
-    return [('codex', 'Codex', 'Codex runs in Fabric Cloud'),
-            ('claude', 'Claude Code', 'Requires Claude Code connected in Fabric Cloud')]
+    return [('codex', 'Codex', 'Use the installed Codex CLI and its existing sign-in'),
+            ('claude', 'Claude Code', 'Use the installed Claude Code CLI and its existing sign-in')]
 
 
 def activity_text_get(_self):
@@ -507,10 +526,12 @@ def update_simple_lighting(cfg, context):
 
 
 class FabricSettings(PropertyGroup):
+    cloud_url: StringProperty(name='Cloud URL', default='https://akatary.com/fabric3d')
+    show_properties_tabs: BoolProperty(name='Show Properties controls', default=False)
     embedded_renderer: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     right_panel_width: FloatProperty(default=0, min=0, max=2000)
     view_mode: EnumProperty(name='View', items=[('BLENDER', 'Blender', ''), ('SIMPLE', 'Simple', '')], default='BLENDER')
-    paper_palette: StringProperty(default='Paper')
+    paper_palette: EnumProperty(name='Paper color', items=paper_palette_items, default=0, update=paper_palette_changed)
     simple_shading: StringProperty(default='STUDIO')
     simple_intensity: IntProperty(default=100, min=0, max=200, update=lambda self,ctx: update_simple_lighting(self,ctx))
     simple_textures: BoolProperty(default=True, update=lambda self,ctx: update_simple_lighting(self,ctx))
@@ -1097,6 +1118,10 @@ def apply_theme(dark):
         if hasattr(space, 'panelcolors'):
             for name in ('back', 'header', 'sub_back'):
                 set_color(space.panelcolors, name, (*paper, 1))
+    for name, color in (('panel_header', control), ('panel_back', paper),
+                        ('panel_sub_back', control), ('panel_title', ink),
+                        ('panel_text', ink), ('panel_outline', line)):
+        set_color(theme.user_interface, name, (*color, 1))
     for prop in theme.user_interface.bl_rna.properties:
         widget = getattr(theme.user_interface, prop.identifier, None)
         if hasattr(widget, 'roundness'):
@@ -1168,7 +1193,7 @@ class FABRIC_OT_theme_toggle(Operator):
 def save_preferences():
     STORE.mkdir(parents=True, exist_ok=True)
     cfg = settings()
-    values = {key: getattr(cfg, key) for key in ('dark', 'dev_mode', 'coding_agent', 'model', 'effort', 'reference_policy', 'thoughts_open', 'view_mode', 'simple_viewer', 'paper_palette', 'right_panel_width')}
+    values = {key: getattr(cfg, key) for key in ('dark', 'dev_mode', 'coding_agent', 'model', 'effort', 'reference_policy', 'thoughts_open', 'view_mode', 'simple_viewer', 'paper_palette', 'right_panel_width', 'cloud_url')}
     path = STORE / 'preferences.json'
     path.write_text(json.dumps(values))
     os.chmod(path, 0o600)
@@ -1179,13 +1204,32 @@ class FABRIC_OT_save_preferences(Operator):
     bl_label = 'Save Fabric settings'
 
     def execute(self, context):
+        from . import cloud_connection
+        try:cloud_connection.configure(settings().cloud_url)
+        except ValueError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         save_preferences()
         apply_theme(settings().dark)
         return {'FINISHED'}
 
 
+class FABRIC_OT_cloud_recheck(Operator):
+    bl_idname = 'fabric.cloud_recheck'
+    bl_label = 'Check cloud connection'
+
+    def execute(self, context):
+        from . import cloud_connection
+        try:cloud_connection.configure(settings().cloud_url)
+        except ValueError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        cloud_connection.status(recheck=True)
+        return {'FINISHED'}
+
+
 class FABRIC_PT_preferences(Panel):
-    bl_label = 'Fabric AI'
+    bl_label = 'Fabric3D'
     bl_space_type = 'PREFERENCES'
     bl_region_type = 'WINDOW'
     bl_context = 'system'
@@ -1198,7 +1242,21 @@ class FABRIC_PT_preferences(Panel):
         col.prop(cfg, 'effort')
         col.prop(cfg, 'reference_policy')
         col.prop(cfg, 'dark')
-        col.prop(cfg, 'dev_mode')
+        col.label(text='Paper color')
+        colors = col.grid_flow(columns=3, even_columns=True, align=True)
+        for name in PAPER_COLORS:
+            colors.prop_enum(cfg, 'paper_palette', name, text=name)
+        from . import cloud_connection
+        status = cloud_connection.status()
+        col.separator()
+        col.label(text=status['label'], icon='WORLD')
+        col.label(text=status.get('detail', ''))
+        for name in ('codex', 'claude'):
+            path = cloud_connection.find_cli(name)
+            col.label(text=(name.title() + ': ' + (path or 'not installed')))
+        col.prop(cfg, 'cloud_url')
+        col.label(text='Uses bundled public access automatically.')
+        col.operator('fabric.cloud_recheck')
         col.operator('fabric.save_preferences')
 
 
@@ -1378,6 +1436,54 @@ def ensure_chat_workspace(force=False):
         window.screen = target
         WORKSPACE_PENDING = key
         return
+    if window.workspace.name in {'Layout', 'Modeling'} and not screen.get('fabric_playback_v2'):
+        timeline = next((a for a in screen.areas if a.type == 'DOPESHEET_EDITOR' and a.ui_type == 'TIMELINE'), None)
+        if timeline is None:
+            views = [a for a in screen.areas if a.type == 'VIEW_3D']
+            if views:
+                view = max(views, key=lambda a: a.width*a.height)
+                before = {a.as_pointer() for a in screen.areas}
+                with bpy.context.temp_override(window=window, area=view):
+                    bpy.ops.screen.area_split(direction='HORIZONTAL', factor=.12)
+                split = next(a for a in screen.areas if a.as_pointer() not in before)
+                timeline = min((view, split), key=lambda a: a.y)
+                timeline.type = 'DOPESHEET_EDITOR'
+                timeline.ui_type = 'TIMELINE'
+                WORKSPACE_PENDING = key
+                return
+        if timeline:
+            views = [a for a in screen.areas if a.type == 'VIEW_3D' and abs(a.x - timeline.x) < 4]
+            view = max(views, key=lambda a: a.width*a.height, default=None)
+            if view and timeline.y > view.y:
+                bpy.ops.screen.fabric_playback_bottom()
+                WORKSPACE_PENDING = key
+                return
+        screen['fabric_playback_v2'] = True
+    if window.workspace.name in {'Layout', 'Modeling'} and not screen.get('fabric_closed_panels_v1'):
+        for area in screen.areas:
+            if area.type == 'VIEW_3D':
+                area.spaces.active.show_region_ui = False
+                if window.workspace.name == 'Modeling':
+                    region = next((r for r in area.regions if r.type == 'WINDOW'), None)
+                    with bpy.context.temp_override(window=window, area=area, region=region):
+                        if bpy.context.object and bpy.context.object.mode != 'OBJECT' and bpy.ops.object.mode_set.poll():
+                            bpy.ops.object.mode_set(mode='OBJECT')
+                        bpy.ops.wm.tool_set_by_id(name='builtin.select_box', space_type='VIEW_3D')
+        screen['fabric_closed_panels_v1'] = True
+    if window.workspace.name in {'Layout', 'Modeling'} and not screen.get('fabric_timeline_controls_v1'):
+        if screen.get('fabric_timeline_pending'):
+            WORKSPACE_PENDING = key
+            return
+        if native_timeline(window) is None:
+            open_timeline(window, collapsed=True)
+            WORKSPACE_PENDING = key
+            return
+        if 'FINISHED' not in bpy.ops.screen.fabric_playback_size(collapsed=True):
+            bpy.ops.screen.fabric_playback_bottom()
+            # A custom layout need not have a directly adjacent 3D viewport.
+            # Try the repaired placement once without trapping the UI pump.
+            bpy.ops.screen.fabric_playback_size(collapsed=True)
+        screen['fabric_timeline_controls_v1'] = True
     props = next((a for a in screen.areas if a.type == 'PROPERTIES'), None)
     if props is None:
         # Add the same native Outliner/Chat column without changing the workspace's
@@ -1569,7 +1675,10 @@ def draw_viewport():
     color = (0.9, 0.9, 0.9, 1) if cfg.dark else (0.16, 0.16, 0.16, 1)
     blf.size(0, 12*ui_scale)
     blf.color(0, *color)
-    if not BUSY or QUESTION:
+    from . import cloud_sessions
+    visual = cloud_sessions.visual_state(bpy.context.scene)
+    focus = visual or FOCUS
+    if not (visual.get('active') and not visual.get('question') if visual else BUSY and not QUESTION):
         return
     region, rv3d = bpy.context.region, bpy.context.region_data
     silhouette_point = None
@@ -1599,8 +1708,8 @@ def draw_viewport():
             a, b = contour[index], contour[(index+1)%len(contour)]
             silhouette_point = Vector((left+(a[0]+(b[0]-a[0])*factor)*width,
                                        bottom+(a[1]+(b[1]-a[1])*factor)*height))
-    obj = bpy.data.objects.get(FOCUS.get('object') or '') or bpy.context.object
-    point = FOCUS.get('point')
+    obj = bpy.context.scene.objects.get(focus.get('object') or '') or bpy.context.object
+    point = focus.get('point')
     position = location_3d_to_region_2d(region, rv3d, Vector(point) if point else obj.matrix_world.translation) if point or obj else None
     if silhouette_point is not None:
         position = silhouette_point
@@ -1616,7 +1725,7 @@ def draw_viewport():
     shader.uniform_float('color', (*((0.65, .78, .88) if cfg.dark else (.25, .42, .56)), 1))
     batch.draw(shader)
     blf.position(0, x+18*ui_scale, y-17*ui_scale, 0)
-    blf.draw(0, '@' + FOCUS['agent'].lower().replace(' ', '_'))
+    blf.draw(0, '@' + focus['agent'].lower().replace(' ', '_'))
     # A gentle activity ring marks the edit focus without changing materials.
     phase = time.monotonic()
     radius = (23 + math.sin(phase * 2) * 3)*ui_scale
@@ -1653,6 +1762,13 @@ def publish_loaded_document():
 
 @persistent
 def load_post(_):
+    from . import view_host
+    view_host.KNOWN_CONVERSATIONS = None
+    view_host.MESH_DIGESTS.clear()
+    view_host.MESH_EPOCHS.clear()
+    view_host.BAKE_KEYS.clear()
+    from . import material_bake
+    material_bake.shutdown()
     global MESSAGES, BUSY, QUESTION, GENERATION_PREVIEW, SESSION
     clear_generation_preview()
     if SESSION and BUSY:
@@ -1731,18 +1847,82 @@ def draw_simple_view_header(layout, context):
     draw_view_header(layout, context)
 
 
+def native_timeline(window):
+    return next((a for a in window.screen.areas if a.type == 'DOPESHEET_EDITOR' and a.ui_type == 'TIMELINE'), None)
+
+
+def close_timeline(window):
+    timeline = native_timeline(window)
+    if not timeline:return False
+    with bpy.context.temp_override(window=window):
+        if 'FINISHED' not in bpy.ops.screen.fabric_playback_size(collapsed=True):
+            raise ValueError('Could not collapse the timeline frame grid.')
+    return True
+
+
+def open_timeline(window, collapsed=True):
+    views = [a for a in window.screen.areas if a.type == 'VIEW_3D']
+    view = max(views, key=lambda a:a.width*a.height)
+    before = {a.as_pointer() for a in window.screen.areas}
+    with bpy.context.temp_override(window=window, area=view):
+        bpy.ops.screen.area_split(direction='HORIZONTAL', factor=.12)
+    split = next(a for a in window.screen.areas if a.as_pointer() not in before)
+    screen = window.screen
+    screen['fabric_timeline_pending'] = True
+    def finish_split():
+        try:
+            bottom = min((view, split), key=lambda a:a.y)
+            bottom.type = 'DOPESHEET_EDITOR';bottom.ui_type = 'TIMELINE'
+            bottom.spaces.active.show_region_header = True
+            with bpy.context.temp_override(window=window):
+                bpy.ops.screen.fabric_playback_size(collapsed=collapsed)
+            screen['fabric_timeline_controls_v1'] = True
+            screen['fabric_timeline_pending'] = False
+        except ReferenceError:pass
+        return None
+    bpy.app.timers.register(finish_split, first_interval=.05)
+
+
+class FABRIC_OT_timeline_toggle(Operator):
+    bl_idname = 'fabric.timeline_toggle'
+    bl_label = 'Toggle Timeline'
+    bl_description = 'Expand or collapse the timeline frame grid, keeping playback controls visible'
+    def execute(self, context):
+        window = context.window
+        if window.screen.get('fabric_timeline_pending'):return {'CANCELLED'}
+        try:
+            timeline = native_timeline(window)
+            if timeline is None:
+                open_timeline(window, collapsed=False)
+            else:
+                header = next((r for r in timeline.regions if r.type == 'HEADER'), None)
+                collapsed = bool(header and timeline.height <= header.height * 1.5)
+                if 'FINISHED' not in bpy.ops.screen.fabric_playback_size(collapsed=not collapsed):
+                    raise ValueError('The timeline must be adjacent to the viewport to resize its frame grid.')
+            window.screen['fabric_playback_v2'] = True
+            window.screen['fabric_closed_panels_v1'] = True
+            window.screen['fabric_timeline_controls_v1'] = True
+        except (RuntimeError, ValueError) as error:
+            self.report({'ERROR'}, str(error));return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+def draw_window_actions(self, context):
+    self.layout.operator('fabric.timeline_toggle', icon='TIME')
+
+
 from .simple import SIMPLE_CLASSES
 
 
-CLASSES = (FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config, FABRIC_HT_titlebar,
+CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config, FABRIC_HT_titlebar,
            FABRIC_OT_workspace_open, FABRIC_MT_workspaces, FABRIC_PT_scene_controls,
            FABRIC_PT_view_controls, FABRIC_PT_layer_search, FABRIC_OT_sculpt, FABRIC_MT_view_tools,
            FabricSettings, FABRIC_OT_mention, FABRIC_OT_send, FABRIC_OT_choose_answer, FABRIC_OT_reply, FABRIC_OT_stop,
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
            FABRIC_OT_attach, FABRIC_OT_reference_open, FABRIC_PT_transcript, FABRIC_HT_composer,
-           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts) + SIMPLE_CLASSES
+           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_PT_preferences,
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + SIMPLE_CLASSES
 
 
 def register():
@@ -1754,9 +1934,18 @@ def register():
     bpy.context.preferences.view.show_splash = False
     PREVIEWS = bpy.utils.previews.new()
     PREVIEWS.load('fabric-logo', str(ROOT / 'assets/fabric-logo.png'), 'IMAGE')
+    PAPER_ITEMS.clear()
+    for index, (name, shades) in enumerate(PAPER_COLORS.items()):
+        icon = PREVIEWS.new('paper-' + name)
+        icon.icon_size = (24, 24)
+        rgb = [tuple(int(value[i:i+2], 16) / 255 for i in (0, 2, 4)) for value in shades]
+        icon.icon_pixels_float = [channel for y in range(24) for x in range(24)
+                                  for channel in (*rgb[0 if y >= 12 else 1], 1)]
+        PAPER_ITEMS.append((name, name, 'Use ' + name + ' paper', icon.icon_id, index))
     for path in (ROOT / 'assets/original-icons').glob('*.png'):
         PREVIEWS.load('original-' + path.stem, str(path), 'IMAGE')
     bpy.types.OUTLINER_HT_header.append(draw_outliner_actions)
+    bpy.types.TOPBAR_MT_window.append(draw_window_actions)
     bpy.app.handlers.load_post.append(load_post)
     if not bpy.app.background:
         DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(draw_viewport, (), 'WINDOW', 'POST_PIXEL')
@@ -1764,8 +1953,13 @@ def register():
 
 
 def unregister():
+    bpy.types.TOPBAR_MT_window.remove(draw_window_actions)
     from . import wk_bridge
     wk_bridge.shutdown()
+    from . import file_export
+    file_export.shutdown()
+    from . import material_bake
+    material_bake.shutdown()
     global DRAW_HANDLE
     if SESSION:
         SESSION.stop()

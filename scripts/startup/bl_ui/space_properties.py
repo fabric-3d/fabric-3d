@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-from bpy.types import Header, Panel, Operator
+from bpy.types import Header, Panel, Operator, Menu
 from bpy.props import StringProperty
 from rna_prop_ui import PropertyPanel
 from bl_ui import anim
@@ -55,6 +55,9 @@ class PROPERTIES_HT_header(Header):
             draw_chat_header(layout, context)
             return
 
+        if context.window_manager.fabric.embedded_renderer:
+            layout.operator('buttons.fabric_context', text='', icon='COMMUNITY').context_id = 'FABRIC'
+            layout.menu('PROPERTIES_MT_fabric_contexts', text='', icon='TRIA_DOWN')
         layout.template_header()
 
         layout.separator_spacer()
@@ -92,8 +95,25 @@ class PROPERTIES_OT_fabric_context(Operator):
 
     def execute(self, context):
         context.space_data.context = self.context_id
+        if context.window_manager.fabric.embedded_renderer:
+            context.space_data.show_region_header = self.context_id != 'FABRIC'
         context.area.tag_redraw()
         return {'FINISHED'}
+
+
+class PROPERTIES_MT_fabric_contexts(Menu):
+    bl_label = 'Properties'
+
+    def draw(self, context):
+        view = context.space_data
+        for item in view.bl_rna.properties['context'].enum_items_static:
+            if not item.identifier:
+                continue
+            row = self.layout.row()
+            row.enabled = bool(view.available_context_flags & (1 << item.value))
+            icon = item.icon if item.identifier != 'DATA' else 'MESH_DATA'
+            row.operator('buttons.fabric_context', text=item.name, icon=icon,
+                         depress=view.context == item.identifier).context_id = item.identifier
 
 
 class PROPERTIES_PT_navigation_bar(Panel):
@@ -117,7 +137,10 @@ class PROPERTIES_PT_navigation_bar(Panel):
                  'BONE_CONSTRAINT', 'MATERIAL', 'TEXTURE', 'STRIP', 'STRIP_MODIFIER')
         order += tuple(item.identifier for item in items
                        if item.identifier and item.identifier not in order)
+        expanded = context.window_manager.fabric.show_properties_tabs
         for key in order:
+            if key != 'FABRIC' and not expanded:
+                continue
             item = items.get(key)
             if item is None:
                 continue
@@ -128,6 +151,11 @@ class PROPERTIES_PT_navigation_bar(Panel):
             icon_args = ({'icon_value': view.data_context_icon} if view.data_context_icon else {'icon': 'MESH_DATA'}) if key == 'DATA' else {'icon': item.icon}
             row.operator('buttons.fabric_context', text='', **icon_args,
                          depress=view.context == key).context_id = key
+            if key == 'FABRIC':
+                row = col.row(align=True)
+                row.alignment = 'CENTER'
+                row.prop(context.window_manager.fabric, 'show_properties_tabs', text='',
+                         icon='TRIA_UP' if expanded else 'TRIA_DOWN', emboss=False)
 
 
 class PROPERTIES_PT_options(Panel):
@@ -220,6 +248,7 @@ class PROPERTIES_PT_visibility(Panel):
 classes = (
     PROPERTIES_OT_fabric_context,
     PROPERTIES_HT_header,
+    PROPERTIES_MT_fabric_contexts,
     PROPERTIES_PT_navigation_bar,
     PROPERTIES_PT_options,
     PROPERTIES_PT_visibility,

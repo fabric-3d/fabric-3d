@@ -22,7 +22,6 @@ html:has(#fabric-review[data-host-view=blender]),body:has(#fabric-review[data-ho
 #fabric-review .missing-image-recovery[hidden]{display:none;}
 
 /* The shared activity drawer remains reachable over the native viewport. */
-#fabric-review[data-host-view=blender] [data-activity-drawer]{position:fixed;left:var(--native-view-x);bottom:var(--native-view-bottom);width:var(--native-view-w);max-height:40vh;z-index:5;pointer-events:auto;visibility:visible;border:1px solid var(--line);border-radius:0;overflow:auto;}
 #fabric-review[data-host-view=blender] .viewport-status{bottom:calc(var(--native-view-bottom) + 38px);pointer-events:none;}
 
 /* Reserve the full width of mode controls; the centered wordmark must never
@@ -43,3 +42,53 @@ html:has(#fabric-review[data-host-view=blender]),body:has(#fabric-review[data-ho
 
 /* History and titlebar settings stay interactive above the native editors. */
 #fabric-review[data-host-view=blender] [data-history-panel]{position:fixed;left:var(--native-view-x);top:calc(var(--native-view-top,30px) + 8px);visibility:visible;pointer-events:auto;z-index:12;max-height:70vh;}
+
+/* System titlebar stays native. This row contains only application tools. */
+#fabric-review .titlebar .wordmark{visibility:hidden;}
+#fabric-review .cloud-connection{justify-self:end;width:auto;padding:2px 8px;font-size:11px;color:var(--muted);white-space:nowrap;}
+#fabric-review .cloud-connection[data-state=connected]{color:light-dark(#21654c,#8acdb0);}
+#fabric-review .cloud-connection:is([data-state=offline],[data-state=authentication_error],[data-state=unavailable]){color:light-dark(#9b4c1f,#edb780);}
+#fabric-review [hidden]{display:none!important;}
+#fabric-review[data-host-view=blender] [data-app-menu]:not([hidden]){visibility:visible;pointer-events:auto;}
+/* Native Blender already supplies context-sensitive tool hints. Keep activity
+   beside the transcript so brush shelves, nodes and render controls stay clear. */
+#fabric-review[data-host-view=blender] [data-key-hints],
+#fabric-review[data-host-view=blender] .activity-idle{display:none;}
+#fabric-review[data-host-view=blender] .viewport-status{bottom:var(--native-view-bottom);}
+
+
+/* Activity lives in the chat's flow; viewport shelves and sidebars stay clear. */
+#fabric-review .native-properties-controls{display:none;}
+#fabric-review[data-host-view=blender] .native-properties-controls{display:none;}
+#fabric-review .native-properties-controls button{width:23px;height:23px;padding:0;}
+#fabric-review[data-host-view=blender] .viewport-status{position:static;width:auto;margin-left:12px;pointer-events:none;}
+#fabric-review[data-host-view=blender] .viewport-triangles{font-size:10px;}
+#fabric-review [data-activity-toggle]{width:auto;padding:2px 7px;margin-left:8px;font-size:11px;}
+#fabric-review .viewport-step-history:empty::after{content:'No activity yet';display:block;padding:12px;color:var(--muted);}
+
+/* Transparent document layers let native confirmations show through the
+   renderer's clipped holes in Simple as well as Blender view. */
+html:has(#fabric-review),body:has(#fabric-review){background:transparent;}
+
+#fabric-review .native-properties-controls svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle;}
+
+/* The bar uses reserved native viewport space above the timeline/brush shelf.
+   Expanding its log grows upward; the closed bar never covers native tools. */
+#fabric-review[data-host-view=blender] [data-activity-drawer]{position:fixed;left:var(--native-activity-x);bottom:var(--native-activity-bottom);width:var(--native-activity-w);max-height:40vh;z-index:6;display:flex;flex-direction:column-reverse;pointer-events:auto;visibility:visible;border-top:1px solid var(--line);overflow:auto;}
+#fabric-review[data-host-view=blender] .activity-bar{height:var(--native-activity-h,32px);min-height:var(--native-activity-h,32px);flex:0 0 auto;}
+#fabric-review[data-host-view=blender][data-native-activity=hidden] [data-activity-drawer]{display:none;}
+
+#fabric-review dialog[data-cloud-question]{max-width:min(680px,90vw);max-height:85vh;overflow:auto;border-radius:0}
+#fabric-review .cloud-question-images{display:flex;gap:8px;flex-wrap:wrap}
+#fabric-review .cloud-question-images img{max-width:100%;max-height:40vh;object-fit:contain}
+#fabric-review .cloud-question-options{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+#fabric-review dialog[data-cloud-question] textarea{display:block;width:100%;min-height:72px;margin:12px 0;box-sizing:border-box}
+
+/* Material conversion belongs to the Simple viewport and never blocks editing. */
+#fabric-review .material-bake-status{position:absolute;left:12px;bottom:42px;z-index:5;max-width:calc(100% - 24px);padding:6px 10px;background:var(--paper);border:1px solid var(--line);color:var(--muted);font-size:12px;pointer-events:none;}
+#fabric-review .material-bake-status[hidden],#fabric-review[data-host-view=blender] .material-bake-status{display:none;}
+
+#fabric-review .remote-chat-image{display:block;margin:8px 0;}
+#fabric-review .remote-chat-image>.hint{display:block;color:var(--muted);}
+#fabric-review .remote-chat-image>button,#fabric-review .remote-chat-image>a{display:inline-block;margin:6px 8px 0 0;}
+#fabric-review .remote-chat-image>a{cursor:pointer;text-decoration:underline;}

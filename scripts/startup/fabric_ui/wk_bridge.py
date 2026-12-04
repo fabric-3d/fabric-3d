@@ -22,10 +22,11 @@ READY=False
 NEXT_START=0
 SIMPLE=True
 LIBRARY=None
-PORT=28471
+PORT=int(os.environ.get('FABRIC_UI_PORT', '28471'))
 LAST_LAYOUT=None
 
 CONVERSATION_NONCE = None
+IMAGE_EXECUTOR = None
 
 
 def startup_log(message):
@@ -94,7 +95,7 @@ def library():
 
 
 def static_server():
-    global SERVER
+    global SERVER,PORT
     root=ui_root()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -113,6 +114,7 @@ def static_server():
             except (BrokenPipeError,ConnectionResetError):pass
         def log_message(self,*args):pass
     SERVER=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+    PORT=SERVER.server_address[1]
     SERVER.daemon_threads=True
     threading.Thread(target=SERVER.serve_forever,daemon=True).start()
 
@@ -168,7 +170,8 @@ def update_layout(force=False):
                 scope,total=ui().viewport_face_count(bpy.context)
                 triangles,quads=ui().FACE_STATS_CACHE.get('topology',(0,0))
                 counts=f'{scope} · {triangles:,} triangles · {quads:,} quads'
-    value={'chat':chat,'viewport':viewport,'counts':counts,'conversationNonce':CONVERSATION_NONCE,
+    from . import cloud_sessions
+    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':cloud_sessions.visual_state(bpy.context.scene),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,
            'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
     serialized=json.dumps(value,ensure_ascii=False)
     if force or serialized!=LAST_LAYOUT:
@@ -183,6 +186,33 @@ def deliver(identity,result=None,error=None):
 def meta(request):
     module=ui()
     command,args=request['command'],request.get('args') or {}
+    if command=='export_scene':
+        from .file_export import begin
+        begin(request)
+        return True
+    if command in {'fabric_resolve_image', 'fabric_recover_runtime_images', 'workspace_read_scene'}:
+        from concurrent.futures import ThreadPoolExecutor
+        from . import cloud_sessions, image_sources
+        global IMAGE_EXECUTOR
+        if IMAGE_EXECUTOR is None:IMAGE_EXECUTOR = ThreadPoolExecutor(max_workers=3, thread_name_prefix='fabric-images')
+        root = module.STORE
+        def work():
+            try:
+                if command == 'workspace_read_scene':
+                    from .ui_commands import UIStore, binary
+                    from .native_snapshots import migrate_tree
+                    store=UIStore(root);path=store.path(args.get('id'),args.get('kind'))
+                    if not path.is_file():raise FileNotFoundError('missing')
+                    tree=migrate_tree(store.read_json(path),root)
+                    value=binary(json.dumps(tree,ensure_ascii=False).encode())
+                else:
+                    value = image_sources.resolve_remote(root, args['url'], args.get('retry', False)) if command == 'fabric_resolve_image' else image_sources.recover_runtime_images(root, args['sceneId'])
+                cloud_sessions.on_main(lambda: deliver(request['id'], value))
+            except Exception as error:
+                message = str(error)
+                cloud_sessions.on_main(lambda: deliver(request['id'], error=message))
+        IMAGE_EXECUTOR.submit(work)
+        return True
     if command=='fabric_renderer_state':
         from .view_host import write_json
         write_json(module.STORE/'renderer-state.json',args)
@@ -240,6 +270,23 @@ def meta(request):
             show(False)
         deliver(request['id'],{})
         return True
+    if command=='workspace_delete_conversations':
+        from .view_host import delete_conversations
+        delete_conversations(set(args.get('ids', [])))
+        deliver(request['id'], {})
+        return True
+    if command=='workspace_conversation_changes':
+        from .view_host import sync_conversations
+        deliver(request['id'], sync_conversations())
+        return True
+    if command=='workspace_native_scene':
+        from .view_host import native_scene_state
+        deliver(request['id'], native_scene_state(args))
+        return True
+    if command=='workspace_rename_conversation':
+        from .view_host import rename_conversation
+        deliver(request['id'], rename_conversation(args))
+        return True
     if command=='workspace_view_result':
         path=module.STORE/'view-result.json'
         deliver(request['id'],json.loads(path.read_text()) if path.is_file() else None)
@@ -267,6 +314,15 @@ def pump():
     if not STARTED:return
     update_layout()
     module=ui()
+    from . import cloud_connection, cloud_sessions
+    try:cloud_connection.configure(module.settings().cloud_url)
+    except ValueError:pass  # An incomplete Preferences edit must not disable the UI bridge.
+    cloud_sessions.pump()
+    if cloud_sessions.JOBS:
+        for area in bpy.context.screen.areas:
+            if area.type == 'VIEW_3D':area.tag_redraw()
+    from .view_host import sync_conversations
+    sync_conversations()
     for _ in range(20):
         raw=library().GHOST_FabricNextWebRequest()
         if not raw:break
@@ -274,6 +330,7 @@ def pump():
         identity=request.get('id','')
         if len(identity)!=32 or any(c not in '0123456789abcdef' for c in identity):continue
         try:
+            if cloud_sessions.handle(request):continue
             if meta(request):continue
             from . import ui_commands
             deliver(identity, ui_commands.dispatch(request))
@@ -282,7 +339,12 @@ def pump():
 
 
 def shutdown():
-    global SERVER, STARTED, READY
+    global SERVER, STARTED, READY, IMAGE_EXECUTOR
+    if IMAGE_EXECUTOR:
+        IMAGE_EXECUTOR.shutdown(wait=False, cancel_futures=True)
+        IMAGE_EXECUTOR = None
+    from . import cloud_sessions
+    cloud_sessions.shutdown()
     if SERVER:
         SERVER.shutdown()
         SERVER.server_close()

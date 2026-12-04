@@ -32,7 +32,7 @@
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>Blender</string>
+	<string>Fabric3D</string>
 	<key>CFBundleGetInfoString</key>
 	<string>${MACOSX_BUNDLE_LONG_VERSION_STRING}, Blender Foundation</string>
 	<!-- Legacy, non-Liquid Glass icon, used on pre-Tahoe / 26 macOS versions. -->
@@ -44,6 +44,8 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
+	<string>Fabric3D</string>
+	<key>CFBundleDisplayName</key>
 	<string>Fabric3D</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>

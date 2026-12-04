@@ -338,7 +338,7 @@
     delay:200,
     // With the window open, its steps reach this history first (settleWindow): a drag is made on the newest one.
     ready:target=>target.sceneLoaded&&!!target.asset&&(!target.busy||liveEditing(target))&&!committingDeletions.has(target)
-      &&(!target.inBlender||!!target.job||Date.now()-(target.windowFresh??0)<250||(void settleWindow(target),false)),
+      &&(window.__fabricEmbedded||!target.inBlender||!!target.job||Date.now()-(target.windowFresh??0)<250||(void settleWindow(target),false)),
     gone:target=>!chats.includes(target),
     settled(target,{result,error,base,reverts,failed,superseded,label}){
       const asset=result?centerAsset(result):null;
@@ -488,6 +488,7 @@
         if(target.detailFailure&&target.status===target.detailFailure)target.status='';
         target.detailFailure=undefined;
         if(chat()===target)renderChat();
+        void recoverRuntimeImages(target);
         renderConversations();
         return true;
       },error=>{
@@ -631,7 +632,7 @@
     if(window.__fabricEmbedded&&!fromNative&&previous!==target&&previous?.busy){
       previous.status='Stop the active request before switching conversations.';renderChat();return;
     }
-    if(previous===target&&target.sceneLoaded&&page==='scene'&&transcriptRows.target===target){
+    if(!fromNative&&previous===target&&target.sceneLoaded&&page==='scene'&&transcriptRows.target===target){
       if(focusInput)input.focus();
       return;
     }
@@ -649,9 +650,11 @@
         console.warn('Could not reset the previous viewport',error);
       }
       // Its unsaved gizmo moves go to Blender now, for that conversation only; it unloads after.
-      void moveQueue.flush(previous);
-      if(previous.sceneLoaded)saveAndUnloadInactive(previous);
-      else previous.asset=null;
+      if(previous){
+        void moveQueue.flush(previous);
+        if(previous.sceneLoaded)saveAndUnloadInactive(previous);
+        else previous.asset=null;
+      }
     }
     sceneLoading.focus(target);
     showPage('scene');
@@ -659,6 +662,7 @@
     renderChat();
     if(focusInput)input.focus();
     void ensureDetail(target);
+    void recoverRuntimeImages(target);
     void loadConversationScene(target).then(async()=>{
       if(window.__fabricEmbedded&&!fromNative&&target===chat()){
         const asset=exportAsset(target);
@@ -865,7 +869,11 @@
     if(input.readOnly || input.selectionEnd!==caret || !match){closeMentions();return}
     const prefix=match[1].toLowerCase();
     mentionOptions=FabricAgents.suggestions(prefix,agents);
-    if(!mentionOptions.length){closeMentions();return}
+    if(!mentionOptions.length){
+      closeMentions();
+      if(window.__fabricEmbedded&&!agents.agents.length){suggestions.textContent=agents.view?.error||'Connecting to cloud agents…';suggestions.hidden=false;}
+      return;
+    }
     const suffix=input.value.slice(caret).match(/^[\w-]*/)[0];
     mentionRange={start:caret-match[0].length,end:caret+suffix.length};
     suggestions.replaceChildren();
@@ -1060,12 +1068,16 @@
     nameInput.select();
   }
 
-  nameForm.onsubmit=event=>{
+  nameForm.onsubmit=async event=>{
     event.preventDefault();
     const title=nameInput.value.trim();
     if(!title||!renameTarget)return;
-    renameTarget.title=title;
+    if(window.__fabricEmbedded){
+      try{const renamed=await invoke('workspace_rename_conversation',{sceneId:renameTarget.sceneId,title});renameTarget.title=renamed.title;}
+      catch(error){chat().status=String(error);renderChat();return;}
+    }else renameTarget.title=title;
     renameTarget.customTitle=true;
+    await saveWorkspace(true);
     nameDialog.close();
     renderChat();
   };
@@ -1144,6 +1156,7 @@
         openConversation(next);
         if(chat()===active)return;
       }
+      if(window.__fabricEmbedded)await invoke('workspace_delete_conversations',{ids:deleting.map(item=>item.sceneId)});
       for(const target of deleting){
         for(const {video} of renders.get(target)?.values()??[])releaseVideo(video);
         invoke('delete_generated_parts',{conversationId:target.sceneId}).catch(error=>console.warn('Kept parts not deleted',error));
@@ -1582,7 +1595,9 @@
     }
     const active=editing&&job?.agent&&!job.stopping;
     const steps=job?.steps??target.lastActivity??[];
-    const visible=editing&&(active||steps.length>0);
+    const visible=!!target;
+    root.dataset.activityOpen=String(!!target.activityOpen);
+    find('[data-activity-toggle]').setAttribute('aria-expanded',String(!!target.activityOpen));
     viewportActivity.hidden=!visible;
     const expanded=visible&&!!target.activityOpen;
     viewportActivity.setAttribute('aria-expanded',String(expanded));
@@ -1600,7 +1615,7 @@
     // words. Agent handles and internals stay in the opened log.
     const plainStep=FabricChatTimeline.activityLine(steps,job?.action);
     find('[data-active-agent]').textContent='Fabric';
-    find('[data-active-action]').textContent=plainStep;
+    find('[data-active-action]').textContent=plainStep||'No activity yet';
     viewportActivity.title=plainStep;
     const draft=active&&showingDraft(target);
     find('[data-live-draft]').hidden=!draft;
@@ -1926,6 +1941,7 @@
   }
 
   function showPage(next){
+    if(next==='config'&&window.__fabricEmbedded){invoke('open_preferences').catch(console.error);return;}
     page=next;
     all('[data-page]').forEach(button=>{
       if(button.dataset.page===page)button.setAttribute('aria-current','page');
@@ -2005,7 +2021,18 @@
       logStatus.textContent=`Press ${macHost?'⌘C':'Ctrl+C'} to copy the selected log.`;
     }
   };
-  find('[data-show-diagnostics]').onclick=()=>showPage('diagnostics');
+  find('[data-open-activity-log]').onclick=()=>{
+    chat().activityOpen=true;syncActivity(chat());
+    for(const words of stepHistory.querySelectorAll('[data-clamped]'))delete words.dataset.clamped;
+    stepHistory.scrollIntoView({block:'nearest'});
+  };
+  find('[data-activity-toggle]').onclick=()=>{
+    chat().activityOpen=!chat().activityOpen;
+    if(window.__fabricEmbedded&&root.dataset.nativeChat==='hidden')invoke('fabric_properties_chat').catch(console.error);
+    syncActivity(chat());
+  };
+  find('[data-properties-chat]').onclick=()=>find('.composer textarea')?.focus();
+  find('[data-properties-menu]').onclick=()=>invoke('fabric_properties_menu').catch(console.error);
   find('[data-title]').ondblclick=()=>{if(page==='scene')renameConversation(chat())};
   setInterval(()=>{if(page==='diagnostics')refreshLog()},900);
   const service=invoke('service_status');
@@ -2150,22 +2177,31 @@
   // "restored" only once the server has answered.
   async function checkServer(recheck=false,change={}){
     const online=change.online??network.online;
+    if(!online){const indicator=find('[data-cloud-connection]');if(indicator){indicator.textContent='Cloud disconnected';indicator.dataset.state='offline';}}
     if(online&&document.visibilityState!=='hidden'){
       try{
-        if(window.__fabricUIOnly)return;
         const status=await invoke('connection_status',{recheck});
+        if(serviceStatus){serviceStatus.cloud=status;renderAgentChoice();}
         change={...change,server:{reachable:status.reachable!==false,error:status.error??null}};
-      }catch(error){console.warn('Connection check unavailable',error)}
+        const indicator=find('[data-cloud-connection]');
+        if(indicator){indicator.textContent=status.label||'Cloud disconnected';indicator.dataset.state=status.state||'offline';indicator.title=(status.detail||'')+' Click to check again.';}
+        if(window.__fabricEmbedded)void refreshCloudAgents();
+      }catch(error){
+        const indicator=find('[data-cloud-connection]');
+        if(indicator){indicator.textContent='Cloud disconnected';indicator.dataset.state='offline';}
+        change={...change,server:{reachable:false,error:String(error)}};
+      }
     }
     setNetwork(change);
     clearTimeout(networkTimer);
-    networkTimer=setTimeout(()=>checkServer(FabricNetwork.problem(network)!==null),FabricNetwork.nextCheckMs(network));
+    networkTimer=setTimeout(()=>checkServer(FabricNetwork.problem(network)!==null),find('[data-cloud-connection]')?.dataset.state==='checking'?1000:FabricNetwork.nextCheckMs(network));
   }
   window.addEventListener('offline',()=>checkServer(false,{online:false}));
   window.addEventListener('online',()=>checkServer(true,{online:true}));
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkServer(FabricNetwork.problem(network)!==null)});
   if(!network.online)showNetwork(network);
   afterStartup(()=>checkServer());
+  find('[data-cloud-connection]')?.addEventListener('click',()=>checkServer(true));
   const agentBackend=find('[data-agent-backend]');
   const serverToken=find('[data-fabric-server-token]');
   const roomCode=find('[data-room-code]');
@@ -2192,6 +2228,10 @@
   // The server URL is built into the app; drop the URL older versions stored.
   localStorage.removeItem('fabric-server-url');
   serverToken.value=localStorage.getItem('fabric-server-token')||'';
+  if(window.__fabricEmbedded){
+    serverToken.value='';serverToken.disabled=true;serverToken.closest('label').hidden=true;
+    localStorage.removeItem('fabric-server-token');
+  }
   const accountStatus=find('[data-fabric-account]');
   const roomHint=find('[data-room-hint]');
   // Personal token only; Rust adds the server URL and, for image generation
@@ -2205,6 +2245,9 @@
     roomHint.hidden=hasToken;
     find('[data-room-create]').disabled=!hasToken;
     find('[data-room-join]').disabled=!hasToken;
+    if(window.__fabricEmbedded){
+      accountStatus.textContent='Uses bundled public access automatically.';roomHint.hidden=true;return;
+    }
     if(!hasToken){
       accountStatus.textContent='Enter the access token that comes with your Fabric Cloud plan.';
       return;
@@ -2219,6 +2262,9 @@
     }
   }
   serverToken.onchange=()=>{
+    if(window.__fabricEmbedded){
+      serverToken.value='';return;
+    }
     localStorage.setItem('fabric-server-token',serverToken.value.trim());
     void refreshFabricAccount();
     renderAgentChoice();
@@ -2507,11 +2553,12 @@
     localStorage.setItem('fabric-agent-backend',savedAgentBackend);
   }
   function activeBackend(status){
+    if(status.cloud_sessions&&!status.local_runtime)return 'fabric_cloud';
     if(status.startup_server_token)return 'fabric_cloud';
     if(savedAgentBackend==='fabric_cloud'||savedAgentBackend==='custom_api')return savedAgentBackend;
     if(savedAgentBackend==='claude'&&status.claude)return 'claude';
     if(savedAgentBackend==='codex'&&status.codex)return 'codex';
-    return status.codex?'codex':status.claude?'claude':serverToken.value.trim()?'fabric_cloud':'custom_api';
+    return status.codex?'codex':status.claude?'claude':status.cloud_configured||serverToken.value.trim()?'fabric_cloud':'custom_api';
   }
   const backendReady=service.then(status=>{
     if(status.startup_server_token){
@@ -2521,11 +2568,13 @@
       localStorage.setItem('fabric-agent-backend','fabric_cloud');
     }
     agentBackend.value=activeBackend(status);
+    if(status.local_runtime)for(const option of agentBackend.options)option.disabled=option.value==='custom_api';
+    else if(status.cloud_sessions)for(const option of agentBackend.options)option.disabled=option.value!=='fabric_cloud';
     chosenBackend=agentBackend.value;
     refreshDropdown(agentBackend);
     syncAgentFields();
     find('[data-codex-status]').textContent=status.ui_only
-      ?'AI services are not included in this UI-only build.'
+      ?(status.codex?'Codex CLI detected. Agent execution is not connected in this build.':'Codex CLI not found on this computer.')
       :status.native_host
       ?'Codex runs in Fabric Cloud with its skills and tools. Blender executes scene changes locally.'
       :status.codex
@@ -2538,6 +2587,10 @@
         ?'Uses Claude Code signed in with your Claude subscription, with web search and your plugins. No shell on Windows.'
         :'Uses Claude Code signed in with your Claude subscription, with web search, your plugins and a sandboxed shell.')
       :'Claude Code not found. Install it and sign in with your Claude subscription to use this option.';
+    if(status.local_runtime){
+      find('[data-codex-status]').textContent=status.codex?'Uses your installed Codex CLI and existing sign-in. Native tools edit the open Blender scene.':'Codex CLI not found. Install it and sign in to use it.';
+      find('[data-claude-status]').textContent=status.claude?'Uses your installed Claude Code CLI and existing sign-in. Native tools edit the open Blender scene.':'Claude Code CLI not found. Install it and sign in to use it.';
+    }else if(status.cloud_sessions)find('[data-claude-status]').textContent='Local agent runtimes are not connected. This build uses Fabric Cloud.';
     serviceStatus=status;
     renderAgentChoice();
   }).catch(error=>{find('[data-codex-status]').textContent=String(error)});
@@ -2736,13 +2789,14 @@
     const configured=chosenClaudeModel();
     const claudeModels=[...claudeModel.options].filter(option=>option.value!=='custom').map(option=>({value:option.value,label:option.textContent}));
     if(configured&&!claudeModels.some(option=>option.value===configured))claudeModels.push({value:configured,label:configured});
-    const codexModels=[{value:'',label:'Default model ('+FabricAgentChoice.CODEX_DEFAULT+')'}];
+    const codexModels=[{value:'',label:serviceStatus?.local_runtime?'CLI configured model':'Default model ('+FabricAgentChoice.CODEX_DEFAULT+')'}];
     const configuredCodex=codexModel.value.trim();
     if(configuredCodex&&configuredCodex!==FabricAgentChoice.CODEX_DEFAULT)codexModels.push({value:configuredCodex,label:configuredCodex});
-    return {status:serviceStatus,token:serverToken.value.trim(),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
+    return {status:serviceStatus,token:serverToken.value.trim()||(serviceStatus?.cloud_configured?'configured':''),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
   }
   function renderAgentChoice(){
     if(!agentChoiceReady)return;
+    if(serviceStatus?.cloud_sessions&&!serviceStatus?.local_runtime&&chat().agentChoice?.backend!=='fabric_cloud')chat().agentChoice={backend:'fabric_cloud',effort:chat().agentChoice?.effort??null};
     const context=agentContext();
     const choice=FabricAgentChoice.effective(chat(),defaultAgentChoice());
     const name=FabricAgentChoice.label(choice,context);
@@ -2766,7 +2820,7 @@
     if(menuOrigin===conversationAgent&&!menu.hidden){closeMenu(true);return}
     const context=agentContext();
     const current=FabricAgentChoice.effective(chat(),defaultAgentChoice());
-    showMenu(conversationAgent,[...FabricAgentChoice.entries(current,context),...FabricAgentChoice.effortEntries(current)].map(entry=>({
+    showMenu(conversationAgent,[...FabricAgentChoice.entries(current,context),...(!FabricAgentChoice.unavailableReason(current,context)?FabricAgentChoice.effortEntries(current):[])].map(entry=>({
       label:entry.label,disabled:entry.disabled,checked:entry.other||entry.disabled&&!entry.checked?undefined:!!entry.checked,
       title:entry.reason,
       run(){
@@ -2826,6 +2880,15 @@
     finally{submit.disabled=false}
   };
   let attachmentThumbnails=[];
+  function previewFile(target,file,label=file.name){
+    FabricChatTimeline.openPictures(document,[{picture:{file},label,entry:target.library?.find(entry=>entry.file===file)}],0,
+      {actions:()=>[chatImageActions(target,{file,prompt:label})]});
+  }
+  function previewThumbnail(image,target,file){
+    image.alt=file.name;image.tabIndex=0;image.setAttribute('role','button');image.title='Preview '+file.name;
+    image.onclick=event=>{event.preventDefault();event.stopPropagation();previewFile(target,file);};
+    image.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();previewFile(target,file);}};
+  }
   function renderAttachments(){
     const box=find('.attachments');
     for(const url of attachmentThumbnails)URL.revokeObjectURL(url);
@@ -2839,6 +2902,7 @@
       const image=document.createElement('img');
       image.alt='';
       image.src=URL.createObjectURL(reference.file);
+      previewThumbnail(image,target,reference.file);
       attachmentThumbnails.push(image.src);
       remove.append(image,document.createTextNode('Reference: '+reference.file.name+' ×'));
       remove.setAttribute('aria-label','Remove reference '+reference.file.name);
@@ -2909,6 +2973,7 @@
         const image=document.createElement('img');
         image.alt='';
         image.src=URL.createObjectURL(file);
+        previewThumbnail(image,target,file);
         attachmentThumbnails.push(image.src);
         remove.append(image);
       }
@@ -4553,6 +4618,72 @@
     finally{URL.revokeObjectURL(url)}
   }
 
+  const remoteImages=new Map(),runtimeRecoveries=new WeakMap();
+  function remoteChatImage(target,node,turn){
+    if(!window.__fabricEmbedded)return null;
+    const holder=document.createElement('span');
+    holder.className='remote-chat-image';holder.dataset.remoteImage='';
+    const load=async(retry=false)=>{
+      await Promise.resolve(); // The transcript inserts this holder after rendering Markdown.
+      if(!holder.isConnected)return;
+      holder.replaceChildren();
+      const status=document.createElement('span');status.className='hint';status.setAttribute('role','status');
+      status.textContent='Loading reference image…';holder.append(status);
+      try{
+        let entry=target.library?.find(item=>item.source===node.source&&item.file instanceof Blob);
+        if(!entry){
+          if(retry)remoteImages.delete(node.source);
+          if(!remoteImages.has(node.source))remoteImages.set(node.source,invoke('fabric_resolve_image',{url:node.source,retry}));
+          const result=await remoteImages.get(node.source);
+          const decoded=await decodeChatImage(result,node.alt||'Reference image');
+          entry=libraryAddView(target,result,{title:node.alt||result.name||'Reference image',origin:'fetched',
+            source:node.source,sourcePage:result.sourcePage??null,message:target.messages.indexOf(turn),approved:false});
+          if(!entry)throw new Error('The image could not be retained.');
+          entry.width=decoded.width;entry.height=decoded.height;
+          saveWorkspace(true);renderConversations();
+        }
+        if(!holder.isConnected)return;
+        holder.replaceChildren();
+        appendChatImage(holder,target,{file:entry.file,prompt:node.alt||entry.name||'Reference image',source:node.source,sourcePage:entry.sourcePage});
+      }catch(error){
+        if(!holder.isConnected)return;
+        status.textContent='Reference image unavailable · '+String(error);
+        const retryButton=document.createElement('button');retryButton.type='button';retryButton.textContent='Retry';retryButton.onclick=()=>void load(true);
+        const source=document.createElement('a');source.textContent='Open source';source.dataset.externalHref=node.source;source.tabIndex=0;source.setAttribute('role','link');
+        holder.append(retryButton,source);
+      }
+    };
+    void load();
+    return holder;
+  }
+  function recoverRuntimeImages(target){
+    if(!window.__fabricEmbedded||!target||target.busy||target.detailLoaded===false)return Promise.resolve();
+    if(runtimeRecoveries.has(target))return runtimeRecoveries.get(target);
+    const recovery=(async()=>{
+      try{
+        const result=await invoke('fabric_recover_runtime_images',{sceneId:target.sceneId});
+        if(!chats.includes(target)||target.busy)return;
+        let changed=false;
+        for(const item of result.images??[]){
+          const key=FabricReferences.contentKey(item.base64);
+          if(target.library?.some(entry=>entry.key===key))continue;
+          const image=await decodeChatImage(item,'Generated image');
+          const entry=libraryAddView(target,item,{title:'Generated image',origin:'generated_image',approved:false});
+          if(!entry)continue;
+          const candidate=target.messages.find(turn=>turn[0]!=='You'&&!turn[3]&&Number.isFinite(turn[2])&&
+            turn[2]>=item.createdAt-2000&&turn[2]<=item.createdAt+300_000);
+          const stored={...image,file:entry.file};
+          if(candidate){candidate[3]=stored;entry.message=target.messages.indexOf(candidate);}
+          else{record(target,'Fabric 3D','Recovered generated image',stored);entry.message=target.messages.length-1;}
+          changed=true;
+        }
+        if(changed){await saveWorkspace(true);if(chat()===target)renderChat();}
+      }catch(error){console.warn('Could not recover runtime images',error);runtimeRecoveries.delete(target);}
+    })();
+    runtimeRecoveries.set(target,recovery);
+    return recovery;
+  }
+
   async function appendRenderedImages(target,job,outputs){
     await FabricRenderImages.deliver(job,outputs,async output=>{
       const title=output.name||'Scene render';
@@ -4574,6 +4705,7 @@
     img.className='chat-image';
     img.alt=(source?'Reference image from '+source:(kind==='render'?'Scene render: ':'Generated image: ')+prompt.slice(0,150)).slice(0,300);
     img.src=URL.createObjectURL(file);
+    previewThumbnail(img,target,file);
     row.chatImageUrl=img.src;
     img.onerror=async()=>{
       img.onerror=null;
@@ -4616,7 +4748,15 @@
     use.onclick=async()=>{
       try{
         const reference=await fitReference(file);
-        if(chat()===target&&!target.busy){addAttachments([reference]);input.focus()}
+        if(chat()===target&&!target.busy){
+          if(!target.references.some(item=>item.file===reference)){
+            if(target.references.length>=6)throw new Error('Use up to six active reference images.');
+            const entry=target.library?.find(item=>item.file===file);
+            target.references.push({file:reference,source:entry?.source??null});
+            libraryApprove(target,file);saveWorkspace(true);renderAttachments();renderComposerActions();
+          }
+          input.focus();
+        }
       }catch(error){
         if(chat()===target){target.status=String(error);renderChat()}
       }
@@ -5061,8 +5201,8 @@
     const popover=find('[data-usage-popover]');
     if(!target||target.detailLoaded===false){figure.hidden=true;popover.hidden=true;return}
     const view=FabricConversationUsage.breakdown(target.usage,FabricChatTimeline.paidGenerations(target.messages));
-    figure.hidden=false;
-    figure.textContent=FabricConversationUsage.figure(target.usage);
+    figure.hidden=!view.recorded;
+    figure.textContent=view.recorded?FabricConversationUsage.figure(target.usage):'';
     figure.setAttribute('aria-label',view.lines.join('. '));
     popover.replaceChildren();
     const head=document.createElement('div');
@@ -5520,7 +5660,7 @@
     },
   };
 
-  function makeTranscriptRow(role,message,stamp,image,skills,efforts,usedReferences){
+  function makeTranscriptRow(role,message,stamp,image,skills,efforts,usedReferences,turn){
       if(role===FabricAgentChoice.SWITCH_SENDER){
         const note=document.createElement('p');
         note.className='chat-switch';
@@ -5536,7 +5676,7 @@
       // in its text and not in code. Single line breaks stay, as typed.
       const text=document.createElement('div');
       text.className='chat-markdown';
-      text.append(FabricMarkdown.render(String(message??''),document,{breaks:true,text:value=>mentionNodes(value)}));
+      text.append(FabricMarkdown.render(String(message??''),document,{breaks:true,text:value=>mentionNodes(value),image:node=>remoteChatImage(chat(),node,turn)}));
       const meta=document.createElement('div');
       meta.className='chat-turn-meta';
       meta.append(label);
@@ -5727,7 +5867,7 @@
           return note;
         }
         const item=itemOf.get(turn);
-        const row=makeTranscriptRow(role,FabricChatTimeline.displayText(turn,item),stamp,image,skills,efforts,usedReferences);
+        const row=makeTranscriptRow(role,FabricChatTimeline.displayText(turn,item),stamp,image,skills,efforts,usedReferences,turn);
         row.dataset.chatMessage='';
         FabricChatTimeline.decorate(document,row,item,timelineActions);
         // Ratings are for the run's end only (its result or answer).
@@ -5736,7 +5876,7 @@
           row.append(row.feedback);
         }
         return row;
-      },row=>{if(row.chatImageUrl)URL.revokeObjectURL(row.chatImageUrl);row.feedback?.dispose()});
+      },row=>{if(row.chatImageUrl)URL.revokeObjectURL(row.chatImageUrl);for(const preview of row.querySelectorAll('[data-remote-image]'))if(preview.chatImageUrl)URL.revokeObjectURL(preview.chatImageUrl);row.feedback?.dispose()});
     FabricChatTimeline.arrange(document,log,timeline,turn=>transcriptRows.entries.get(turn)?.row,timelineOpen);
     if(!visibleTurns.length){
       const hint=document.createElement('p');
@@ -5821,7 +5961,7 @@
     find('[data-reference-drafts]').hidden=!draftsAvailable;
     markMentions(find('[data-work-status]'),chat().status);
     refreshRuntime();
-    find('[data-show-diagnostics]').hidden=!chat().status&&!job;
+    find('[data-open-activity-log]').hidden=!chat().status&&!job;
     const restoreParts=find('[data-restore-parts]');
     restoreParts.hidden=!chat().restorableParts||!!job;
     restoreParts.disabled=chat().busy||!chat().sceneLoaded;
@@ -6347,8 +6487,58 @@
     log.addEventListener('keydown',openCardPicture);
   }
 
+  async function retainRuntimeImage(target,job,image){
+    if(!image?.base64||!image.mime)return null;
+    const key=FabricReferences.contentKey(image.base64);
+    const decoded=await decodeChatImage(image,image.name||'Generated image');
+    const entry=libraryAddView(target,image,{title:image.name||'Generated image',origin:image.reference?(image.source?'fetched':'generated_reference'):'generated_image',source:image.source??null,sourcePage:image.sourcePage??null,approved:false});
+    if(!entry)return null;
+    job.imageArtifactKeys??=new Set();
+    if(!job.imageArtifactKeys.has(key)){
+      job.imageArtifactKeys.add(key);
+      record(target,'@'+job.agent,image.reference?'Reference ready for review':image.name||'Image ready',
+        {...decoded,file:entry.file,prompt:image.name||'Image',source:image.source??null,sourcePage:image.sourcePage??null});
+    }
+    saveWorkspace(true);
+    if(chat()===target)renderChat();
+    return entry;
+  }
+  function queueRuntimeImages(target,job,images,after){
+    job.imageArtifactQueue=(job.imageArtifactQueue??Promise.resolve()).then(async()=>{
+      const entries=[];
+      for(const image of images??[]){const entry=await retainRuntimeImage(target,job,image);if(entry)entries.push(entry);}
+      if(after)await after(entries);
+    }).catch(error=>{record(target,'Fabric 3D','Could not display image: '+String(error));if(chat()===target)renderChat();});
+    return job.imageArtifactQueue;
+  }
   function receiveProgress(target, job, event){
+    if(event.kind==='cloud_questions_closed'){FabricCloudQuestions.close(job.id);return;}
     if(!FabricRenderImages.active(job,target.job))return;
+    if(event.kind==='image_error'){record(target,'Fabric 3D','Could not display image: '+event.message);if(chat()===target)renderChat();return;}
+    if(event.kind==='image_artifact'){queueRuntimeImages(target,job,[event.image]);return;}
+    if(event.kind==='reference_approved'){
+      queueRuntimeImages(target,job,event.images,entries=>{
+        for(const entry of entries){entry.approved=true;entry.rejected=false;if(!target.references.some(ref=>ref.file===entry.file))target.references.push({file:entry.file,source:null});}
+        saveWorkspace(true);if(chat()===target)renderChat();
+      });return;
+    }
+    if(event.kind==='cloud_question'){
+      queueRuntimeImages(target,job,event.images,()=>{
+        if(!FabricRenderImages.active(job,target.job))return;
+        FabricCloudQuestions.show(job.id,event,{
+          answer:async(answer,decision={})=>{
+            await invoke('answer_scene_question',{jobId:job.id,id:event.id,answer,...decision});
+            if(decision.referenceApproved)await queueRuntimeImages(target,job,event.images,entries=>{
+              for(const entry of entries){entry.approved=true;entry.rejected=false;if(!target.references.some(ref=>ref.file===entry.file))target.references.push({file:entry.file,source:null});}
+              saveWorkspace(true);if(chat()===target)renderChat();
+            });
+          },
+          preview:image=>{const key=FabricReferences.contentKey(image.base64);const entry=target.library?.find(entry=>entry.key===key);if(entry)previewFile(target,entry.file,image.name);},
+          stop:()=>invoke('stop_scene',{jobId:job.id})
+        });
+      });
+      return;
+    }
     if(event.kind==='generation_silhouette'){
       void showGenerationSilhouette(target,job,event);
       return;
@@ -7324,8 +7514,8 @@
       if(unavailable)throw new Error(unavailable);
       const backendFields=FabricAgentChoice.requestFields(choice);
       const result=await invoke('generate_scene',{
-        jobId:job.id,sceneId:target.sceneId,progress,agent:handle,prompt,attachments,scene:designAgent?null:sceneData(target),
-        native:designAgent?null:target.asset?.native??null,
+        jobId:job.id,sceneId:target.sceneId,progress,agent:handle,prompt,attachments,scene:window.__fabricEmbedded||designAgent?null:sceneData(target),
+        native:window.__fabricEmbedded||designAgent?null:target.asset?.native??null,
         selection:before.selection,
         // The selected vertices' world box, for the tools that take a region (capture_view's focus, the facts).
         selectedRegions:sentSelection?.mode==='edit'?[{object:sentSelection.object,min:sentSelection.min,max:sentSelection.max}]:[],
@@ -7354,6 +7544,7 @@
         conversationId:target.sceneId
       });
       await job.renderedImageQueue?.catch(()=>{});
+      await job.imageArtifactQueue?.catch(()=>{});
       if(result.pending_guidance?.length)job.pendingGuidance=[...(job.pendingGuidance??[]),...result.pending_guidance];
       clearInterval(job.thinkingTimer);
       job.thinking=null;
@@ -7924,6 +8115,7 @@
   const exportButton=find('[data-export]');
   const exportDialog=find('.export-dialog');
   const exportForm=exportDialog.querySelector('form');
+  if(window.__fabricEmbedded){exportForm.querySelector('.export-optimize').hidden=true;exportForm.querySelector('.export-topology').hidden=true;}
   function exportAsset(target){
     const visible=target.view==='main'?displayedAsset(target):target.asset;
     return maskDeleted(target,FabricLive.exportableAsset(visible,target.job?.checkpoint));
@@ -8189,7 +8381,7 @@
       // Optimizing works on the native scene (any format) when the pose is the rest pose.
       const native=(optimize||format!=='glb')&&(format==='blend'||!posed)?asset.native??null:null;
       const data=posed?FabricRigGLB.encode(FabricRigGLB.withPose(FabricRigGLB.decode(asset.glb),exportPose)):asset.glb;
-      const saved=await invoke('export_scene',{data,native,format,optimize});
+      const saved=await invoke('export_scene',{data,native,format,optimize,sceneId:target.sceneId,title:target.title,posed:!!posed,fromNativeView:root.dataset.hostView==='blender'});
       if(saved)status='Export saved.';
     }catch(error){status=String(error)}
     finally{
@@ -8352,9 +8544,15 @@
   const agentError=agentDialog.querySelector('[data-agent-error]');
   const confirmDialog=find('.agent-confirm');
   let agentsLoaded=false, agentDraft=null, idEdited=false, confirmAction=null;
-  const agentsReady=invoke('agents_list').then(applyAgents).catch(error=>{
-    agentsStatus.textContent='Could not load the agents. '+error;
-  });
+  let agentsRefresh=null;
+  function refreshCloudAgents(){
+    if(agentsRefresh)return agentsRefresh;
+    agentsRefresh=invoke('agents_list').then(applyAgents).catch(error=>{
+      applyAgents({agents:[],error:'Could not load cloud agents. '+error});
+    }).finally(()=>{agentsRefresh=null;syncMentionHint();});
+    return agentsRefresh;
+  }
+  const agentsReady=refreshCloudAgents();
 
   function applyAgents(view){
     agents=FabricAgents.registry(view);
@@ -8711,7 +8909,9 @@
   function syncMentionHint(){
     const hint=find('[data-mention-hint]');
     const named=FabricAgents.mentions(input.value,agents);
-    hint.textContent=FabricAgents.disabledHint(named.filter(id=>!agents.isEnabled(id)));
+    hint.textContent=window.__fabricEmbedded&&/@[\w-]*/.test(input.value)&&!agents.agents.length
+      ?agents.view?.error||'Connecting to cloud agents…'
+      :FabricAgents.disabledHint(named.filter(id=>!agents.isEnabled(id)));
     hint.hidden=!hint.textContent;
   }
 
@@ -8749,7 +8949,9 @@
     syncHostTheme();
   }
 
+  let receivingHostTheme=false;
   function syncHostTheme(){
+    if(receivingHostTheme)return;
     if(!window.__fabricEmbedded)return;
     const mode=localStorage.getItem('fabric3d-appearance')||'auto';
     invoke('fabric_theme',{paper:papers[paperIndex],dark:mode==='dark'||mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches}).catch(console.warn);
@@ -8761,8 +8963,23 @@
     syncHostTheme();
   }
 
-  applyPaper();
-  applyAppearance();
+  let hostThemeKey=null;
+  window.__fabricHostTheme=theme=>{
+    const key=JSON.stringify(theme);
+    if(hostThemeKey===key)return;
+    hostThemeKey=key;
+    const index=papers.indexOf(theme.paper);
+    if(index<0)return;
+    receivingHostTheme=true;
+    try{
+      paperIndex=index;appearance=theme.dark?'dark':'light';
+      localStorage.setItem('fabric3d-paper',theme.paper);
+      localStorage.setItem('fabric3d-appearance',appearance);
+      applyPaper();applyAppearance();afterStartup(draw);
+    }finally{receivingHostTheme=false;}
+  };
+  if(window.__fabricTheme)window.__fabricHostTheme(window.__fabricTheme);
+  else{applyPaper();applyAppearance();}
   for(const radio of appearanceChoice.querySelectorAll('input'))radio.onchange=()=>{
     if(!radio.checked)return;
     appearance=radio.value;
@@ -8797,6 +9014,9 @@
   for(const button of appMenuButtons){
     const popup=document.getElementById(button.getAttribute('aria-controls'));
     button.addEventListener('click',event=>{
+      if(button.matches('[data-settings]')&&window.__fabricEmbedded){
+        closeAppMenus();invoke('open_preferences').catch(console.error);return;
+      }
       if(popup.hidden)openAppMenu(button,event.detail===0);
       else closeAppMenus();
     });
@@ -8824,34 +9044,51 @@
 
   // Keep the original workspace alive while the native Blender view is in front.
   // A rejected handoff leaves this conversation, its draft and its active job untouched.
-  let nativeViewNonce=null,nativeViewReceiving=false;
+  function showMaterialBake(status){
+    const notice=find('[data-material-bake]');
+    if(!notice)return;
+    const state=status?.state;
+    notice.hidden=!(state==='baking'||state==='failed'||status?.warnings?.length);
+    const progress=Number.isFinite(status?.progress)?' · '+Math.round(status.progress*100)+'%':'';
+    notice.textContent=state==='baking'?(status.message||'Preparing materials…')+progress
+      :state==='failed'?'Material preview incomplete · '+status.message
+      :status?.warnings?.length?'Some materials could not be baked.':'';
+    notice.title=(status?.warnings??[]).join('\n');
+  }
+  let nativeViewNonce=null,nativeViewReceiving=false,nativeViewPending=false;
   async function receiveNativeView(){
-    if(!workspaceReady||nativeViewReceiving)return;
-    nativeViewReceiving=true;
+    if(!workspaceReady||nativeViewReceiving){nativeViewPending=true;return;}
+    nativeViewPending=false;nativeViewReceiving=true;
     try{
       const result=await invoke('workspace_view_result');
       if(!result||result.nonce===nativeViewNonce)return;
       let target=chats.find(item=>item.sceneId===result.sceneId);
       const created=!target;
       if(!target){target=newChat();target.sceneId=result.sceneId;chats.push(target)}
-      if(target.busy)return;
+      // Native switching already validates active runs/questions. A retained
+      // job in this renderer must not block opening its native conversation.
+      if(target.busy&&!target.job)target.busy=false;
       if(window.__fabricEmbedded&&await FabricWorkspace.isDeleted(result.sceneId)){
         const recovered=await invoke('workspace_recover_conversation',{sceneId:result.sceneId});
         FabricWorkspace.reidentify(target,recovered.sceneId);
         result.sceneId=recovered.sceneId;
       }
+      // Hydrate saved turns before merging native text. Otherwise the detail
+      // loader appends its saved transcript to the freshly merged native turns.
+      await ensureDetail(target);
       const count=result.originalMessageCount??0;
       FabricWorkspace.mergeNativeMessages(target,result.messages??[],count);
       target.title=result.title||target.title;
       target.status=result.status??'';
       if(!window.__fabricEmbedded||created)target.draft=result.draft??target.draft;
       target.asset=result.asset?centerAsset(result.asset):null;
+      showMaterialBake(result.asset?.materialBake);
       target.sceneLoaded=true;
       openConversation(target,false,{fromNative:true});
       await saveWorkspace(true);
       nativeViewNonce=result.nonce;
     }catch(error){console.warn('Native view handoff failed',error)}
-    finally{nativeViewReceiving=false}
+    finally{nativeViewReceiving=false;if(nativeViewPending)setTimeout(receiveNativeView,0);}
   }
   window.__fabricConversationChanged=receiveNativeView;
   window.addEventListener('focus',receiveNativeView);
@@ -8861,6 +9098,37 @@
     if(!workspaceReady||nativeStatusPending||document.hidden)return;
     nativeStatusPending=true;
     try{
+      if(window.__fabricEmbedded){
+        const changes=await invoke('workspace_conversation_changes');
+        let renamed=false;
+        for(const item of changes.titles??[]){
+          const target=chats.find(chat=>chat.sceneId===item.sceneId);
+          if(target&&target.title!==item.title){target.title=item.title;target.customTitle=true;renamed=true;}
+        }
+        if(renamed){renderChat();await saveWorkspace(true);}
+        const shown=chat();
+        if(root.dataset.hostView==='simple'&&shown&&!shown.busy&&moveQueue.idle(shown)&&!vertexSaving(shown)&&!committingDeletions.has(shown)&&!shown.deletedObjects?.length){
+          const scene=await invoke('workspace_native_scene',{sceneId:shown.sceneId,revision:shown.nativeRevision??null});
+          if(scene)showMaterialBake(scene.materialBake);
+          if(scene&&Object.hasOwn(scene,'asset')){
+            shown.asset=scene.asset?centerAsset(scene.asset):null;
+            shown.nativeRevision=scene.revision;
+            pruneSelection(shown);syncViewport();renderChat();
+          }
+        }
+        const removed=chats.filter(item=>changes.deleted.includes(item.sceneId));
+        if(removed.length){
+          const active=chat();
+          for(const item of removed){FabricWorkspace.forget(item.sceneId);conversationSelection.ids.delete(item.sceneId);chats.splice(chats.indexOf(item),1);}
+          const next=chats.includes(active)?active:chats[0]??blankChat();
+          if(!chats.includes(next))chats.push(next);
+          if(chats.includes(active))selected=chats.indexOf(active);
+          else openConversation(next,false,{fromNative:true});
+          renderConversations();
+          await saveWorkspace(true);
+          await receiveNativeView();
+        }
+      }
       const state=await invoke('workspace_view_status',{snapshot:nativeSnapshot});
       if(!state||Date.now()/1000-state.time>10)return;
       const target=chats.find(item=>item.sceneId===state.sceneId);
@@ -8916,16 +9184,19 @@
     }catch(error){console.warn('Native activity update failed',error)}
     finally{nativeStatusPending=false}
   }
-  setInterval(syncNativeStatus,800);
-  window.__fabricModeChanged=simple=>{if(!simple)showPage('scene')};
+  setInterval(syncNativeStatus,200);
+  window.__fabricModeChanged=simple=>{if(!simple)showPage('scene');else showMaterialBake(chat()?.asset?.materialBake)};
   const viewButtons=[...all('[data-workspace-view]')];
   viewButtons.forEach(button=>button.onclick=async()=>{
     if(button.getAttribute('aria-pressed')==='true')return;
     viewButtons.forEach(item=>item.disabled=true);
     try{
-      await saveWorkspace(true);
       const target=chat();
-      const asset=exportAsset(target);
+      const settled=await moveQueue.settle(target);
+      if(!settled)throw new Error('Finish the active edit before switching views.');
+      await finishDeletions(target);
+      void saveWorkspace(true);
+      const asset=window.__fabricEmbedded&&(button.dataset.workspaceView==='simple'||window.__fabricSceneId===target.sceneId)?null:exportAsset(target);
       await invoke('workspace_view',{
         mode:button.dataset.workspaceView,
         sceneId:target.sceneId,title:target.title,draft:input.value,

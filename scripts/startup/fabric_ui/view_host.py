@@ -58,13 +58,11 @@ def scene_api():
 
 
 
-def snapshot(preview=False):
+def snapshot(preview=False, bake=None):
     module = ui()
     if bpy.context.scene.get('fabric_simple_id'):
         saved_generations({})
     objects = [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.hide_get() and len(o.data.polygons)]
-    if not objects:
-        return None
     functions = scene_api()
     folder = functions['folder']
     if preview:
@@ -76,12 +74,13 @@ def snapshot(preview=False):
     glb, blend = folder / 'view.glb', folder / 'view.blend'
     context = module.view_context()
     with bpy.context.temp_override(**context):
-        bpy.ops.export_scene.gltf(filepath=str(glb), export_format='GLB', use_visible=True, use_active_scene=True)
+        from .scene_transfer import export_gltf
+        export_gltf(glb)
         names = [(obj, obj.get('fabric_history_name')) for obj in bpy.context.scene.objects]
         try:
             for obj, _ in names:
                 obj['fabric_history_name'] = obj.name
-            bpy.data.libraries.write(str(blend), {bpy.context.scene}, fake_user=True, compress=True)
+            bpy.data.libraries.write(str(blend), {bpy.context.scene}, fake_user=True, compress=True, path_remap='ABSOLUTE')
         finally:
             for obj, previous in names:
                 if previous is None:
@@ -90,9 +89,28 @@ def snapshot(preview=False):
                     obj['fabric_history_name'] = previous
         meshes = functions['viewport_meshes'](objects, 14000)
         bones = functions['scene_bones']()
-        animation = functions['animation']['clip_groups'](include_imported=True)
+        # The exported playback is evaluated, including constraints and retargeted rigs.
+        import struct
+        raw = glb.read_bytes()
+        document = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]])
+        fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
+        animation = [{'name': clip.get('name') or 'Scene animation', 'fps': fps, 'imported': True}
+                     for clip in document.get('animations', [])]
+    from . import material_bake
+    bake_status = {'state': 'idle'}
+    bake_key = None
+    if bake is True or (bake is None and module.settings().view_mode == 'SIMPLE'):
+        revision = scene_signature(bpy.context.scene)
+        bake_key, bake_status = material_bake.request(bpy.context.scene, blend, revision, module.STORE)
+        if len(BAKE_KEYS) > 32:
+            BAKE_KEYS.clear()
+        BAKE_KEYS[(bpy.context.scene.get('fabric_simple_id'), revision)] = bake_key
+        if bake_status['state'] == 'ready':
+            glb = material_bake.result_path(bake_key, module.STORE)
+    from .native_snapshots import put_file
     return {'glb': base64.b64encode(glb.read_bytes()).decode(),
-            'native': base64.b64encode(blend.read_bytes()).decode(),
+            'materialBake': bake_status, 'materialBakeKey': bake_key,
+            'native': put_file(blend,module.STORE),
             'meshes': meshes, 'bones': bones, 'animation': animation,
             'title': module.active_text().name[8:] if module.active_text() else bpy.context.scene.name}
 
@@ -121,7 +139,7 @@ def show_simple():
     scene['fabric_simple_id'] = identity
     text = module.active_text()
     payload = {'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-               'draft': module.settings().prompt, 'asset': snapshot(),
+               'draft': module.settings().prompt, 'asset': snapshot(bake=True),
                'messages': module.MESSAGES,
                'originalMessageCount': (TRANSFER or {}).get('message_count', 0) if (TRANSFER or {}).get('scene_id') == identity else 0,
                'nonce': uuid.uuid4().hex}
@@ -142,9 +160,8 @@ def publish_conversation():
     text = module.active_text()
     identity = scene.get('fabric_simple_id') or (text.get('fabric_id') if text else None) or uuid.uuid4().hex
     scene['fabric_simple_id'] = identity
-    CONVERSATION_NONCE = uuid.uuid4().hex
+    nonce = uuid.uuid4().hex
     from . import wk_bridge
-    wk_bridge.CONVERSATION_NONCE = CONVERSATION_NONCE
     module.WORKSPACE = None
     for area in bpy.context.screen.areas:
         if area.type == 'PROPERTIES':
@@ -154,7 +171,11 @@ def publish_conversation():
     write_json(module.STORE / 'view-result.json', {
         'sceneId': identity, 'title': text.name[8:] if text else scene.name,
         'draft': module.settings().prompt, 'asset': snapshot(), 'messages': module.MESSAGES,
-        'status': module.STATUS, 'originalMessageCount': 0, 'nonce': CONVERSATION_NONCE})
+        'status': module.STATUS, 'originalMessageCount': 0, 'nonce': nonce})
+    # Publish the notification only after its payload is atomically readable.
+    CONVERSATION_NONCE = nonce
+    wk_bridge.CONVERSATION_NONCE = nonce
+    wk_bridge.update_layout(force=True)
     module.redraw()
 
 
@@ -215,7 +236,8 @@ def prepare_scene(request):
         if native:
             path = module.STORE / 'simple-transfer/input.blend'
             path.parent.mkdir(exist_ok=True)
-            path.write_bytes(base64.b64decode(native, validate=True))
+            from .native_snapshots import copy_to
+            copy_to(native,path,module.STORE)
             with bpy.data.libraries.load(str(path), link=False) as (source, target):
                 target.scenes = [source.scenes[0]] if source.scenes else []
             if target.scenes:
@@ -238,6 +260,7 @@ def prepare_scene(request):
         text.name = '.fabric:' + (request.get('title') or 'Untitled scene')[:54]
         scene['fabric_chat'] = text.name
         scene['fabric_simple_id'] = identity
+        text['fabric_id'] = identity
         module.MESSAGES[:] = request.get('messages') or []
         module.IMAGES.clear()
         module.GENERATION_PREVIEW = None
@@ -322,7 +345,7 @@ def edit_scene(arguments):
             raise RuntimeError('A live edit must target the active conversation.')
     else:
         scene = prepare_scene(arguments) if arguments.get('scene_id') else bpy.context.scene
-    if not any(o.type == 'MESH' for o in scene.objects) and arguments.get('glb'):
+    if not arguments.get('edits') and not any(o.type == 'MESH' for o in scene.objects) and arguments.get('glb'):
         path = module.STORE / 'simple-transfer/import.glb'
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(base64.b64decode(arguments['glb'], validate=True))
@@ -339,6 +362,11 @@ def edit_scene(arguments):
         raise RuntimeError('This import did not contain a visible mesh.')
     result['summary'] = 'Scene updated.'
     result['imported'] = not arguments.get('edits')
+    result['sceneId'] = scene.get('fabric_simple_id')
+    result['applied'] = [edit.get('name') for edit in arguments.get('edits', [])]
+    result['failed'] = []
+    if not bpy.app.background:
+        bpy.ops.ed.undo_push(message='Edit scene from Simple view')
     return result
 
 
@@ -391,7 +419,8 @@ def restore_scene(arguments):
     native = arguments.get('native')
     if native:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(base64.b64decode(native, validate=True))
+        from .native_snapshots import copy_to
+        copy_to(native,path,module.STORE)
         with bpy.data.libraries.load(str(path), link=False) as (source, target):
             if not source.scenes:
                 raise ValueError('The history snapshot contains no scene.')
@@ -447,7 +476,8 @@ def copy_objects(arguments):
     bpy.data.libraries.write(str(path), set(objects), path_remap='RELATIVE', compress=True)
     if path.stat().st_size > 100_000_000:
         raise ValueError('The copied meshes exceed the clipboard limit of 100 MB.')
-    return {'native': base64.b64encode(path.read_bytes()).decode(), 'names': names}
+    from .native_snapshots import put_file
+    return {'native': put_file(path,ui().STORE), 'names': names}
 
 
 def paste_objects(arguments):
@@ -458,10 +488,10 @@ def paste_objects(arguments):
         raise ValueError('Copy meshes before pasting.')
     path = ui().STORE / 'simple-transfer/paste.blend'
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = base64.b64decode(clipboard.get('native', ''), validate=True)
-    if not content or len(content) > 100_000_000:
-        raise ValueError('The copied scene is empty or too large.')
-    path.write_bytes(content)
+    from .native_snapshots import copy_to
+    native = clipboard.get('native')
+    if not native:raise ValueError('The clipboard contains no native scene snapshot.')
+    copy_to(native,path,ui().STORE)
     with bpy.data.libraries.load(str(path), link=False) as (source, target):
         if any(name not in source.objects for name in names):
             raise ValueError('The clipboard is missing one of the copied meshes.')
@@ -587,7 +617,8 @@ def generated_parts(arguments, restore=False):
     if not restore:return {'count':len(parts),'names':[item['name'] for item in parts]} if parts else None
     manual_scene({'scene_id':conversation})
     if not parts:raise ValueError('No generated parts are retained for this run.')
-    restore_scene({'scene_id':conversation,'native':base64.b64encode((folder/'base.blend').read_bytes()).decode()})
+    from .native_snapshots import put_file
+    restore_scene({'scene_id':conversation,'native':put_file(folder/'base.blend',ui().STORE)})
     for part in parts:
         source=folder/Path(part['file']).name
         import_file({'name':source.name,'data':base64.b64encode(source.read_bytes()).decode()})
@@ -618,3 +649,188 @@ def recover_conversation(request):
             payload['sceneId'] = identity
             write_json(path, payload)
     return {'sceneId': identity}
+
+
+# The native Outliner and shared renderer use the same durable tombstones.
+KNOWN_CONVERSATIONS = None
+
+
+def conversation_ids():
+    result = {}
+    for text in bpy.data.texts:
+        if not text.name.startswith('.fabric:') or not text.get('fabric_id'):
+            continue
+        scene = text.get('fabric_scene')
+        if isinstance(scene, str):
+            scene = bpy.data.scenes.get(scene)
+        if scene and scene.get('fabric_simple_id'):
+            if text.get('fabric_id') != scene['fabric_simple_id']:
+                text['fabric_id'] = scene['fabric_simple_id']
+            if scene.get('fabric_chat') != text.name:
+                scene['fabric_chat'] = text.name
+        result[text['fabric_id']] = text.name
+    return result
+
+
+def delete_conversations(identities):
+    global KNOWN_CONVERSATIONS
+    from .ui_commands import UIStore
+    store = UIStore(ui().STORE)
+    deleted = set(store.read_json(store.root / 'deleted.json', []))
+    deleted.update(identities)
+    store.write_json(store.root / 'deleted.json', sorted(deleted))
+    index = store.read_json(store.root / 'index.json')
+    if index:
+        index['projects'] = [item for item in index.get('projects', [])
+                             if item.get('sceneId') not in deleted and item.get('id') not in deleted]
+        store.write_json(store.root / 'index.json', index)
+    for scene in bpy.data.scenes:
+        if scene.get('fabric_simple_id') in identities:
+            scene.pop('fabric_chat', None)
+            scene.pop('fabric_simple_id', None)
+    for text in list(bpy.data.texts):
+        if text.name.startswith('.fabric:') and text.get('fabric_id') in identities:
+            bpy.data.texts.remove(text)
+    KNOWN_CONVERSATIONS = conversation_ids()
+    # Scene geometry is retained; delete only the conversation metadata.
+    if not ui().active_text():
+        remaining = next(iter(KNOWN_CONVERSATIONS.values()), None)
+        if remaining:
+            bpy.ops.fabric.conversation_open(conversation=remaining)
+        else:
+            ui().new_conversation()
+        publish_conversation()
+    ui().redraw()
+
+
+def sync_conversations():
+    global KNOWN_CONVERSATIONS
+    current = conversation_ids()
+    removed = set(KNOWN_CONVERSATIONS or {}) - set(current)
+    KNOWN_CONVERSATIONS = current
+    if removed:
+        delete_conversations(removed)
+    from .ui_commands import UIStore
+    store = UIStore(ui().STORE)
+    titles = []
+    for identity, name in current.items():
+        text = bpy.data.texts.get(name)
+        if text is None:
+            continue
+        for scene in bpy.data.scenes:
+            if scene.get('fabric_simple_id') == identity and scene.get('fabric_chat') != text.name:
+                scene['fabric_chat'] = text.name
+        titles.append({'sceneId': identity, 'title': text.name[8:]})
+    return {'deleted': store.read_json(store.root / 'deleted.json', []), 'titles': titles}
+
+
+MESH_EPOCHS = {}
+MESH_DIGESTS = {}
+
+
+def geometry_changed(scene, graph):
+    for update in graph.updates:
+        if not update.is_updated_geometry:
+            continue
+        value = update.id
+        mesh = value if isinstance(value, bpy.types.Mesh) else getattr(value, 'data', None)
+        if isinstance(mesh, bpy.types.Mesh):
+            key = mesh.original.as_pointer()
+            MESH_EPOCHS[key] = MESH_EPOCHS.get(key, 0) + 1
+
+
+def scene_signature(scene):
+    """Read native state; ID-property writes during export do not create changes."""
+    from array import array
+    if geometry_changed not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(geometry_changed)
+    digest = hashlib.sha256()
+    for obj in sorted(scene.objects, key=lambda item: item.name):
+        digest.update((obj.name + obj.type + str(obj.hide_get())).encode())
+        digest.update(repr(tuple(tuple(row) for row in obj.matrix_world)).encode())
+        if obj.type == 'MESH':
+            key = obj.data.as_pointer()
+            version = (MESH_EPOCHS.get(key, 0), len(obj.data.vertices), len(obj.data.loops))
+            cached = MESH_DIGESTS.get(key)
+            if cached is None or cached[0] != version:
+                vertices = array('f', [0]) * (len(obj.data.vertices) * 3)
+                obj.data.vertices.foreach_get('co', vertices)
+                loops = array('i', [0]) * len(obj.data.loops)
+                obj.data.loops.foreach_get('vertex_index', loops)
+                mesh_digest = hashlib.sha256(vertices.tobytes() + loops.tobytes())
+                assignments = array('i', [0]) * len(obj.data.polygons)
+                obj.data.polygons.foreach_get('material_index', assignments)
+                mesh_digest.update(assignments.tobytes())
+                smooth = array('b', [0]) * len(obj.data.polygons)
+                obj.data.polygons.foreach_get('use_smooth', smooth)
+                mesh_digest.update(smooth.tobytes())
+                # Named attributes (including vertex colors and normals) can
+                # drive procedural masks without changing vertex positions.
+                for attribute in obj.data.attributes:
+                    field, width, code = {
+                        'FLOAT': ('value', 1, 'f'), 'INT': ('value', 1, 'i'),
+                        'BOOLEAN': ('value', 1, 'b'), 'FLOAT_VECTOR': ('vector', 3, 'f'),
+                        'FLOAT2': ('vector', 2, 'f'), 'FLOAT_COLOR': ('color', 4, 'f'),
+                        'BYTE_COLOR': ('color', 4, 'f'),
+                    }.get(attribute.data_type, (None, 0, None))
+                    if field:
+                        values = array(code, [0]) * (len(attribute.data) * width)
+                        attribute.data.foreach_get(field, values)
+                        mesh_digest.update(attribute.name.encode() + values.tobytes())
+                for uv in obj.data.uv_layers:
+                    coordinates = array('f', [0]) * (len(uv.data) * 2)
+                    uv.data.foreach_get('uv', coordinates)
+                    mesh_digest.update(uv.name.encode() + coordinates.tobytes() + bytes([uv.active_render]))
+                cached = (version, mesh_digest.digest())
+                MESH_DIGESTS[key] = cached
+            digest.update(cached[1])
+    from . import material_bake
+    digest.update(material_bake.surface_signature(scene).encode())
+    return digest.hexdigest()
+
+
+BAKE_KEYS = {}
+
+
+def native_scene_state(arguments):
+    identity = bpy.context.scene.get('fabric_simple_id')
+    if arguments.get('sceneId') != identity:
+        return None
+    bpy.context.view_layer.update()
+    revision = scene_signature(bpy.context.scene)
+    from . import material_bake
+    key = BAKE_KEYS.get((identity, revision))
+    status = material_bake.state(key, ui().STORE) if key else {'state': 'idle'}
+    display_revision = revision + (':' + key if key and status['state'] == 'ready' else '')
+    if arguments.get('revision') == display_revision:
+        return {'sceneId': identity, 'revision': display_revision, 'materialBake': status}
+    asset = snapshot(bake=True)
+    key = asset.get('materialBakeKey')
+    BAKE_KEYS.clear()
+    BAKE_KEYS[(identity, revision)] = key
+    status = asset['materialBake']
+    display_revision = revision + (':' + key if key and status['state'] == 'ready' else '')
+    return {'sceneId': identity, 'revision': display_revision, 'asset': asset, 'materialBake': status}
+
+
+def rename_conversation(arguments):
+    identity, title = arguments.get('sceneId'), str(arguments.get('title', '')).strip()
+    if not title:
+        raise ValueError('A conversation title is required.')
+    text = next((item for item in bpy.data.texts if item.get('fabric_id') == identity), None)
+    if text is None:
+        # A new Simple conversation may not own a native scene yet.
+        return {'sceneId': identity, 'title': title}
+    text.name = '.fabric:' + title[:54]
+    for scene in bpy.data.scenes:
+        if scene.get('fabric_simple_id') == identity:
+            scene['fabric_chat'] = text.name
+    try:
+        payload = json.loads(text.as_string())
+        payload['title'] = text.name[8:]
+        text.clear()
+        text.write(json.dumps(payload, ensure_ascii=False))
+    except ValueError:
+        pass
+    ui().redraw()
+    return {'sceneId': identity, 'title': text.name[8:]}

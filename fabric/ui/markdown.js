@@ -589,6 +589,10 @@
           case 'link': {
             const href = linked ? null : safeHref(node.href);
             if (!href) { inline(parent, node.children, linked); break; }
+            if(!linked&&options.image&&/\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(href)){
+              const preview=options.image({source:href,alt:plainText(node.children),title:node.title});
+              if(preview){parent.append(preview);break;}
+            }
             const link = element('a', 'md-link');
             link.setAttribute('data-external-href', href);
             link.setAttribute('role', 'link');
@@ -609,7 +613,10 @@
               parent.append(image);
               break;
             }
-            // Other images show as a link to their URL (or their alt text).
+            const href=safeHref(node.source);
+            const preview=href&&options.image?.({...node,source:href});
+            if(preview){parent.append(preview);break;}
+            // A renderer without a native image resolver keeps an external link.
             const label = node.alt || node.source;
             inline(parent, [{type: 'link', href: node.source, title: node.title, children: [{type: 'text', value: label}]}], linked);
             break;

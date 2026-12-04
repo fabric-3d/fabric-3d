@@ -19,6 +19,9 @@ test('mode changes request layout after the shared DOM is ready', () => {
     before(node) {
       const parent=this.parentNode;parent.children.splice(parent.children.indexOf(this),0,node);node.parentNode=parent;
     }
+    after(node) {
+      const parent=this.parentNode;parent.children.splice(parent.children.indexOf(this)+1,0,node);node.parentNode=parent;
+    }
     replaceWith(node) {
       if(node.parentNode)node.parentNode.children.splice(node.parentNode.children.indexOf(node),1);
       const parent=this.parentNode;parent.children.splice(parent.children.indexOf(this),1,node);node.parentNode=parent;this.parentNode=null;
@@ -26,10 +29,12 @@ test('mode changes request layout after the shared DOM is ready', () => {
   }
   const shell=new Element(),scene=new Element(),stage=new Element(),chat=new Element(),status=new Element(),drawer=new Element();
   shell.append(scene);scene.append(stage);scene.append(chat);stage.append(status);scene.append(drawer);
+  const header=new Element(),composer=new Element(),tools=new Element();chat.append(header);chat.append(composer);
+  chat.querySelector=selector=>selector==='.chat-header'?header:selector==='.composer'?composer:null;
   const counter={textContent:''};
   const root=new Element();root.append(shell);
   root.style={setProperty(k,v){properties.set(k,v)}};
-  root.querySelector=selector=>({'.shell':shell,'.chat':chat,'.viewport-status':status,
+  root.querySelector=selector=>({'.shell':shell,'.chat':chat,'.viewport-status':status,'.window-tools':tools,
     '[data-activity-drawer]':drawer,'[data-viewport-triangles]':counter}[selector]??null);
   root.querySelectorAll=()=>[];
   // An absent native surface must not match an unrelated element.
@@ -49,7 +54,7 @@ test('mode changes request layout after the shared DOM is ready', () => {
   assert.equal(shell.inert, false);
   const host=root.querySelector('[data-native-surface]');
   assert.equal(chat.parentNode,host);
-  assert.equal(status.parentNode,host);
+  assert.equal(status.parentNode,tools);
   assert.equal(drawer.parentNode,host);
   assert(sent.some(message => message.command === 'fabric_renderer_ready'));
   let conversations=0;window.__fabricConversationChanged=()=>conversations++;
@@ -63,6 +68,15 @@ test('mode changes request layout after the shared DOM is ready', () => {
   assert.equal(conversations,1);
   assert.equal(chat.values.get('left'),'1301.5px');
   assert.equal(chat.values.get('width'),'350.5px');
+  const readyBefore=sent.filter(message=>message.command==='fabric_renderer_ready').length;
+  window.__fabricSetMode(false,900);
+  assert.equal(sent.filter(message=>message.command==='fabric_renderer_ready').length,readyBefore,'resize must not restart the view');
+  window.__fabricSetNativeChat({x:1300,y:300,w:350,h:600,right:2,bottom:1});
+  assert.equal(chat.values.get('right'),'2px');
+  assert.equal(chat.values.get('bottom'),'1px');
+  assert.equal(chat.values.get('left'),'auto');
+  window.__fabricSetLayout({chat:{x:0,y:0,w:10,h:10}});
+  assert.equal(chat.values.get('width'),'350px','a stale timer update cannot override native draw bounds');
   window.__fabricSetMode(true, 1042);
   assert.equal(root.dataset.hostView, 'simple');
   assert.equal(chat.parentNode,scene);
@@ -70,5 +84,7 @@ test('mode changes request layout after the shared DOM is ready', () => {
   assert.equal(drawer.parentNode,scene);
   assert.equal(host.hidden,true);
   assert.equal(chat.values.has('width'),false);
+  window.__fabricSetNativePopups([[10,20,30,40]]);
+  assert(root.style.clipPath.includes('M10 20'),'native save dialogs remain visible in Simple view');
   assert.equal(sent.filter(message => message.command === 'fabric_renderer_ready').length, 2);
 });

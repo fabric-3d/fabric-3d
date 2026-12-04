@@ -1392,16 +1392,12 @@
     placeStage(box) {
       const {THREE} = this;
       const radius = Math.max(this.extent/2,1e-3);
-      const floor = box.min.y;
-      this.ground.scale.set(radius*8,radius*8,1);
-      this.ground.position.set(this.center.x,floor-radius*.002,this.center.z);
+      this.ground.scale.set(1000,1000,1);
+      this.ground.position.set(0,-.001,0);
       for (const lines of this.grid.children) lines.geometry.dispose();
       this.grid.clear();
-      // Round the cell to 1, 2 or 5 times a power of ten so the grid keeps about ten cells at any scale.
-      const rough = radius*4/10;
-      const power = 10**Math.floor(Math.log10(rough));
-      const step = power*[1,2,5,10].find(multiple=>rough/power<=multiple*1.5);
-      const size = Math.ceil(radius*4/step-1e-6)*step;
+      const step = .5;
+      const size = 20;
       // Minor lines every half step; the major grid draws over them for a darker line every step.
       for (const divisions of [Math.round(size/(step/2)),Math.round(size/step)]) {
         const helper = new THREE.GridHelper(size,divisions);
@@ -1409,7 +1405,7 @@
         helper.material = this.gridMaterial;
         this.grid.add(helper);
       }
-      this.grid.position.set(this.center.x,floor,this.center.z);
+      this.grid.position.set(0,0,0);
       const shadow = this.keyLight.shadow.camera;
       shadow.left = shadow.bottom = -radius*2;
       shadow.right = shadow.top = radius*2;

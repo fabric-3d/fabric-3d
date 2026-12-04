@@ -238,7 +238,7 @@ html,body{background:light-dark(#f5f4f0,#1a1b1e)}
   #fabric-review .content-topbar .moves-status{display:none}
   #fabric-review .content-topbar [data-edit-mode]{padding:0 5px}
 }
-#fabric-review .scene-layout{grid-template-columns:minmax(0,1fr) 5px var(--chat-w,440px)}
+#fabric-review .scene-layout{grid-template-columns:minmax(0,1fr) 5px var(--chat-w,520px)}
 #fabric-review[data-chat-collapsed] .scene-layout{grid-template-columns:minmax(0,1fr)}
 #fabric-review[data-chat-collapsed] :is(.chat,[data-splitter=chat]){display:none}
 #fabric-review .viewer-tabs{gap:2px;padding:2px;background:var(--soft);border-radius:var(--r2)}
@@ -595,7 +595,7 @@ html,body{background:light-dark(#f5f4f0,#1a1b1e)}
 }
 #fabric-review[data-narrow] [data-splitter=sidebar]{display:none}
 #fabric-review[data-narrow] [data-show-sidebar]{display:grid}
-#fabric-review[data-narrow] .scene-layout{grid-template-columns:minmax(0,1fr) 5px min(var(--chat-w,440px),46vw)}
+#fabric-review[data-narrow] .scene-layout{grid-template-columns:minmax(0,1fr) 5px min(var(--chat-w,520px),46vw)}
 #fabric-review[data-narrow][data-chat-collapsed] .scene-layout{grid-template-columns:minmax(0,1fr)}
 @media(max-width:760px){
   #fabric-review .workspace{grid-template-rows:28px minmax(0,1fr)}

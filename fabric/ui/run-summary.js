@@ -127,12 +127,14 @@
       // finished, nothing else is pending" over a partial outcome).
       lines.push('Partly done' + (why ? '. Not finished: ' + why + '.' : '.'));
     } else if (outcome === 'stopped') {
-      lines.push('Stopped, as you asked.' + (kept ? ' I kept what was finished before that.' : ' Nothing from this run was saved.'));
+      lines.push('Stopped, as you asked.' + (kept ? ' I kept what was finished before that.' : ' No scene update was confirmed; the native scene was not verified.'));
     } else {
       lines.push((outcome === 'agent_stopped' ? 'This stopped before it was finished' : 'This didn\'t finish') + (why ? ': ' + why + '.' : '.')
-        + (kept ? ' I kept what was finished before that.' : ' Nothing from this run was saved.'));
+        + (kept ? ' I kept what was finished before that.' : ' No scene update was confirmed; the native scene was not verified.'));
     }
-    const facts = [failedGenerationLine(board, why), changeLine(before, asset), sceneLine(asset), generationsLine(board)].filter(Boolean).join(' ');
+    const unverified=!kept&&['failed','stopped','agent_stopped'].includes(outcome);
+    const sceneFacts=unverified?sceneLine(asset).replace('In your scene now: ','Last confirmed scene: ').replace('Your scene is empty.','The last confirmed scene was empty.'):sceneLine(asset);
+    const facts = [failedGenerationLine(board, why), unverified?'':changeLine(before, asset), sceneFacts, generationsLine(board)].filter(Boolean).join(' ');
     const record = outcome === 'stopped' ? stoppedFacts(stopped).join('\n') : '';
     return [lines.join(' '), record, facts].filter(Boolean).join('\n\n');
   }

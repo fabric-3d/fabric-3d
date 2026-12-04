@@ -32,6 +32,7 @@
 #include "WM_types.hh"
 
 #include "ED_screen.hh"
+#include "UI_popup_bounds.hh"
 
 #include "interface_intern.hh"
 #include "interface_regions_intern.hh"
@@ -41,6 +42,22 @@ namespace blender::ui {
 /* -------------------------------------------------------------------- */
 /** \name Utility Functions
  * \{ */
+
+bool popup_region_content_bounds(const ARegion *region, rcti *bounds)
+{
+  bool found = false;
+  for (const Block &block : region->runtime->uiblocks) {
+    if (BLI_rctf_size_x(&block.rect) <= 0 || BLI_rctf_size_y(&block.rect) <= 0) continue;
+    rctf window_rect;
+    block_to_window_rctf(region, &block, &window_rect, &block.rect);
+    rcti rect;
+    BLI_rcti_rctf_copy_round(&rect, &window_rect);
+    if (found) BLI_rcti_union(bounds, &rect);
+    else *bounds = rect;
+    found = true;
+  }
+  return found;
+}
 
 void popup_translate(ARegion *region, const int mdiff[2])
 {

@@ -114,10 +114,15 @@
   // service_status (whether the Claude Code and Codex CLIs are installed).
   function availability(context = {}) {
     const status = context.status;
+    if(status?.cloud_sessions&&!status?.local_runtime)return {
+      claude:'local agent runtime is not connected',codex:'local agent runtime is not connected',
+      fabric_cloud:null,custom_api:'use the cloud provider configuration'
+    };
     return {
       claude: !status || status.claude ? null : 'Claude Code not installed',
       codex: !status || status.codex ? null : 'Codex CLI not installed',
-      fabric_cloud: context.token ? null : 'no Fabric Cloud token in Config',
+      fabric_cloud: status?.cloud_sessions&&status?.cloud?.agents!==true ? 'cloud agent API unavailable'
+        :status?.cloud_configured||context.token ? null : 'no Fabric Cloud token in Config',
       custom_api: context.providers?.length ? null : 'not set up in Config'
     };
   }
@@ -172,7 +177,7 @@
     if (current?.backend === 'custom_api' && current.provider && !findProvider(context.providers, current.provider)) {
       list.push({choice: null, label: 'Custom API · removed provider', disabled: true, checked: true, reason: 'no longer saved'});
     }
-    return list;
+    return list.filter(entry => !entry.disabled);
   }
 
   // The effort part of the menu for the current choice: Default and each

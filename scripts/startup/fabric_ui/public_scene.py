@@ -18,10 +18,16 @@ def viewport_meshes(objects, triangle_budget=14000):
         mesh=evaluated.to_mesh()
         try:
             mesh.calc_loop_triangles()
-            triangles=list(mesh.loop_triangles)
+            triangles=mesh.loop_triangles
             stride=max(1,math.ceil(len(triangles)/share))
-            faces=[list(triangle.vertices) for triangle in triangles[::stride]]
-            vertices=[list(obj.matrix_world @ vertex.co) for vertex in mesh.vertices]
+            sampled=[tuple(triangles[index].vertices) for index in range(0,len(triangles),stride)]
+            used=sorted({index for face in sampled for index in face})
+            remap={index:offset for offset,index in enumerate(used)}
+            faces=[[remap[index] for index in face] for face in sampled]
+            vertices=[list(obj.matrix_world @ mesh.vertices[index].co) for index in used]
+            # Keep exact evaluated bounds, even when triangle sampling skips an extremity.
+            from mathutils import Vector
+            vertices.extend(list(obj.matrix_world @ Vector(corner)) for corner in evaluated.bound_box)
             color=list(obj.color[:3])
             if obj.active_material:
                 color=list(obj.active_material.diffuse_color[:3])
@@ -44,8 +50,52 @@ def scene_bones():
 
 
 def apply_edits(edits, **_):
-    if edits:
-        raise ValueError('Use native Blender controls for manual edits in this UI stage.')
+    """Ordinary user edits against the live scene, in Blender world coordinates."""
+    from mathutils import Matrix, Quaternion, Vector
+    def vector(value, count=3):
+        if not isinstance(value, (list, tuple)) or len(value) != count:
+            raise ValueError('Invalid transform vector.')
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in value):
+            raise ValueError('Transforms must contain finite numbers.')
+        return Vector(value)
+    prepared = []
+    for edit in edits:
+        obj = bpy.context.scene.objects.get(edit.get('name', ''))
+        if obj is None and edit.get('action') == 'delete':
+            continue
+        if obj is None:
+            raise ValueError('Object is no longer in this conversation: ' + str(edit.get('name')))
+        action = edit.get('action')
+        world = obj.matrix_world.copy()
+        if action in {'move', 'rotate', 'scale', 'transform'}:
+            delta = vector(edit.get('delta', [0, 0, 0]))
+            factor = vector(edit.get('factor', [1, 1, 1]))
+            axis = vector(edit.get('axis', [0, 0, 1]))
+            angle = edit.get('angle', 0)
+            if not isinstance(angle, (int, float)) or not math.isfinite(angle) or (angle and axis.length < 1e-10):
+                raise ValueError('Invalid rotation.')
+            rotation = Quaternion(axis.normalized(), angle).to_matrix() if angle else Matrix.Identity(3)
+            basis = rotation @ world.to_3x3() @ Matrix.Diagonal(factor)
+            result = basis.to_4x4()
+            result.translation = world.translation + delta
+            prepared.append((obj, 'transform', result))
+        elif action == 'delete':
+            prepared.append((obj, action, None))
+        elif action == 'visibility' and isinstance(edit.get('visible'), bool):
+            prepared.append((obj, action, edit['visible']))
+        else:
+            raise ValueError('Unsupported scene edit: ' + str(action))
+    # Validate the whole batch before changing any object.
+    for obj, action, value in prepared:
+        if action == 'transform':
+            obj.matrix_world = value
+        elif action == 'visibility':
+            obj.hide_set(not value)
+        else:
+            with bpy.context.temp_override(selected_objects=[obj], selected_editable_objects=[obj], active_object=obj, object=obj):
+                bpy.ops.object.delete(use_global=False)
+    bpy.context.view_layer.update()
+    return [obj.name for obj, action, _ in prepared if action != 'delete']
 
 
 def polygon_topology_file(*_):

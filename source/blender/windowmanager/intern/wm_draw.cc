@@ -44,6 +44,8 @@
 
 #include "ED_node.hh"
 #include "ED_screen.hh"
+#include "ED_buttons.hh"
+#include "RNA_access.hh"
 #include "ED_view3d.hh"
 
 #include "GPU_batch_presets.hh"
@@ -73,6 +75,7 @@
 #include "wm_window_private.hh"
 
 #include "UI_resources.hh"
+#include "UI_popup_bounds.hh"
 
 #include "IMB_colormanagement.hh"
 
@@ -1130,6 +1133,17 @@ static void wm_draw_area_offscreen(bContext *C, wmWindow *win, ScrArea *area, bo
 static void wm_draw_window_offscreen(bContext *C, wmWindow *win, bool stereo)
 {
   bScreen *screen = WM_window_get_active_screen(win);
+  PointerRNA activity_wm = RNA_id_pointer_create(&CTX_wm_manager(C)->id);
+  bool embedded_activity = false;
+  if (RNA_struct_find_property(&activity_wm, "fabric")) {
+    PointerRNA cfg = RNA_pointer_get(&activity_wm, "fabric");
+    embedded_activity = cfg.data && RNA_boolean_get(&cfg, "embedded_renderer");
+  }
+  for (ScrArea &area : screen->areabase) {
+    if (embedded_activity && area.spacetype == SPACE_VIEW3D &&
+        !BKE_area_find_region_type(&area, RGN_TYPE_CHANNELS)) ED_area_init(C, win, &area);
+    if (area.spacetype == SPACE_PROPERTIES) ED_buttons_position_navigation(&area);
+  }
 
   /* Draw screen areas into their own frame buffer. Status bar and spreadsheet is drawn
    * last, because mesh and memory usage statistics are affected by drawing of other
@@ -1302,6 +1316,11 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view, const 
   GPU_debug_group_end();
 }
 
+#ifdef __APPLE__
+extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count);
+extern "C" void GHOST_FabricNativeChatLayout(void *handle, const float *rect, const float *activity);
+#endif
+
 static void wm_draw_window(bContext *C, wmWindow *win)
 {
   PRF_scope(ProfileCategory::Draw);
@@ -1327,6 +1346,50 @@ static void wm_draw_window(bContext *C, wmWindow *win)
   /* Draw area regions into their own frame-buffer. This way we can redraw
    * the areas that need it, and blit the rest from existing frame-buffers. */
   wm_draw_window_offscreen(C, win, stereo);
+#ifdef __APPLE__
+  Vector<float> popup_rects;
+  for (ARegion &region : screen->regionbase) {
+    if (region.runtime->visible) {
+      rcti content = region.winrct;
+      ui::popup_region_content_bounds(&region, &content);
+      popup_rects.extend({float(content.xmin), float(content.ymin),
+                         float(content.xmax + 1), float(content.ymax + 1)});
+    }
+  }
+  GHOST_FabricNativePopups(win->runtime->ghostwin, popup_rects.data(), popup_rects.size() / 4);
+  const ARegion *chat = nullptr;
+  for (ScrArea &area : screen->areabase) {
+    if (area.spacetype != SPACE_PROPERTIES) continue;
+    const auto *properties = reinterpret_cast<const SpaceProperties *>(area.spacedata.first());
+    if (properties->mainb == BCONTEXT_FABRIC) {
+      chat = BKE_area_find_region_type(&area, RGN_TYPE_WINDOW);
+      break;
+    }
+  }
+  const ARegion *activity = nullptr;
+  int viewport_size = 0;
+  for (ScrArea &area : screen->areabase) {
+    if (area.spacetype == SPACE_VIEW3D) {
+      const ARegion *region = BKE_area_find_region_type(&area, RGN_TYPE_CHANNELS);
+      const int size = BLI_rcti_size_x(&area.totrct) * BLI_rcti_size_y(&area.totrct);
+      if (region && region->runtime->visible && size > viewport_size) {
+        activity = region;
+        viewport_size = size;
+      }
+    }
+  }
+  float chat_rect[4], activity_rect[4];
+  auto rectangle = [](const ARegion *region, float *rect) {
+    rect[0] = region->winrct.xmin; rect[1] = region->winrct.ymin;
+    rect[2] = region->winrct.xmax + 1; rect[3] = region->winrct.ymax + 1;
+  };
+  if (chat && chat->runtime->visible) rectangle(chat, chat_rect);
+  if (activity) rectangle(activity, activity_rect);
+  GHOST_FabricNativeChatLayout(win->runtime->ghostwin,
+      chat && chat->runtime->visible ? chat_rect : nullptr, activity ? activity_rect : nullptr);
+
+#endif
+
 
   /* Now we draw into the window frame-buffer, in full window coordinates. */
   if (!stereo) {

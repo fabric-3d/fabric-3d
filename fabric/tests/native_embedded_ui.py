@@ -12,6 +12,7 @@ import traceback
 import bpy
 import fabric_ui
 from fabric_ui import wk_bridge
+wk_bridge.PORT = 0  # Isolate this test without changing the normal renderer origin.
 
 assert not bpy.app.background
 assert os.environ.get('BLENDER_USER_CONFIG'), 'Use an isolated test profile.'
@@ -50,7 +51,7 @@ def tick():
         result.parent.mkdir(parents=True, exist_ok=True)
         result.write_text(json.dumps({'phase': phase, 'observations': observations}, indent=2))
         if phase == 0:
-            assert not any(area.type == 'DOPESHEET_EDITOR' for area in bpy.context.screen.areas)
+            assert any(area.type == 'DOPESHEET_EDITOR' and area.ui_type == 'TIMELINE' for area in bpy.context.screen.areas)
             assert not bpy.context.screen.show_statusbar
             bpy.ops.fabric.view_mode(mode='SIMPLE')
         elif phase == 1:

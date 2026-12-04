@@ -115,6 +115,8 @@ class OUTLINER_MT_context_menu(Menu):
 
     @staticmethod
     def draw_common_operators(space, layout):
+        layout.operator('fabric.conversation_new', text='New Conversation', icon='ADD')
+        layout.separator()
         # Mark/clear asset options does not belongs in certain outliner views.
         if space.display_mode not in {'SEQUENCE', 'LIBRARY_OVERRIDES'}:
             layout.menu_contents("OUTLINER_MT_asset")

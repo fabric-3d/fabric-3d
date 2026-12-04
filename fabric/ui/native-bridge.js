@@ -2,7 +2,7 @@
 (()=>{
  if(!window.webkit?.messageHandlers?.fabricInvoke)return;
  window.__fabricEmbedded=true;
- window.__fabricUIOnly=true;
+ window.__fabricUIOnly=false;
  const pending=new Map(),channels=new Map();
  const identity=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
  class Channel{
@@ -10,24 +10,36 @@
   toJSON(){return {__fabric_channel__:this.id}}
  }
  const invoke=(command,args={},options={})=>new Promise((resolve,reject)=>{
-  const id=identity();pending.set(id,{resolve,reject});
-  window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id,command,args:FabricIPC.encode(args),options:FabricIPC.encode(options)}));
+  const id=identity();
+  // The native scene is already selected by sceneId. Never serialize scene
+  // blobs here, including when an older caller still supplies those fields.
+  if(command==='generate_scene'){
+   const metadata={};
+   for(const key of Object.keys(args))if(!['scene','native','glb','data','asset'].includes(key))metadata[key]=args[key];
+   args=metadata;
+  }
+  pending.set(id,{resolve,reject});
+  try{window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id,command,args:FabricIPC.encode(args),options:FabricIPC.encode(options)}));}
+  catch(error){pending.delete(id);reject(error);}
  });
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
-  if(message.channel){channels.get(message.channel)?.onmessage?.(message.event);return}
+  if(message.channel){
+   channels.get(message.channel)?.onmessage?.(message.event);
+   if(message.event?.kind==='cloud_questions_closed')channels.delete(message.channel);
+   return;
+  }
   const callback=pending.get(message.id);if(!callback)return;
   pending.delete(message.id);
   if(message.error)callback.reject(message.error);else callback.resolve(message.result);
  };
  window.__TAURI__={core:{invoke,Channel}};
  let geometry=null,scheduled=false,lastState='',conversationNonce=null;
- let nativePopups=[];
+ let nativePopups=[],nativeChat=undefined,nativeActivity=undefined;
  function clipNativePopups(){
-  const active=document.getElementById('fabric-review')?.dataset.hostView==='blender';
   // Convert the union into disjoint strips so cascading menus never XOR a
   // second hole back into visibility with the even-odd clipping rule.
-  const rects=active?nativePopups:[];
+  const rects=nativePopups;
   const xs=[...new Set(rects.flatMap(([x,,w])=>[x,x+w]))].sort((a,b)=>a-b);
   let path=`M0 0H${innerWidth}V${innerHeight}H0Z`;
   for(let i=1;i<xs.length;i++){
@@ -53,10 +65,13 @@
      const home=document.createComment('shared '+selector);
      element.before(home);homes.set(element,home);
     }
-    if(element.parentNode!==host)host.append(element);
+    const destination=selector==='.viewport-status'?root.querySelector('.window-tools'):host;
+    if(element.parentNode!==destination){
+      destination.append(element);
+    }
    }else if(homes.has(element)){
     const home=homes.get(element);home.replaceWith(element);homes.delete(element);
-    if(selector==='.chat')for(const name of ['left','top','width','height'])element.style.removeProperty(name);
+    if(selector==='.chat')for(const name of ['left','top','right','bottom','width','height'])element.style.removeProperty(name);
    }
   }
   host.hidden=simple;
@@ -68,7 +83,7 @@
    return {x:rect.x,y:rect.y,w:rect.width,h:rect.height,visibility:style.visibility,display:style.display,hidden:element.hidden};
   };
   return {mode:root.dataset.hostView,chatContext:root.dataset.nativeChat,viewport:[innerWidth,innerHeight],
-   chat:snapshot('.chat'),composer:snapshot('.composer'),titlebar:snapshot('.titlebar'),nativeLayout:geometry,nativePopups,clip:root.style.clipPath};
+   chat:snapshot('.chat'),composer:snapshot('.composer'),titlebar:snapshot('.titlebar'),fileMenu:snapshot('[data-app-menu]'),cloud:snapshot('[data-cloud-connection]'),activity:snapshot('[data-activity-drawer]'),properties:snapshot('.native-properties-controls'),themeStyle:{scheme:getComputedStyle(document.documentElement).colorScheme,paper:window.__fabricTheme?.paper,background:getComputedStyle(root.querySelector('.chat')).backgroundColor},conversationIds:[...new Set([...root.querySelectorAll('[data-conversation-scene]')].map(item=>item.dataset.conversationScene))],nativeLayout:geometry,nativePopups,clip:root.style.clipPath};
  }
  function reportRegions(){
   if(scheduled)return;scheduled=true;
@@ -91,18 +106,32 @@
    if(encoded!==lastState){lastState=encoded;invoke('fabric_renderer_state',state).catch(console.error)}
   });
  }
+ window.__fabricSetNativeChat=(chat,activity)=>{
+  nativeChat=chat;nativeActivity=activity;
+  if(geometry)window.__fabricSetLayout(geometry);
+ };
  window.__fabricSetLayout=layout=>{
+  if(nativeChat!==undefined)layout={...layout,chat:nativeChat};
+  if(nativeActivity!==undefined)layout={...layout,activity:nativeActivity};
   geometry=layout;
+  if(layout.sceneId)window.__fabricSceneId=layout.sceneId;
+  if(layout.theme){window.__fabricTheme=layout.theme;window.__fabricHostTheme?.(layout.theme);}
   if(layout.conversationNonce&&layout.conversationNonce!==conversationNonce){
    conversationNonce=layout.conversationNonce;window.__fabricConversationChanged?.();
   }
   const root=document.getElementById('fabric-review');if(!root)return;
   root.dataset.nativeChat=layout.chat?'visible':'hidden';
+  root.dataset.nativeActivity=layout.activity?'visible':'hidden';
+  for(const [name,value] of Object.entries(layout.activity??{}))root.style.setProperty('--native-activity-'+name,value+'px');
   if(layout.chat){
    for(const [name,value] of Object.entries(layout.chat))root.style.setProperty('--native-chat-'+name,value+'px');
    if(root.dataset.hostView==='blender'){
     const chat=root.querySelector('.chat');
-    for(const [name,key] of [['left','x'],['top','y'],['width','w'],['height','h']])chat.style.setProperty(name,layout.chat[key]+'px');
+    const anchored=layout.chat.right!==undefined;
+    chat.style.setProperty('left',anchored?'auto':layout.chat.x+'px');
+    chat.style.setProperty('top',anchored?'auto':layout.chat.y+'px');
+    if(anchored){chat.style.setProperty('right',layout.chat.right+'px');chat.style.setProperty('bottom',layout.chat.bottom+'px');}
+    for(const [name,key] of [['width','w'],['height','h']])chat.style.setProperty(name,layout.chat[key]+'px');
    }
   }
   for(const [name,value] of Object.entries(layout.viewport??{}))root.style.setProperty('--native-view-'+name,value+'px');
@@ -121,20 +150,21 @@
  window.__fabricSetMode=(simple,height)=>{
   const apply=()=>{
    const root=document.getElementById('fabric-review');if(!root)return;
-   root.style.height=height+'px';root.dataset.hostView=simple?'simple':'blender';
-   sharedSurface(root,simple);
+   const mode=simple?'simple':'blender',changed=root.dataset.hostView!==mode;
+   root.style.height=height+'px';root.dataset.hostView=mode;
+   if(changed)sharedSurface(root,simple);
    clipNativePopups();
    if(geometry)window.__fabricSetLayout(geometry);
    root.querySelectorAll('[data-workspace-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workspaceView===(simple?'simple':'blender'))));
    const controls=[...root.querySelectorAll('.titlebar button')].map(button=>{const rect=button.getBoundingClientRect();return [rect.left,rect.right]});
    window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id:identity(),command:'fabric_titlebar_hits',args:{controls}}));
    const shell=root.querySelector('.shell');shell.inert=false;shell.removeAttribute('aria-hidden');
-   window.__fabricModeChanged?.(simple);
+   if(changed)window.__fabricModeChanged?.(simple);
    // The first native layout can arrive before this document has loaded.
    // Request it again after the mode's DOM is ready, including on reload.
-   invoke('fabric_renderer_ready').catch(console.error);
+   if(changed)invoke('fabric_renderer_ready').catch(console.error);
    reportRegions();
-   if(simple)window.dispatchEvent(new Event('focus'));
+   if(simple&&changed)window.dispatchEvent(new Event('focus'));
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply,{once:true});else apply();
  };

@@ -105,7 +105,7 @@
     }
     if (reg.coordinator?.enabled) return {handle: reg.coordinator.id, disabled, hint};
     const handle = active[0] ?? defaultSpecialist(reg)?.id ?? null;
-    if (!handle) return {handle: null, disabled, error: 'No agents are enabled. Enable one on the Agents page.'};
+    if (!handle) return {handle: null, disabled, error: reg.view?.error || 'No agent connection is available. Check the connection in Settings.'};
     return {handle, disabled, hint};
   }
 

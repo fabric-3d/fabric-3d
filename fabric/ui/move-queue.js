@@ -89,6 +89,7 @@
   // Which saved scene the pending drags are relative to. The .blend when there
   // is one: hiding deleted objects changes the GLB but not the .blend.
   function fingerprint(asset) {
+    if(asset?.native?.__fabric_native_snapshot__)return asset.native.__fabric_native_snapshot__;
     const text = typeof asset?.native === 'string' ? asset.native : typeof asset?.glb === 'string' ? asset.glb : null;
     if (text === null) return null;
     let hash = 0;

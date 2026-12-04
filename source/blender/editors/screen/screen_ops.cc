@@ -7749,15 +7749,105 @@ static wmOperatorStatus fabric_blender_layout_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   ED_area_newspace(C, outliner, SPACE_OUTLINER, true);
+  ScrArea *viewport = area_split(win, screen, view, SCREEN_AXIS_H, .12f);
+  if (!viewport) {
+    BKE_id_free(bmain, screen);
+    return OPERATOR_CANCELLED;
+  }
+  ScrArea *timeline = view->v1->vec.y < viewport->v1->vec.y ? view : viewport;
+  ED_area_newspace(C, timeline, SPACE_ACTION, true);
+  reinterpret_cast<SpaceAction *>(timeline->spacedata.first())->mode = SACTCONT_TIMELINE;
   BKE_workspace_layout_add(bmain, *workspace, *screen, "Blender");
   return OPERATOR_FINISHED;
+}
+
+static wmOperatorStatus fabric_playback_bottom_exec(bContext *C, wmOperator * /*op*/)
+{
+  bScreen *screen = CTX_wm_screen(C);
+  for (ScrArea &timeline : screen->areabase) {
+    if (timeline.spacetype != SPACE_ACTION ||
+        reinterpret_cast<SpaceAction *>(timeline.spacedata.first())->mode != SACTCONT_TIMELINE) continue;
+    for (ScrArea &view : screen->areabase) {
+      if (view.spacetype != SPACE_VIEW3D || view.v1->vec.x != timeline.v1->vec.x ||
+          view.v4->vec.x != timeline.v4->vec.x || view.v2->vec.y != timeline.v1->vec.y) continue;
+      const int low = view.v1->vec.y, high = timeline.v2->vec.y;
+      const int split = low + std::max(int((high - low) * .12f), ED_area_headersize() + 10);
+      ED_area_swapspace(C, &view, &timeline);
+      view.v2->vec.y = split;
+      view.v3->vec.y = split;
+      ED_screen_refresh(C, CTX_wm_manager(C), CTX_wm_window(C));
+      WM_event_add_notifier(C, NC_SCREEN | NA_EDITED, nullptr);
+      return OPERATOR_FINISHED;
+    }
+  }
+  return OPERATOR_FINISHED;
+}
+
+static void SCREEN_OT_fabric_playback_bottom(wmOperatorType *ot)
+{
+  ot->name = "Restore bottom playback timeline";
+  ot->idname = "SCREEN_OT_fabric_playback_bottom";
+  ot->exec = fabric_playback_bottom_exec;
+  ot->poll = WM_operator_winactive;
+  ot->flag = OPTYPE_INTERNAL;
+}
+
+static wmOperatorStatus fabric_playback_size_exec(bContext *C, wmOperator *op)
+{
+  bScreen *screen = CTX_wm_screen(C);
+  const bool collapsed = RNA_boolean_get(op->ptr, "collapsed");
+  for (ScrArea &timeline : screen->areabase) {
+    if (timeline.spacetype != SPACE_ACTION ||
+        reinterpret_cast<SpaceAction *>(timeline.spacedata.first())->mode != SACTCONT_TIMELINE)
+    {
+      continue;
+    }
+    for (ScrArea &view : screen->areabase) {
+      if (view.spacetype != SPACE_VIEW3D || view.v1->vec.x != timeline.v1->vec.x ||
+          view.v4->vec.x != timeline.v4->vec.x || view.v1->vec.y != timeline.v2->vec.y)
+      {
+        continue;
+      }
+      const int old_split = timeline.v2->vec.y;
+      const int border = std::max(1, int(U.border_width * UI_SCALE_FAC + .999f));
+      /* Match the native bottom-area minimum: only the controls header remains. */
+      const int controls_height = ED_area_headersize() + border + 1;
+      const int span = view.v2->vec.y - timeline.v1->vec.y;
+      const int height = collapsed ? controls_height : std::max(controls_height * 3, int(span * .16f));
+      const int split = timeline.v1->vec.y + std::min(height, span - ED_area_headersize() * 2);
+      const int left = timeline.v1->vec.x, right = timeline.v4->vec.x;
+      for (ScrVert &vert : screen->vertbase) {
+        if (vert.vec.y == old_split && vert.vec.x >= left && vert.vec.x <= right) {
+          vert.vec.y = split;
+        }
+      }
+      ED_screen_refresh(C, CTX_wm_manager(C), CTX_wm_window(C));
+      WM_event_add_notifier(C, NC_SCREEN | NA_EDITED, nullptr);
+      return OPERATOR_FINISHED;
+    }
+  }
+  return OPERATOR_CANCELLED;
+}
+
+static void SCREEN_OT_fabric_playback_size(wmOperatorType *ot)
+{
+  ot->name = "Resize timeline frame grid";
+  ot->idname = "SCREEN_OT_fabric_playback_size";
+  ot->exec = fabric_playback_size_exec;
+  ot->poll = WM_operator_winactive;
+  ot->flag = OPTYPE_INTERNAL;
+  RNA_def_boolean(ot->srna,
+                  "collapsed",
+                  true,
+                  "Controls Only",
+                  "Keep playback controls visible while collapsing the frame grid");
 }
 
 static void SCREEN_OT_fabric_blender_layout(wmOperatorType *ot)
 {
   ot->name = "Create clean Blender layout";
   ot->idname = "SCREEN_OT_fabric_blender_layout";
-  ot->description = "Create the native viewport, Outliner and Properties layout without a timeline";
+  ot->description = "Create the native viewport, Outliner and Properties layout with native animation playback";
   ot->exec = fabric_blender_layout_exec;
   ot->poll = WM_operator_winactive;
   ot->flag = OPTYPE_INTERNAL;
@@ -8298,6 +8388,8 @@ void ED_operatortypes_screen()
   /* New/delete. */
   WM_operatortype_append(SCREEN_OT_fabric_simple_layout);
   WM_operatortype_append(SCREEN_OT_fabric_blender_layout);
+  WM_operatortype_append(SCREEN_OT_fabric_playback_bottom);
+  WM_operatortype_append(SCREEN_OT_fabric_playback_size);
   WM_operatortype_append(SCREEN_OT_new);
   WM_operatortype_append(SCREEN_OT_delete);
 }

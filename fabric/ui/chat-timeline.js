@@ -104,19 +104,16 @@
     let safety = '';
     const kept = /\s*I kept what was finished before that\.$/, nothing = /\s*Nothing from this run was saved\.$/;
     if (kept.test(words)) { safety = 'Everything finished before this is kept.'; words = words.replace(kept, ''); }
-    else if (nothing.test(words)) { safety = 'Your scene is exactly as it was before this request.'; words = words.replace(nothing, ''); }
-    const empty = /^Your scene is empty\.$/;
+    else if (nothing.test(words)) { safety = 'No saved scene update was recorded; the native scene was not verified.'; words = words.replace(nothing, ''); }
+    const unverified=/\s*No scene update was confirmed; the native scene was not verified\.$/;
+    if(unverified.test(words)){safety='The native scene may contain changes; no scene update was confirmed.';words=words.replace(unverified,'');}
     words = words.replace(/^(Stopped, as you asked\.|This didn['’]t finish[:.]?|This stopped before it was finished[:.]?|Partly done\.?|Finished\.)\s*/, '').trim();
     if (words) words = words[0].toUpperCase() + words.slice(1);
     // A stopped run's record (run_record.rs) is its own paragraph, one fact
     // per line, kept whole: its labels may hold a "1.5 m".
     const record = outcome === 'stopped' && Array.isArray(metaOf(turn)?.stoppedFacts) ? metaOf(turn).stoppedFacts.filter(line => typeof line === 'string') : [];
     let facts = [...record, ...sentencesOf((record.length ? rest.slice(1) : rest).join(' ')).filter(line => !PLACEHOLDER.test(line))];
-    // One clear thing about the scene: it was empty and still is, or it is as it was.
-    if (safety.startsWith('Your scene is exactly') && facts.some(line => empty.test(line))) {
-      safety = 'Nothing was added to your scene.';
-      facts = facts.filter(line => !empty.test(line));
-    }
+    if (/not verified|may contain changes/.test(safety)) facts=facts.map(line=>line.replace('In your scene now: ','Last confirmed scene: ').replace('Your scene is empty.','The last confirmed scene was empty.'));
     // Fabric's own check found the run changed nothing the user can see.
     const unchanged = outcome === 'done' && metaOf(turn)?.changed === false;
     return {outcome, headline: unchanged ? 'No visible change' : HEADLINES[outcome] ?? 'Done', ...(unchanged ? {unchanged: true} : {}), words, safety, facts, problem: outcome === 'failed' || outcome === 'agent_stopped'};

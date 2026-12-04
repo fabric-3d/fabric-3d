@@ -123,11 +123,13 @@ static bool fabric_thoughts_is_open(const bContext *C)
 void ED_view3d_fabric_regions_ensure(const bContext *C, ScrArea *area)
 {
   const bool original_fabric = STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple");
+  PointerRNA activity_wm = RNA_id_pointer_create(&CTX_wm_manager(C)->id);
+  PointerRNA activity_cfg = RNA_pointer_get(&activity_wm, "fabric");
+  const bool embedded = activity_cfg.data && RNA_boolean_get(&activity_cfg, "embedded_renderer");
   if (ARegion *header = BKE_area_find_region_type(area, RGN_TYPE_HEADER)) {
     header->sizey = original_fabric ? 69 : 34;
   }
-  if (STRPREFIX(CTX_wm_screen(C)->id.name + 2, ".Fabric Simple") &&
-      !BKE_area_find_region_type(area, RGN_TYPE_CHANNELS))
+  if ((embedded || original_fabric) && !BKE_area_find_region_type(area, RGN_TYPE_CHANNELS))
   {
     ARegion *animation = BKE_area_region_new();
     animation->regiontype = RGN_TYPE_CHANNELS;
@@ -135,6 +137,13 @@ void ED_view3d_fabric_regions_ensure(const bContext *C, ScrArea *area)
     animation->flag |= RGN_FLAG_HIDDEN | RGN_FLAG_NO_USER_RESIZE;
     animation->sizey = 44;
     BLI_addhead(&area->regionbase, animation);
+  }
+  if (embedded) {
+    ARegion *activity = BKE_area_find_region_type(area, RGN_TYPE_CHANNELS);
+    activity->alignment = RGN_ALIGN_BOTTOM;
+    activity->sizey = 32;
+    activity->flag &= ~(RGN_FLAG_HIDDEN | RGN_FLAG_HIDDEN_BY_USER);
+    activity->flag |= RGN_FLAG_NO_USER_RESIZE;
   }
   ARegion *label = BKE_area_find_region_type(area, RGN_TYPE_FOOTER);
   if (!label) {
