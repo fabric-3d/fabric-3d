@@ -128,6 +128,7 @@ def focus_native():
 
 def show_simple():
     global TRANSFER
+    transition_time=time.time()
     if not available():
         return False
     module = ui()
@@ -140,12 +141,19 @@ def show_simple():
             return None
         bpy.app.timers.register(finish_restore, first_interval=.1)
         return True
+    if bpy.context.screen.is_animation_playing:
+        # Simple owns playback while visible; a hidden native player must not
+        # invalidate and export the scene on every synchronization poll.
+        bpy.ops.screen.animation_cancel(restore_frame=False)
     scene = bpy.context.scene
     identity = scene.get('fabric_simple_id') or uuid.uuid4().hex
     scene['fabric_simple_id'] = identity
     text = module.active_text()
+    asset=snapshot(bake=True)
+    revision=scene_signature(scene)
+    if asset.get('materialBakeKey') and asset.get('materialBake',{}).get('state')=='ready':revision+=':'+asset['materialBakeKey']
     payload = {'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-               'draft': module.settings().prompt, 'asset': snapshot(bake=True),
+               'createdAt':transition_time,'revision':revision,'draft': module.settings().prompt, 'asset': asset,
                'messages': module.MESSAGES,
                'originalMessageCount': (TRANSFER or {}).get('message_count', 0) if (TRANSFER or {}).get('scene_id') == identity else 0,
                'nonce': uuid.uuid4().hex}
@@ -157,6 +165,7 @@ def show_simple():
 
 
 CONVERSATION_NONCE = None
+HANDOFF_SELECTION = None
 
 
 def publish_conversation():
@@ -176,7 +185,7 @@ def publish_conversation():
             except TypeError:area.tag_redraw() # The next native draw refreshes context availability.
     write_json(module.STORE / 'view-result.json', {
         'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-        'draft': module.settings().prompt, 'asset': snapshot(native_only=module.settings().view_mode!='SIMPLE'), 'messages': module.MESSAGES,
+        'draft': module.settings().prompt, 'asset': None, 'metadataOnly': True, 'selectionToken':HANDOFF_SELECTION, 'createdAt':time.time(), 'messages': module.MESSAGES,
         'status': module.STATUS, 'originalMessageCount': 0, 'nonce': nonce})
     # Publish the notification only after its payload is atomically readable.
     CONVERSATION_NONCE = nonce
@@ -732,10 +741,17 @@ def sync_conversations():
 
 MESH_EPOCHS = {}
 MESH_DIGESTS = {}
+SURFACE_CACHE = {}
+SURFACE_EPOCH = 0
 
 
 def geometry_changed(scene, graph):
-    for update in graph.updates:
+    global SURFACE_EPOCH
+    updates=list(graph.updates)
+    if updates:
+        SURFACE_EPOCH+=1
+        SURFACE_CACHE.clear()
+    for update in updates:
         if not update.is_updated_geometry:
             continue
         value = update.id
@@ -748,6 +764,7 @@ def geometry_changed(scene, graph):
 def scene_signature(scene):
     """Read native state; ID-property writes during export do not create changes."""
     from array import array
+    if scene==bpy.context.scene:bpy.context.view_layer.update()
     if geometry_changed not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(geometry_changed)
     digest = hashlib.sha256()
@@ -763,13 +780,13 @@ def scene_signature(scene):
                 obj.data.vertices.foreach_get('co', vertices)
                 loops = array('i', [0]) * len(obj.data.loops)
                 obj.data.loops.foreach_get('vertex_index', loops)
-                mesh_digest = hashlib.sha256(vertices.tobytes() + loops.tobytes())
+                mesh_digest = hashlib.sha256(vertices);mesh_digest.update(loops)
                 assignments = array('i', [0]) * len(obj.data.polygons)
                 obj.data.polygons.foreach_get('material_index', assignments)
-                mesh_digest.update(assignments.tobytes())
+                mesh_digest.update(assignments)
                 smooth = array('b', [0]) * len(obj.data.polygons)
                 obj.data.polygons.foreach_get('use_smooth', smooth)
-                mesh_digest.update(smooth.tobytes())
+                mesh_digest.update(smooth)
                 # Named attributes (including vertex colors and normals) can
                 # drive procedural masks without changing vertex positions.
                 for attribute in obj.data.attributes:
@@ -782,16 +799,21 @@ def scene_signature(scene):
                     if field:
                         values = array(code, [0]) * (len(attribute.data) * width)
                         attribute.data.foreach_get(field, values)
-                        mesh_digest.update(attribute.name.encode() + values.tobytes())
+                        mesh_digest.update(attribute.name.encode());mesh_digest.update(values)
                 for uv in obj.data.uv_layers:
                     coordinates = array('f', [0]) * (len(uv.data) * 2)
                     uv.data.foreach_get('uv', coordinates)
-                    mesh_digest.update(uv.name.encode() + coordinates.tobytes() + bytes([uv.active_render]))
+                    mesh_digest.update(uv.name.encode());mesh_digest.update(coordinates);mesh_digest.update(bytes([uv.active_render]))
                 cached = (version, mesh_digest.digest())
                 MESH_DIGESTS[key] = cached
             digest.update(cached[1])
     from . import material_bake
-    digest.update(material_bake.surface_signature(scene).encode())
+    key=(scene.as_pointer(),SURFACE_EPOCH,scene.frame_current,scene.frame_subframe)
+    surface=SURFACE_CACHE.get(key)
+    if surface is None:
+        surface=material_bake.surface_signature(scene)
+        SURFACE_CACHE.clear();SURFACE_CACHE[key]=surface
+    digest.update(surface.encode())
     return digest.hexdigest()
 
 

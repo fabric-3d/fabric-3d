@@ -441,6 +441,13 @@ void wm_quit_with_optional_confirmation_prompt(bContext *C, wmWindow *win)
    * here (this function gets called outside of normal event handling loop). */
   CTX_wm_window_set(C, win);
 
+  /* Fabric persists the workspace before exit; its main window has no discard dialog. */
+  if (!G.background && WM_operatortype_find("FABRIC_OT_close", true)) {
+    WM_operator_name_call(C, "FABRIC_OT_close", wm::OpCallContext::ExecDefault, nullptr, nullptr);
+    CTX_wm_window_set(C, win_ctx);
+    return;
+  }
+
   if (U.uiflag & USER_SAVE_PROMPT) {
     if (wm_file_or_session_data_has_unsaved_changes(CTX_data_main(C), CTX_wm_manager(C)) &&
         !G.background)

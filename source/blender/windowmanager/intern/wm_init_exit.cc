@@ -136,6 +136,12 @@ static CLG_LogRef LOG_BLEND = {"blend"};
 static void wm_init_scripts_extensions_once(bContext *C);
 
 static bool wm_start_with_console = false;
+static bool fabric_checkpoint_ready = false;
+extern "C" void WM_fabric_checkpoint_ready(bool ready)
+{
+  fabric_checkpoint_ready = ready;
+}
+
 
 void WM_init_state_start_with_console_set(bool value)
 {
@@ -539,19 +545,21 @@ void WM_exit_ex(bContext *C, const bool do_python_exit, const bool do_user_exit_
     if (do_user_exit_actions) {
       wm_exit_project_data_store(CTX_data_main(C));
 
-      /* Save quit.blend. */
-      Main *bmain = CTX_data_main(C);
-      char filepath[FILE_MAX];
-      const int fileflags = G.fileflags | G_FILE_COMPRESS | G_FILE_RECOVER_WRITE;
+      if (!fabric_checkpoint_ready) {
+        /* Save quit.blend. */
+        Main *bmain = CTX_data_main(C);
+        char filepath[FILE_MAX];
+        const int fileflags = G.fileflags | G_FILE_COMPRESS | G_FILE_RECOVER_WRITE;
 
-      BLI_path_join(filepath, BKE_tempdir_base(), BLENDER_QUIT_FILE);
+        BLI_path_join(filepath, BKE_tempdir_base(), BLENDER_QUIT_FILE);
 
-      ED_editors_flush_edits(bmain);
-      ED_image_internal_autosave_flush(bmain);
+        ED_editors_flush_edits(bmain);
+        ED_image_internal_autosave_flush(bmain);
 
-      BlendFileWriteParams blend_file_write_params{};
-      if (BLO_write_file(bmain, filepath, fileflags, &blend_file_write_params, nullptr)) {
-        CLOG_INFO_NOCHECK(&LOG_BLEND, "Saved session recovery to \"%s\"", filepath);
+        BlendFileWriteParams blend_file_write_params{};
+        if (BLO_write_file(bmain, filepath, fileflags, &blend_file_write_params, nullptr)) {
+          CLOG_INFO_NOCHECK(&LOG_BLEND, "Saved session recovery to \"%s\"", filepath);
+        }
       }
     }
 

@@ -50,7 +50,7 @@ def _value(value):
         if value.is_dirty or value.source == 'GENERATED':
             pixels = array('f', [0]) * len(value.pixels)
             value.pixels.foreach_get(pixels)
-            result.append(hashlib.sha256(pixels.tobytes()).hexdigest())
+            result.append(hashlib.sha256(pixels).hexdigest())
         return result
     if isinstance(value, bpy.types.Object):
         return [value.name, [list(row) for row in value.matrix_world]]

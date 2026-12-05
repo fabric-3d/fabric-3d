@@ -22,6 +22,26 @@
 
 namespace blender {
 
+#ifdef __APPLE__
+extern "C" bool GHOST_FabricWebOwnsPointer(void *handle);
+#endif
+
+static bool fabric_tooltip_blocked(wmWindow *win)
+{
+#ifdef __APPLE__
+  return win->runtime->ghostwin && GHOST_FabricWebOwnsPointer(win->runtime->ghostwin);
+#else
+  return false;
+#endif
+}
+
+extern "C" bool WM_fabric_tooltip_visible(const void *window_pointer)
+{
+  const wmWindow *window = static_cast<const wmWindow *>(window_pointer);
+  const bScreen *screen = window ? WM_window_get_active_screen(window) : nullptr;
+  return screen && screen->tool_tip && screen->tool_tip->region;
+}
+
 static double g_tooltip_time_closed;
 double WM_tooltip_time_closed()
 {
@@ -46,6 +66,10 @@ void WM_tooltip_immediate_init(
 void WM_tooltip_timer_init_ex(
     bContext *C, wmWindow *win, ScrArea *area, ARegion *region, wmTooltipInitFn init, double delay)
 {
+  if (fabric_tooltip_blocked(win)) {
+    WM_tooltip_clear(C, win);
+    return;
+  }
   WM_tooltip_timer_clear(C, win);
 
   bScreen *screen = WM_window_get_active_screen(win);
@@ -98,6 +122,10 @@ void WM_tooltip_clear(bContext *C, wmWindow *win)
 
 void WM_tooltip_init(bContext *C, wmWindow *win)
 {
+  if (fabric_tooltip_blocked(win)) {
+    WM_tooltip_clear(C, win);
+    return;
+  }
   WM_tooltip_timer_clear(C, win);
   bScreen *screen = WM_window_get_active_screen(win);
   if (screen->tool_tip->region) {

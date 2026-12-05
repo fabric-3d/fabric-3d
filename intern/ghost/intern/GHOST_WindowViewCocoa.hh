@@ -8,6 +8,7 @@
 #endif
 
 /* NSView subclass for drawing and handling input. */
+extern "C" void GHOST_FabricNativeInteraction(void *window);
 // We need to subclass it in order to give Cocoa the feeling key events are trapped
 @interface BlenderWindowView : NSView <NSTextInputClient>
 {
@@ -142,6 +143,8 @@
 #define HANDLE_MOUSE_EVENT(eventType) \
   -(void)eventType : (NSEvent *)event \
   { \
+    if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) \
+      GHOST_FabricNativeInteraction((void *)self.window); \
     system_cocoa_->handleMouseEvent(event); \
   }
 

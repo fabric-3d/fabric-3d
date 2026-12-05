@@ -215,6 +215,9 @@ class Job:
                 def execute():
                     if self.stopped.is_set():return {'error': 'Request stopped; no tool was executed.'}
                     try:
+                        if value['tool'] in {'execute_blender_code','blender_operator','blender_ui','import_asset'}:
+                            from . import autosave
+                            autosave.mark_scene(self.scene)
                         self.visual.update(agent=value.get('agent') or self.visual['agent'], active=True)
                         self.changed |= value['tool'] in {'execute_blender_code', 'blender_operator', 'blender_ui', 'import_asset'}
                         result, changed = native_tools.execute(value['tool'], value.get('arguments') or {}, self.scene)

@@ -180,8 +180,20 @@ def update_layout(force=False):
                 triangles,quads=ui().FACE_STATS_CACHE.get('topology',(0,0))
                 counts=f'{scope} · {triangles:,} triangles · {quads:,} quads'
     from . import cloud_sessions
+    from . import autosave
+    visual=cloud_sessions.visual_state(bpy.context.scene)
+    if visual and view and not SIMPLE and not visual.get('question'):
+        from bpy_extras.view3d_utils import location_3d_to_region_2d
+        from mathutils import Vector
+        region=next((r for r in view.regions if r.type=='WINDOW'),None)
+        obj=bpy.context.scene.objects.get(visual.get('object') or '')
+        point=visual.get('point') or (list(obj.matrix_world.translation) if obj else None)
+        if point is not None and region:
+            projected=location_3d_to_region_2d(region,view.spaces.active.region_3d,Vector(point))
+            if projected is not None and 0<=projected.x<=region.width and 0<=projected.y<=region.height:
+                visual={**visual,'screen':{'x':(region.x+projected.x)/ratio,'y':state['height']-(region.y+projected.y)/ratio}}
     conversations=[(text.get('fabric_id'),text.name) for text in bpy.data.texts if text.name.startswith('.fabric:')]
-    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':cloud_sessions.visual_state(bpy.context.scene),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,'conversations':conversations,
+    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':visual,'autosave':autosave.status(),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,'conversations':conversations,
            'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
     serialized=json.dumps(value,ensure_ascii=False)
     if force or serialized!=LAST_LAYOUT:
@@ -196,6 +208,11 @@ def deliver(identity,result=None,error=None):
 def meta(request):
     module=ui()
     command,args=request['command'],request.get('args') or {}
+    if command=='workspace_close_ready':
+        from . import autosave
+        autosave.close_ready(args.get('error'))
+        deliver(request['id'],{})
+        return True
     if command=='export_scene':
         from .file_export import begin
         begin(request)
@@ -265,7 +282,11 @@ def meta(request):
         return True
     if command=='workspace_conversation':
         from . import view_host
-        view_host.activate_conversation(args)
+        if args.get('existingOnly') and not any(scene.get('fabric_simple_id')==args.get('sceneId') for scene in bpy.data.scenes):
+            deliver(request['id'],{'missing':True});return True
+        view_host.HANDOFF_SELECTION=args.get('selectionToken')
+        try:view_host.activate_conversation(args)
+        finally:view_host.HANDOFF_SELECTION=None
         deliver(request['id'],{})
         return True
     if command=='workspace_view':
@@ -350,10 +371,6 @@ def pump():
     except ValueError:pass  # An incomplete Preferences edit must not disable the UI bridge.
     cloud_sessions.pump()
     update_thread_states()
-    visual=cloud_sessions.visual_state(bpy.context.scene)
-    if visual and not visual.get('question'):
-        for area in bpy.context.screen.areas:
-            if area.type == 'VIEW_3D':area.tag_redraw()
     for _ in range(20):
         raw=library().GHOST_FabricNextWebRequest()
         if not raw:break

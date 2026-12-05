@@ -623,15 +623,22 @@
 
   function unloadConversationScene(target){
     if(target.busy||!target.sceneLoaded)return;
+    nativeHistoryLoads.delete(target);
     Object.assign(target,{asset:null,regionSelection:null,undo:[],redo:[],offline:[],renders:new Map(),sceneLoaded:false});
   }
 
+  const conversationNavigation=FabricConversationNavigation.create();
+  const nativeHistoryLoads=new WeakMap();
+  function ensureNativeHistory(target){
+    if(!nativeHistoryLoads.has(target))nativeHistoryLoads.set(target,FabricWorkspace.loadHistory(target).then(history=>{
+      if(chat()!==target){FabricWorkspace.deferHistory(target);nativeHistoryLoads.delete(target);return;}
+      if(history&&chats.includes(target)){Object.assign(target,history);renderChat()}
+    }).catch(error=>console.warn('Could not load conversation history',error)));
+    return nativeHistoryLoads.get(target);
+  }
   function openConversation(target, focusInput=false, {fromNative=false}={}){
     if(!chats.includes(target))return;
     const previous=chat();
-    if(window.__fabricEmbedded&&!fromNative&&previous!==target&&previous?.busy){
-      previous.status='Stop the active request before switching conversations.';renderChat();return;
-    }
     if(!fromNative&&previous===target&&target.sceneLoaded&&page==='scene'&&transcriptRows.target===target){
       if(focusInput)input.focus();
       return;
@@ -656,6 +663,7 @@
         else previous.asset=null;
       }
     }
+    if(window.__fabricEmbedded&&!nativeHistoryLoads.has(target))FabricWorkspace.deferHistory(target);
     sceneLoading.focus(target);
     showPage('scene');
     if(startup.interactive)setTimeout(heartbeat,0);
@@ -663,14 +671,31 @@
     if(focusInput)input.focus();
     void ensureDetail(target);
     void recoverRuntimeImages(target);
-    void loadConversationScene(target).then(async()=>{
-      if(window.__fabricEmbedded&&!fromNative&&target===chat()){
-        const asset=exportAsset(target);
-        await invoke('workspace_conversation',{sceneId:target.sceneId,title:target.title,draft:target.draft,
-          messages:target.messages.map(([role,text,time])=>({role:role==='You'?'You':'Fabric',text:String(text??''),time:time/1000})),
-          native:asset?.native??null,glb:asset?.glb??null});
-      }
-    }).catch(error=>sceneOpenFailed(target,error));
+    if(window.__fabricEmbedded){
+      const request=fromNative?null:conversationNavigation.begin(target.sceneId);
+      const activate=async()=>{
+        if(previous!==target&&previous&&!fromNative)await moveQueue.settle(previous);
+        if(request&&!conversationNavigation.current(request))return;
+        if(request){
+          const result=await invoke('workspace_conversation',{sceneId:target.sceneId,title:target.title,selectionToken:request.token,existingOnly:true});
+          if(!conversationNavigation.current(request))return;
+          if(result?.missing){
+            await loadConversationScene(target);await ensureDetail(target);
+            if(!conversationNavigation.current(request))return;
+            const asset=exportAsset(target);
+            await invoke('workspace_conversation',{sceneId:target.sceneId,title:target.title,selectionToken:request.token,
+              messages:target.messages.map(([role,text,time])=>({role:role==='You'?'You':'Fabric',text:String(text??''),time:time/1000})),
+              native:asset?.native??null,glb:asset?.glb??null});
+          }
+        }
+        if(chat()!==target)return;
+        target.sceneLoaded=true;
+        if(request||!target.asset?.glb)target.nativeRevision=null;
+        nativeSync.wake();
+        setTimeout(()=>{if(chat()===target)void ensureNativeHistory(target)},200);
+      };
+      void activate().catch(error=>sceneOpenFailed(target,error));
+    }else void loadConversationScene(target).catch(error=>sceneOpenFailed(target,error));
   }
 
   async function saveAndUnloadInactive(target){
@@ -1397,6 +1422,8 @@
   const reviewFull=find('[data-review-full]');
   const reviewPrev=find('[data-review-prev]');
   const reviewNext=find('[data-review-next]');
+  const reviewGallery=FabricReviewGallery.attach(reviewPhotos,reviewDialog,document);
+  window.__fabricNativeInteraction=()=>reviewGallery.collapse();
   let displayedViews, reviewPanelJob;
   let openImages=[], openImageIndex=0;
 
@@ -4247,6 +4274,12 @@
 
   function syncViewport(){
     const target=chat();
+    if(window.__fabricEmbedded&&root.dataset.hostView==='blender'){
+      cancelBox();stopLive();loadVideo(null);
+      if(rigEditor.asset||rigEditor.target||rigEditor.model||rigEditor.loading||rigEditor.busy)rigEditor.unload();
+      rigLayer.hidden=true;canvas.hidden=true;find('.viewport-surface').hidden=true;
+      syncExportButton(target);syncActivity(target);return;
+    }
     renderObjects();
     syncEditTools();
     syncExportButton(target);
@@ -9084,6 +9117,7 @@
     try{
       const result=await invoke('workspace_view_result');
       if(!result||result.nonce===nativeViewNonce)return;
+      if(!conversationNavigation.accepts(result)){nativeViewNonce=result.nonce;return;}
       let target=chats.find(item=>item.sceneId===result.sceneId);
       const created=!target;
       if(!target){target=newChat();target.sceneId=result.sceneId;chats.push(target)}
@@ -9098,15 +9132,19 @@
       // Hydrate saved turns before merging native text. Otherwise the detail
       // loader appends its saved transcript to the freshly merged native turns.
       await ensureDetail(target);
+      if(!conversationNavigation.accepts(result))return;
+      if(!result.selectionToken)conversationNavigation.nativeChanged();
       const count=result.originalMessageCount??0;
       FabricWorkspace.mergeNativeMessages(target,result.messages??[],count);
       target.title=result.title||target.title;
       target.status=result.status??'';
       if(!window.__fabricEmbedded||created)target.draft=result.draft??target.draft;
-      target.asset=result.asset?centerAsset(result.asset):null;
+      if(!result.metadataOnly)target.asset=result.asset?centerAsset(result.asset):null;
+      if(result.revision)target.nativeRevision=result.revision;
       showMaterialBake(result.asset?.materialBake);
       target.sceneLoaded=true;
-      openConversation(target,false,{fromNative:true});
+      if(chat()!==target||!result.metadataOnly)openConversation(target,false,{fromNative:true});
+      else renderChat();
       await saveWorkspace(true);
       nativeViewNonce=result.nonce;
     }catch(error){console.warn('Native view handoff failed',error)}
@@ -9124,7 +9162,11 @@
         const changes=await invoke('workspace_conversation_changes');
         let renamed=false;
         for(const item of changes.titles??[]){
-          const target=chats.find(chat=>chat.sceneId===item.sceneId);
+          let target=chats.find(chat=>chat.sceneId===item.sceneId);
+          if(!target&&!changes.deleted.includes(item.sceneId)){
+            target=Object.assign(newChat(),{sceneId:item.sceneId,title:item.title,sceneLoaded:false,detailLoaded:false});
+            chats.push(target);renamed=true;
+          }
           if(target&&target.title!==item.title){target.title=item.title;target.customTitle=true;renamed=true;}
         }
         if(renamed){renderChat();await saveWorkspace(true);}
@@ -9132,7 +9174,8 @@
         if(root.dataset.hostView==='simple'&&shown&&!shown.busy&&moveQueue.idle(shown)&&!vertexSaving(shown)&&!committingDeletions.has(shown)&&!shown.deletedObjects?.length){
           const scene=await invoke('workspace_native_scene',{sceneId:shown.sceneId,revision:shown.nativeRevision??null});
           if(scene)showMaterialBake(scene.materialBake);
-          if(scene&&Object.hasOwn(scene,'asset')){
+          if(scene&&chat()===shown&&Object.hasOwn(scene,'asset')){
+            shown.sceneLoaded=true;
             shown.asset=scene.asset?centerAsset(scene.asset):null;
             shown.nativeRevision=scene.revision;
             pruneSelection(shown);syncViewport();renderChat();
@@ -9210,7 +9253,7 @@
   window.__fabricConversationsChanged=()=>nativeSync.wake();
   document.addEventListener('visibilitychange',()=>nativeSync.wake());
   window.addEventListener('focus',()=>nativeSync.wake());
-  window.__fabricModeChanged=simple=>{if(!simple)showPage('scene');else showMaterialBake(chat()?.asset?.materialBake);nativeSync.wake()};
+  window.__fabricModeChanged=simple=>{reviewGallery.collapse();if(!simple)showPage('scene');else{showMaterialBake(chat()?.asset?.materialBake);syncViewport()}nativeSync.wake()};
   const viewButtons=[...all('[data-workspace-view]')];
   viewButtons.forEach(button=>button.onclick=async()=>{
     if(button.getAttribute('aria-pressed')==='true')return;
@@ -9233,6 +9276,20 @@
       renderChat();
     }finally{viewButtons.forEach(item=>item.disabled=false)}
   });
+
+  window.__fabricCloseFailed=error=>{window.__fabricClosing=false;find('.shell').inert=false;chat().status='Could not save before closing · '+error;renderChat()};
+  window.__fabricPrepareClose=async()=>{
+    window.__fabricClosing=true;find('.shell').inert=true;
+    try{
+      for(const target of chats){if(!await moveQueue.settle(target))throw new Error('Finish the active edit before closing.');await finishDeletions(target)}
+      clearTimeout(workspaceTimer);
+      await writeWorkspace();
+      await invoke('workspace_close_ready');
+    }catch(error){
+      await invoke('workspace_close_ready',{error:String(error)});
+      window.__fabricCloseFailed(String(error));
+    }
+  };
 
   all('[data-window]').forEach(button=>button.onclick=async()=>{
     const action=button.dataset.window;

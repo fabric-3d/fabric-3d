@@ -5,10 +5,14 @@
 window.FabricLayout = (() => {
   const root = document.getElementById('fabric-review');
   const KEY = 'fabric-layout';
-  const LIMITS = {sidebar: [200, 420, 264], chat: [320, 760, 520]};
+  const LIMITS = {sidebar: [200, 420, 264], chat: [300, 760, 400]};
   const narrow = window.matchMedia('(max-width: 1100px)');
   let state = {sidebar: LIMITS.sidebar[2], chat: LIMITS.chat[2], sidebarCollapsed: false, chatCollapsed: false, narrowSidebar: false};
-  try { state = {...state, ...JSON.parse(localStorage.getItem(KEY) || '{}')}; } catch {}
+  try {
+    const stored=JSON.parse(localStorage.getItem(KEY)||'{}');
+    if(!stored.version&&stored.chat===520)stored.chat=400;
+    state={...state,...stored,version:2};
+  } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
   const clamp = (panel, value) => Math.min(LIMITS[panel][1], Math.max(LIMITS[panel][0], Math.round(Number(value) || LIMITS[panel][2])));
 

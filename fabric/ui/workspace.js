@@ -1131,6 +1131,16 @@ const FabricWorkspace = (() => {
     return scene;
   }
 
+  async function loadHistory(chat){
+    keepHistory.add(chat);
+    try{
+      const history=await readFile(chat.sceneId,'history');
+      if(history===undefined&&chat.sceneFiles?.history)throw new Error('Saved undo history is missing');
+      keepHistory.delete(chat);
+      return history??null;
+    }catch(error){throw error}
+  }
+
   async function loadRenders(id) {
     try {
       return ((await readFile(id, 'history')) ?? (await readFile(id, 'legacy')) ?? (await legacyScene(id)))?.renders;
@@ -1294,6 +1304,8 @@ const FabricWorkspace = (() => {
     rereadPicture,
     detailFields,
     loadScene,
+    loadHistory,
+    deferHistory:chat=>keepHistory.add(chat),
     loadRenders,
     save,
     forget,

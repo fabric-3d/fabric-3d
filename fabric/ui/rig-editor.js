@@ -78,7 +78,7 @@
       this.THREE = THREE;
       this.loader = this.glbLoader(GLTFLoader);
       this.renderer = new THREE.WebGLRenderer({canvas:this.canvas, antialias:true, alpha:true});
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.__fabricEmbedded?1.5:2));
       this.renderer.setClearColor(0, 0);
       this.toonGradient = new THREE.DataTexture(new Uint8Array([28,115,230]),3,1,THREE.RedFormat);
       this.toonGradient.minFilter = this.toonGradient.magFilter = THREE.NearestFilter;
@@ -100,7 +100,7 @@
       this.fillLight = new THREE.HemisphereLight(0xf0f5ff, 0xa0a0a0);
       this.keyLight = new THREE.DirectionalLight();
       this.keyLight.castShadow = true;
-      this.keyLight.shadow.mapSize.set(2048,2048);
+      this.keyLight.shadow.mapSize.set(window.__fabricEmbedded?1024:2048,window.__fabricEmbedded?1024:2048);
       this.keyLight.shadow.bias = -.0004;
       this.keyLight.shadow.radius = 6;
       this.world.add(this.fillLight,this.keyLight,this.keyLight.target);
@@ -1212,6 +1212,26 @@
     }
 
     // Textures by image hash, so an update can name an image the viewport already holds instead of sending it.
+    previewTexture(texture) {
+      const image=texture?.image;
+      if(!window.__fabricEmbedded||!image||texture.isDataTexture||texture.isCompressedTexture||Math.max(image.width||0,image.height||0)<=2048)return texture;
+      try{
+        this.previewImages??=new WeakMap();
+        let canvas=this.previewImages.get(image);
+        if(!canvas){
+          canvas=document.createElement('canvas');
+          const scale=2048/Math.max(image.width,image.height);
+          canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+          const context=canvas.getContext('2d');if(!context)return texture;
+          context.drawImage(image,0,0,canvas.width,canvas.height);
+          this.previewImages.set(image,canvas);
+        }
+        // A display-only Source preserves the full image in the native scene/export.
+        texture.source=new this.THREE.Source(canvas);texture.needsUpdate=true;
+      }catch{} // Unsupported image types retain their original texture.
+      return texture;
+    }
+
     imagePlugin(parser) {
       const table = this.parseImages, editor = this;
       return {
@@ -1233,6 +1253,7 @@
           const load = extension ? parser.plugins[extension].loadTexture(index) : parser.loadTexture(index);
           return Promise.resolve(load).then(texture => {
             if (texture) {
+              editor.previewTexture(texture);
               texture.userData.fabricImageIndex = source;
               if (hash && !image.extras?.fabric_cached) {
                 texture.userData.fabricImage = hash;
@@ -1396,10 +1417,9 @@
       this.ground.position.set(0,-.001,0);
       for (const lines of this.grid.children) lines.geometry.dispose();
       this.grid.clear();
-      const step = .5;
-      const size = 20;
-      // Minor lines every half step; the major grid draws over them for a darker line every step.
-      for (const divisions of [Math.round(size/(step/2)),Math.round(size/step)]) {
+      const step = 1;
+      const size = 8;
+      for (const divisions of [Math.round(size/step)]) {
         const helper = new THREE.GridHelper(size,divisions);
         helper.material.dispose();
         helper.material = this.gridMaterial;
@@ -1501,6 +1521,7 @@
       this.dispose();
       for (const texture of this.textureCache.values()) texture.dispose();
       this.textureCache.clear();
+      this.previewImages=new WeakMap();
       this.renderer?.renderLists.dispose();
     }
 

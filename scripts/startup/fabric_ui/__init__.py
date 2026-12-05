@@ -62,6 +62,8 @@ WORKSPACE_PENDING = None
 LAST_THEME = None
 INITIALIZED = False
 AUTOSAVE_AT = 0
+RECOVERY_PENDING = False
+RECOVERY_CHECKED = False
 GENERATION_PREVIEW = None
 GENERATION_JOBS = set()
 AGENT_REGISTRY = {'agents': []}
@@ -104,7 +106,8 @@ def persist():
     pending.write_text(json.dumps(payload, ensure_ascii=False))
     os.chmod(pending, 0o600)
     pending.replace(target)
-    AUTOSAVE_AT = time.monotonic() + 3
+    from . import autosave
+    autosave.mark_scene(bpy.context.scene)
 
 
 def redraw():
@@ -483,11 +486,14 @@ def pump():
         wk_bridge.pump()
         ensure_chat_workspace()
         sync_sidebar_width()
-        if AUTOSAVE_AT and time.monotonic() > AUTOSAVE_AT and not bpy.app.background:
+        from . import autosave
+        if AUTOSAVE_AT:
             AUTOSAVE_AT = 0
-            with bpy.context.temp_override(**view_context()):
-                bpy.ops.wm.save_as_mainfile(filepath=str(STORE / 'workspace.blend'),
-                                           copy=True, check_existing=False, compress=True)
+            autosave.mark_scene(bpy.context.scene)
+        if not bpy.app.background and not autosave.close_tick():
+            autosave.tick()
+            from . import scene_cache
+            scene_cache.tick()
     except Exception:
         traceback.print_exc()
     return 0.12
@@ -505,6 +511,16 @@ def activity_text_get(_self):
 
 def activity_text_set(_self, _value):
     pass  # Selection is editable natively; the work log remains owned by cloud events.
+
+
+class FABRIC_OT_close(Operator):
+    bl_idname = 'fabric.close'
+    bl_label = 'Close Fabric3D'
+
+    def execute(self, context):
+        from . import autosave
+        autosave.begin_close()
+        return {'FINISHED'}
 
 
 class FABRIC_OT_copy_activity(Operator):
@@ -531,6 +547,7 @@ class FabricSettings(PropertyGroup):
     show_properties_tabs: BoolProperty(name='Show Properties controls', default=False)
     embedded_renderer: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     right_panel_width: FloatProperty(default=0, min=0, max=2000)
+    panel_defaults_version: IntProperty(default=0)
     view_mode: EnumProperty(name='View', items=[('BLENDER', 'Blender', ''), ('SIMPLE', 'Simple', '')], default='BLENDER')
     paper_palette: EnumProperty(name='Paper color', items=paper_palette_items, default=0, update=paper_palette_changed)
     simple_shading: StringProperty(default='STUDIO')
@@ -696,6 +713,9 @@ class FABRIC_OT_conversation_open(Operator):
         scene = text.get('fabric_scene')
         if isinstance(scene, str):
             scene = bpy.data.scenes.get(scene)
+        if scene is not None:
+            from . import scene_cache
+            scene = scene_cache.ensure(scene)
         if scene is None:
             scene = bpy.data.scenes.new(value.get('scene') or 'Scene')
             text['fabric_scene'] = scene
@@ -1194,7 +1214,7 @@ class FABRIC_OT_theme_toggle(Operator):
 def save_preferences():
     STORE.mkdir(parents=True, exist_ok=True)
     cfg = settings()
-    values = {key: getattr(cfg, key) for key in ('dark', 'dev_mode', 'coding_agent', 'model', 'effort', 'reference_policy', 'thoughts_open', 'view_mode', 'simple_viewer', 'paper_palette', 'right_panel_width', 'cloud_url')}
+    values = {key: getattr(cfg, key) for key in ('dark', 'dev_mode', 'coding_agent', 'model', 'effort', 'reference_policy', 'thoughts_open', 'view_mode', 'simple_viewer', 'paper_palette', 'right_panel_width', 'panel_defaults_version', 'cloud_url')}
     path = STORE / 'preferences.json'
     path.write_text(json.dumps(values))
     os.chmod(path, 0o600)
@@ -1389,15 +1409,19 @@ def sync_sidebar_width():
     ratio = state['pixel_scale']
     cfg = settings()
     identity = window.screen.as_pointer()
+    content = next((region for region in props.regions if region.type == 'WINDOW'), None)
+    border = props.width - content.width if content and content.width > 0 else 4 * ratio
     width = props.width / ratio
     if identity != SIDEBAR_SCREEN:
         SIDEBAR_SCREEN = identity
         SIDEBAR_SETTLE = 4
         SIDEBAR_CANDIDATE = None
+        if cfg.panel_defaults_version < 2:
+            if cfg.right_panel_width <= 0 or abs(cfg.right_panel_width-350)<12:cfg.right_panel_width=440+border/ratio
+            cfg.panel_defaults_version=2
+            save_preferences()
         if cfg.right_panel_width > 0:
-            content = next((region for region in props.regions if region.type == 'WINDOW'), None)
-            border = props.width - content.width if content and content.width > 0 else 4 * ratio
-            desired = max(100, round(cfg.right_panel_width * ratio - border))
+            desired = max(100, round(cfg.right_panel_width * ratio))
             with bpy.context.temp_override(window=window, area=props):
                 bpy.ops.buttons.fabric_width(width=desired)
         return
@@ -1422,6 +1446,12 @@ def ensure_chat_workspace(force=False):
     if key == WORKSPACE and not force and WORKSPACE_PENDING is None:
         return
     screen = window.screen
+    if not screen.get('fabric_grid_defaults_v1'):
+        for area in screen.areas:
+            if area.type=='VIEW_3D':
+                area.spaces.active.overlay.show_floor=False
+                area.spaces.active.overlay.show_ortho_grid=False
+        screen['fabric_grid_defaults_v1']=True
     screen.show_statusbar = False
     if window.workspace.name == 'Layout' and not simple_view(screen) and not screen.get('fabric_native_layout_v1'):
         # One clean replacement, not an incremental split/resize repair. The
@@ -1606,6 +1636,14 @@ def invalidate_face_stats(_scene, graph):
         FACE_STATS_EPOCH += 1
 
 
+@persistent
+def autosave_changed(scene,graph):
+    from . import autosave
+    if any(update.is_updated_geometry or update.is_updated_transform or update.is_updated_shading or
+           isinstance(update.id,(bpy.types.Material,bpy.types.Image,bpy.types.NodeTree,bpy.types.Action,bpy.types.Collection,bpy.types.Scene))
+           for update in graph.updates):autosave.mark_scene(scene)
+
+
 def native_mesh_face_counts(mesh):
     import ctypes, sys
     if sys.platform=='darwin':
@@ -1682,6 +1720,8 @@ def agent_pointer_vertices(x, y, scale):
 def draw_viewport():
     if bpy.context.area.type != 'VIEW_3D':
         return
+    from . import wk_bridge
+    if settings().embedded_renderer and wk_bridge.READY:return
     if not settings().embedded_renderer:
         draw_face_count(bpy.context)
     import blf
@@ -1782,10 +1822,15 @@ def publish_loaded_document():
 @persistent
 def load_post(_):
     FACE_STATS_CACHE.clear()
+    from . import autosave
+    if not autosave.RESTORING:autosave.reset()
     from . import view_host
     view_host.KNOWN_CONVERSATIONS = None
     view_host.MESH_DIGESTS.clear()
     view_host.MESH_EPOCHS.clear()
+    view_host.SURFACE_CACHE.clear()
+    from . import scene_cache
+    scene_cache.reset()
     view_host.BAKE_KEYS.clear()
     from . import material_bake
     material_bake.shutdown()
@@ -1813,13 +1858,20 @@ def load_post(_):
 
 
 def initialize():
-    global INITIALIZED
+    global INITIALIZED,RECOVERY_PENDING,RECOVERY_CHECKED
     if not bpy.context.window:
         return 0.3
-    if not bpy.data.filepath and (STORE / 'workspace.blend').is_file():
-        bpy.ops.wm.open_mainfile(filepath=str(STORE / 'workspace.blend'), load_ui=False)
+    from . import autosave
+    if not RECOVERY_CHECKED and not bpy.data.filepath:
+        base=autosave.startup_base()
+        RECOVERY_PENDING=True
+        if base:
+            bpy.ops.wm.open_mainfile(filepath=str(base), load_ui=False)
+            return .3
+    if not RECOVERY_CHECKED:
+        if RECOVERY_PENDING:autosave.recover()
+        RECOVERY_CHECKED=True
         # Loading replaces the window/context; resume on the next UI tick.
-        return .3
     path = STORE / 'preferences.json'
     if path.exists():
         try:
@@ -1829,6 +1881,7 @@ def initialize():
         except (ValueError, TypeError):
             traceback.print_exc()
     bpy.context.preferences.filepaths.use_load_ui = False
+    if bpy.context.preferences.edit.undo_memory_limit==0:bpy.context.preferences.edit.undo_memory_limit=512
     apply_theme(settings().dark)
     # Existing files retain their native areas. Only fresh startup layout is
     # adjusted, using the real area edges and standard native resize behavior.
@@ -1937,7 +1990,7 @@ from .simple import SIMPLE_CLASSES
 CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config, FABRIC_HT_titlebar,
            FABRIC_OT_workspace_open, FABRIC_MT_workspaces, FABRIC_PT_scene_controls,
            FABRIC_PT_view_controls, FABRIC_PT_layer_search, FABRIC_OT_sculpt, FABRIC_MT_view_tools,
-           FabricSettings, FABRIC_OT_mention, FABRIC_OT_send, FABRIC_OT_choose_answer, FABRIC_OT_reply, FABRIC_OT_stop,
+           FabricSettings, FABRIC_OT_close, FABRIC_OT_mention, FABRIC_OT_send, FABRIC_OT_choose_answer, FABRIC_OT_reply, FABRIC_OT_stop,
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
            FABRIC_OT_attach, FABRIC_OT_reference_open, FABRIC_PT_transcript, FABRIC_HT_composer,
@@ -1966,14 +2019,23 @@ def register():
         PREVIEWS.load('original-' + path.stem, str(path), 'IMAGE')
     bpy.types.OUTLINER_HT_header.append(draw_outliner_actions)
     bpy.types.TOPBAR_MT_window.append(draw_window_actions)
+    from . import scene_cache
+    bpy.app.handlers.save_pre.append(scene_cache.before_save)
+    bpy.app.handlers.depsgraph_update_post.append(scene_cache.reserve_names)
     bpy.app.handlers.load_post.append(load_post)
     bpy.app.handlers.depsgraph_update_post.append(invalidate_face_stats)
+    bpy.app.handlers.depsgraph_update_post.append(autosave_changed)
     if not bpy.app.background:
         DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(draw_viewport, (), 'WINDOW', 'POST_PIXEL')
         bpy.app.timers.register(initialize, first_interval=.3, persistent=True)
 
 
 def unregister():
+    from . import autosave
+    autosave.shutdown()
+    from . import scene_cache
+    if scene_cache.before_save in bpy.app.handlers.save_pre:bpy.app.handlers.save_pre.remove(scene_cache.before_save)
+    if scene_cache.reserve_names in bpy.app.handlers.depsgraph_update_post:bpy.app.handlers.depsgraph_update_post.remove(scene_cache.reserve_names)
     bpy.types.TOPBAR_MT_window.remove(draw_window_actions)
     from . import wk_bridge
     wk_bridge.shutdown()
@@ -1993,6 +2055,8 @@ def unregister():
         bpy.app.handlers.load_post.remove(load_post)
     if invalidate_face_stats in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(invalidate_face_stats)
+    if autosave_changed in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(autosave_changed)
     bpy.types.OUTLINER_HT_header.remove(draw_outliner_actions)
     if PREVIEWS:
         bpy.utils.previews.remove(PREVIEWS)

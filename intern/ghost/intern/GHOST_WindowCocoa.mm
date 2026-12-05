@@ -1381,6 +1381,30 @@ extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans
 static std::deque<std::string> fabric_web_requests;
 static BlenderWindow *fabric_web_window = nil;
 
+extern "C" bool GHOST_FabricWebOwnsPointer(void *handle)
+{
+  auto *ghost = static_cast<GHOST_WindowCocoa *>(handle);
+  BlenderWindow *window = ghost ? ghost->getViewWindow() : nil;
+  if (!window || window != fabric_web_window || !window->fabricWebView_) return false;
+  FabricEmbeddedWebView *web = (FabricEmbeddedWebView *)window->fabricWebView_;
+  NSPoint local = [web convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+  NSPoint css = NSMakePoint(local.x, web.isFlipped ? local.y : web.bounds.size.height-local.y);
+  if (window->fabricSimple_) return true;
+  for (const NSRect &rect : window->fabricNativePopups_)
+    if (NSPointInRect(css, rect)) return false;
+  for (const NSRect &rect : web->fabricRegions_)
+    if (NSPointInRect(css, rect)) return true;
+  return false;
+}
+
+extern "C" void GHOST_FabricNativeInteraction(void *handle)
+{
+  BlenderWindow *window = (BlenderWindow *)handle;
+  if (!window || window != fabric_web_window || !window->fabricWebView_) return;
+  [window->fabricWebView_ evaluateJavaScript:@"window.__fabricNativeInteraction && window.__fabricNativeInteraction()"
+                        completionHandler:nil];
+}
+
 static void fabric_web_frame()
 {
   BlenderWindow *window = fabric_web_window;

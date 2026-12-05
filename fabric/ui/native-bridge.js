@@ -24,6 +24,7 @@
  });
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
+  if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
   if(message.channel){
    channels.get(message.channel)?.onmessage?.(message.event);
    if(message.event?.kind==='cloud_questions_closed')channels.delete(message.channel);
@@ -124,6 +125,19 @@
    conversationNonce=layout.conversationNonce;window.__fabricConversationChanged?.();
   }
   const root=document.getElementById('fabric-review');if(!root)return;
+  let cursor=root.querySelector('[data-native-agent-cursor]');
+  const visual=layout.agentCursor;
+  if(visual?.screen&&root.dataset.hostView==='blender'&&visual.active&&!visual.question){
+   if(!cursor){cursor=document.createElement('div');cursor.dataset.nativeAgentCursor='';cursor.className='native-agent-cursor';cursor.textContent='Fabric';root.append(cursor)}
+   cursor.hidden=false;cursor.style.left=visual.screen.x+'px';cursor.style.top=visual.screen.y+'px';
+  }else if(cursor)cursor.hidden=true;
+  const saved=root.querySelector('[data-autosave-status]');
+  if(saved&&layout.autosave){
+   const state=layout.autosave;
+   if(state.error&&window.__fabricClosing)window.__fabricCloseFailed?.(state.error);
+   saved.textContent=state.state==='saving'?'Saving…':state.state==='error'?'Save failed · retrying':state.state==='pending'?'Unsaved changes':state.saved_at?'Saved '+new Date(state.saved_at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Autosave on';
+   saved.title=state.error||'Scene recovery checkpoints';saved.dataset.state=state.state;
+  }
   root.dataset.nativeChat=layout.chat?'visible':'hidden';
   root.dataset.nativeActivity=layout.activity?'visible':'hidden';
   for(const [name,value] of Object.entries(layout.activity??{}))root.style.setProperty('--native-activity-'+name,value+'px');

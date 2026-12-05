@@ -7735,7 +7735,7 @@ static wmOperatorStatus fabric_blender_layout_exec(bContext *C, wmOperator *op)
   }
 
   const float width = BLI_rcti_size_x(&rect);
-  const float column_width = std::clamp(350 * UI_SCALE_FAC, width * .2f, width * .4f);
+  const float column_width = std::clamp(470 * UI_SCALE_FAC, width * .2f, width * .48f);
   ScrArea *properties = area_split(win, screen, view, SCREEN_AXIS_V,
                                    1.0f - column_width / width);
   if (!properties) {

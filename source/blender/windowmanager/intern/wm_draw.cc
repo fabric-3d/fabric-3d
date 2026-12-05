@@ -1318,6 +1318,7 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view, const 
 
 #ifdef __APPLE__
 extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count);
+extern "C" bool GHOST_FabricWebOwnsPointer(void *handle);
 extern "C" void GHOST_FabricNativeChatLayout(void *handle, const float *rect, const float *activity);
 #endif
 
@@ -1349,6 +1350,8 @@ static void wm_draw_window(bContext *C, wmWindow *win)
 #ifdef __APPLE__
   Vector<float> popup_rects;
   for (ARegion &region : screen->regionbase) {
+    if (screen->tool_tip && screen->tool_tip->region == &region &&
+        GHOST_FabricWebOwnsPointer(win->runtime->ghostwin)) continue;
     if (region.runtime->visible) {
       rcti content = region.winrct;
       ui::popup_region_content_bounds(&region, &content);

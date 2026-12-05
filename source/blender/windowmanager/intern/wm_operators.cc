@@ -2555,12 +2555,7 @@ static wmOperatorStatus wm_exit_blender_invoke(bContext *C,
                                                wmOperator * /*op*/,
                                                const wmEvent * /*event*/)
 {
-  if (U.uiflag & USER_SAVE_PROMPT) {
-    wm_quit_with_optional_confirmation_prompt(C, CTX_wm_window(C));
-  }
-  else {
-    wm_exit_schedule_delayed(C);
-  }
+  wm_quit_with_optional_confirmation_prompt(C, CTX_wm_window(C));
   return OPERATOR_FINISHED;
 }
 

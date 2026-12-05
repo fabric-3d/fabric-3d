@@ -9,8 +9,8 @@ function clock(){
 test('native sync rests when idle/hidden and wakes immediately for changes',async()=>{
  const timer=clock();let calls=0,simple=false,active=false,visible=true;
  const sync=start({clock:timer,run:async()=>{calls++},simple:()=>simple,active:()=>active,visible:()=>visible});
- await timer.fire();assert.equal(calls,1);assert.equal(timer.delay(),1200);
- simple=true;sync.wake();assert.equal(timer.delay(),0);await timer.fire();assert.equal(timer.delay(),300);
+ await timer.fire();assert.equal(calls,1);assert.equal(timer.delay(),1500);
+ simple=true;sync.wake();assert.equal(timer.delay(),0);await timer.fire();assert.equal(timer.delay(),1200);
  simple=false;active=true;await timer.fire();assert.equal(timer.delay(),400);
  visible=false;await timer.fire();assert.equal(calls,3);assert.equal(timer.delay(),5000);
  visible=true;sync.wake();await timer.fire();assert.equal(calls,4);
