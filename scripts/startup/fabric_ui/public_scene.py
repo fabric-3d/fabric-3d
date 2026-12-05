@@ -9,6 +9,23 @@ import math
 import bpy
 
 
+def native_mesh_summaries(objects):
+    """Names, native counts and bounds; full display geometry is requested on view switch."""
+    import fabric_ui
+    from mathutils import Vector
+    graph=bpy.context.evaluated_depsgraph_get();rows=[]
+    for obj in objects:
+        evaluated=obj.evaluated_get(graph);mesh=evaluated.data
+        faces,tri,quad=fabric_ui.native_mesh_face_counts(mesh)
+        triangles=max(0,len(mesh.loops)-2*faces)
+        rows.append({'name':obj.name,'vertices':[list(obj.matrix_world@Vector(corner)) for corner in evaluated.bound_box],
+                     'faces':[],'triangles':triangles,'evaluated_triangles':triangles,
+                     'counts':{'vertices':len(mesh.vertices),'edges':len(mesh.edges),'faces':faces,'triangles':triangles},
+                     'polygon_arities':{3:tri,4:quad},'topology':{'inline':False,'vertices':len(mesh.vertices),'faces':faces},
+                     'color':list(obj.color[:3]),'colors':[],'normals':None,'edge_masks':[]})
+    return rows
+
+
 def viewport_meshes(objects, triangle_budget=14000):
     rows=[]
     graph=bpy.context.evaluated_depsgraph_get()

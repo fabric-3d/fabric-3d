@@ -69,6 +69,7 @@ AGENT_ITEMS = []
 REGISTRY_LOADING = False
 REGISTRY_ERROR = ''
 FACE_STATS_CACHE = {}
+FACE_STATS_EPOCH = 0
 VIEW_SWITCH_PENDING = None
 NATIVE_SCOPE_DEPTH = 0
 TEMPORARY_EDITORS = []
@@ -1598,17 +1599,38 @@ class FABRIC_PT_thoughts(Panel):
         text.textbox(settings(), 'activity_text', initial_visible_lines=visible)
 
 
+@persistent
+def invalidate_face_stats(_scene, graph):
+    global FACE_STATS_EPOCH
+    if any(update.is_updated_geometry for update in graph.updates):
+        FACE_STATS_EPOCH += 1
+
+
+def native_mesh_face_counts(mesh):
+    import ctypes, sys
+    if sys.platform=='darwin':
+        from .wk_bridge import library
+        counts=(ctypes.c_int64*3)()
+        library().ED_fabric_mesh_face_counts(mesh.as_pointer(),counts)
+        return tuple(counts)
+    import numpy as np
+    arities=np.empty(len(mesh.polygons),dtype=np.int32)
+    mesh.polygons.foreach_get('loop_total',arities)
+    return len(arities),int(np.count_nonzero(arities==3)),int(np.count_nonzero(arities==4))
+
+
 def viewport_face_count(context):
     """Count native evaluated polygons, including visible mesh instances."""
     visible = {obj.as_pointer() for obj in context.visible_objects}
     selected = {obj.as_pointer() for obj in context.selected_objects
                 if obj.as_pointer() in visible and (obj.type == 'MESH' or obj.is_instancer)}
     key = (context.scene.as_pointer(), context.view_layer.as_pointer(),
-           tuple(sorted(visible)), tuple(sorted(selected)), context.mode)
-    now = time.monotonic()
-    if FACE_STATS_CACHE.get('key') == key and now - FACE_STATS_CACHE.get('time', 0) < .25:
+           tuple(sorted(visible)), tuple(sorted(selected)), context.mode,
+           context.scene.frame_current, FACE_STATS_EPOCH)
+    if FACE_STATS_CACHE.get('key') == key:
         return FACE_STATS_CACHE['value']
     faces = triangles = quads = 0
+    mesh_counts = {}
     for instance in context.evaluated_depsgraph_get().object_instances:
         obj = instance.object
         if obj.type != 'MESH' or not instance.show_self:
@@ -1627,15 +1649,12 @@ def viewport_face_count(context):
             triangles += sum(len(face.verts) == 3 for face in polygons)
             quads += sum(len(face.verts) == 4 for face in polygons)
         else:
-            import numpy as np
-            polygons = obj.data.polygons
-            faces += len(polygons)
-            arities = np.empty(len(polygons), dtype=np.int32)
-            polygons.foreach_get('loop_total', arities)
-            triangles += int(np.count_nonzero(arities == 3))
-            quads += int(np.count_nonzero(arities == 4))
+            mesh_key=obj.data.as_pointer()
+            if mesh_key not in mesh_counts:mesh_counts[mesh_key]=native_mesh_face_counts(obj.data)
+            count,tri,quad=mesh_counts[mesh_key]
+            faces+=count;triangles+=tri;quads+=quad
     value = ('Selected' if selected else 'Scene', faces)
-    FACE_STATS_CACHE.update(key=key, time=now, value=value, topology=(triangles, quads))
+    FACE_STATS_CACHE.update(key=key, value=value, topology=(triangles, quads))
     return value
 
 
@@ -1762,6 +1781,7 @@ def publish_loaded_document():
 
 @persistent
 def load_post(_):
+    FACE_STATS_CACHE.clear()
     from . import view_host
     view_host.KNOWN_CONVERSATIONS = None
     view_host.MESH_DIGESTS.clear()
@@ -1947,6 +1967,7 @@ def register():
     bpy.types.OUTLINER_HT_header.append(draw_outliner_actions)
     bpy.types.TOPBAR_MT_window.append(draw_window_actions)
     bpy.app.handlers.load_post.append(load_post)
+    bpy.app.handlers.depsgraph_update_post.append(invalidate_face_stats)
     if not bpy.app.background:
         DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(draw_viewport, (), 'WINDOW', 'POST_PIXEL')
         bpy.app.timers.register(initialize, first_interval=.3, persistent=True)
@@ -1970,6 +1991,8 @@ def unregister():
         bpy.app.timers.unregister(pump)
     if load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(load_post)
+    if invalidate_face_stats in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(invalidate_face_stats)
     bpy.types.OUTLINER_HT_header.remove(draw_outliner_actions)
     if PREVIEWS:
         bpy.utils.previews.remove(PREVIEWS)

@@ -224,7 +224,7 @@ class Job:
                             emit(self.channel, {'kind': 'focus', 'agent': self.visual['agent'], 'name': focus['object'],
                                                 'point': focus['point'], 'message': 'Working on'})
                         self.changed |= changed
-                        if changed:
+                        if changed and wk_preview_needed(self.scene):
                             from . import view_host
                             with native_tools.context(self.scene):
                                 preview = view_host.snapshot(preview=True)
@@ -414,6 +414,26 @@ def visual_state(scene):
     for job in JOBS.values():
         if job.scene == scene and job.visual.get('active') and not job.stopped.is_set():return dict(job.visual)
     return None
+
+
+def thread_states():
+    """All active threads, independent of the currently displayed scene."""
+    states={}
+    for job in JOBS.values():
+        identity=job.args.get('sceneId')
+        if not identity:continue
+        backend={'codex':'Codex','claude':'Claude','fabric_cloud':'Fabric Cloud'}.get(job.args.get('agentBackend'),'Fabric')
+        state=3 if job.stopped.is_set() else 2 if job.visual.get('question') else 1
+        detail=backend+(' is stopping' if state==3 else ' is waiting for your reply' if state==2 else ' is working')
+        states[identity]={'state':state,'detail':detail}
+    return states
+
+
+def wk_preview_needed(scene):
+    """Background threads and the native viewport do not need web preview geometry."""
+    import bpy
+    from . import wk_bridge
+    return wk_bridge.ui().settings().view_mode=='SIMPLE' and bpy.context.scene==scene
 
 
 def shutdown():

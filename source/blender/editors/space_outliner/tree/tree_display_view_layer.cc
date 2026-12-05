@@ -126,7 +126,11 @@ ListBaseT<TreeElement> TreeDisplayViewLayer::build_tree(const TreeSourceData &so
       for (TreeElement &child : entry->subtree) {
         child.parent = entry;
       }
-      TREESTORE(entry)->flag &= ~TSE_CLOSED;
+      /* Open on an explicit thread switch, not on every tree rebuild. */
+      if (space_outliner_.runtime->fabric_active_thread_uid != text.id.session_uid) {
+        TREESTORE(entry)->flag &= ~TSE_CLOSED;
+        space_outliner_.runtime->fabric_active_thread_uid = text.id.session_uid;
+      }
     }
   }
   if (conversations.is_empty()) {

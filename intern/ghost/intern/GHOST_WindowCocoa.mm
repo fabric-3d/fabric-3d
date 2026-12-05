@@ -22,6 +22,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <WebKit/WebKit.h>
+#import <ImageIO/ImageIO.h>
 
 /* --------------------------------------------------------------------
  * Blender window delegate object.
@@ -1349,6 +1350,22 @@ extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans
 }
 @end
 @implementation FabricEmbeddedWebView
+- (BOOL)performKeyEquivalent:(NSEvent *)event
+{
+  const NSEventModifierFlags modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  NSResponder *responder = self.window.firstResponder;
+  const BOOL focused = [responder isKindOfClass:[NSView class]] &&
+      [(NSView *)responder isDescendantOf:self];
+  if (focused && modifiers == NSEventModifierFlagCommand &&
+      [[event charactersIgnoringModifiers].lowercaseString isEqual:@"v"]) {
+    [self evaluateJavaScript:@"!!(window.__fabricPasteClipboard && window.__fabricPasteClipboard())"
+          completionHandler:^(id handled, NSError *error) {
+      if (error || ![handled boolValue]) [NSApp sendAction:@selector(paste:) to:nil from:self];
+    }];
+    return YES;
+  }
+  return [super performKeyEquivalent:event];
+}
 - (NSView *)hitTest:(NSPoint)point
 {
   NSPoint local = [self convertPoint:point fromView:self.superview];
@@ -1380,6 +1397,61 @@ static void fabric_web_frame()
   [window->fabricWebView_ evaluateJavaScript:script completionHandler:nil];
 }
 
+static NSDictionary *fabric_clipboard_image(NSData *data, NSString *name)
+{
+  if (!data.length || data.length > 50000000) return nil;
+  CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, nullptr);
+  if (!source) return nil;
+  NSDictionary *options = @{
+    (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+    (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+    (NSString *)kCGImageSourceThumbnailMaxPixelSize: @2048,
+    (NSString *)kCGImageSourceShouldCacheImmediately: @YES};
+  CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
+  CFRelease(source);
+  if (!image) return nil;
+  NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  NSData *encoded = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  NSString *mime = @"image/png", *extension = @"png";
+  if (encoded.length > 5000000) {
+    encoded = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG
+        properties:@{NSImageCompressionFactor: @0.85}];
+    mime = @"image/jpeg"; extension = @"jpg";
+  }
+  [bitmap release];
+  if (!encoded.length || encoded.length > 5000000) return nil;
+  NSString *base = name.length ? name.lastPathComponent.stringByDeletingPathExtension :
+      [@"Pasted image " stringByAppendingString:NSUUID.UUID.UUIDString];
+  return @{@"name": [base stringByAppendingPathExtension:extension], @"mime": mime,
+           @"data": [encoded base64EncodedStringWithOptions:0]};
+}
+
+static NSDictionary *fabric_clipboard_contents()
+{
+  NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
+  NSMutableArray *images = [NSMutableArray array];
+  NSString *type = [pasteboard availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
+  if (type) {
+    NSDictionary *image = fabric_clipboard_image([pasteboard dataForType:type], nil);
+    if (image) [images addObject:image];
+  }
+  else {
+    NSArray<NSURL *> *urls = [pasteboard readObjectsForClasses:@[[NSURL class]] options:@{
+        NSPasteboardURLReadingFileURLsOnlyKey: @YES,
+        NSPasteboardURLReadingContentsConformToTypesKey: @[@"public.image"]}];
+    for (NSURL *url in urls) {
+      if (images.count == 6) break;
+      NSNumber *size = nil;
+      [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+      if (!size || size.unsignedLongLongValue > 50000000) continue;
+      NSDictionary *image = fabric_clipboard_image([NSData dataWithContentsOfURL:url],url.lastPathComponent);
+      if (image) [images addObject:image];
+    }
+  }
+  return @{@"images": images, @"text": [pasteboard stringForType:NSPasteboardTypeString] ?: @""};
+}
+
 @interface FabricEmbeddedBridge : NSObject <WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate>
 @end
 @implementation FabricEmbeddedBridge
@@ -1409,6 +1481,14 @@ static void fabric_web_frame()
   if (![message.body isKindOfClass:[NSString class]]) return;
   NSData *data = [(NSString *)message.body dataUsingEncoding:NSUTF8StringEncoding];
   NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if ([request[@"command"] isEqual:@"fabric_clipboard_read"]) {
+    NSDictionary *reply = @{@"id": request[@"id"], @"result": fabric_clipboard_contents()};
+    NSData *encoded = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+    NSString *json = [[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
+    [message.webView evaluateJavaScript:[@"window.__fabricDeliver(" stringByAppendingFormat:@"%@)",json] completionHandler:nil];
+    [json release];
+    return;
+  }
   if ([request[@"command"] isEqual:@"fabric_ui_regions"]) {
     FabricEmbeddedWebView *web = (FabricEmbeddedWebView *)fabric_web_window->fabricWebView_;
     web->fabricRegions_.clear();

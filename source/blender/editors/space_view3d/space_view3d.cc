@@ -16,6 +16,7 @@
 #include "DNA_curve_types.h"
 #include "DNA_gpencil_legacy_types.h"
 #include "DNA_lightprobe_types.h"
+#include "DNA_mesh_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_view3d_types.h"
@@ -40,6 +41,7 @@
 #include "BKE_lib_id.hh"
 #include "BKE_lib_query.hh"
 #include "BKE_lib_remap.hh"
+#include "BKE_mesh.hh"
 #include "BKE_library.hh"
 #include "BKE_main.hh"
 #include "BKE_object.hh"
@@ -2011,6 +2013,21 @@ void ED_spacetype_view3d()
       MEM_new<MenuType>(__func__, ed::geometry::node_group_operator_assets_menu_unassigned()));
 
   BKE_spacetype_register(std::move(st));
+}
+
+/* Direct evaluated topology counts avoid per-polygon RNA pointer construction. */
+extern "C" void ED_fabric_mesh_face_counts(const void *mesh_pointer, int64_t *counts)
+{
+  const Mesh *mesh = static_cast<const Mesh *>(mesh_pointer);
+  counts[0] = counts[1] = counts[2] = 0;
+  if (!mesh) return;
+  const OffsetIndices faces = mesh->faces();
+  counts[0] = faces.size();
+  for (const int face : faces.index_range()) {
+    const int size = faces[face].size();
+    counts[1] += size == 3;
+    counts[2] += size == 4;
+  }
 }
 
 }  // namespace blender

@@ -1930,7 +1930,7 @@
   }
 
   function centerAsset(asset,preview=false){
-    if((!preview&&!asset.glb)||!asset.meshes?.length)return null;
+    if((!preview&&!asset.glb&&!(window.__fabricEmbedded&&asset.deferredDisplay&&asset.native))||!asset.meshes?.length)return null;
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
     for(const mesh of asset.meshes)for(const point of mesh.vertices)point.forEach((value,axis)=>{
       min[axis]=Math.min(min[axis],value);max[axis]=Math.max(max[axis],value);
@@ -6191,6 +6191,27 @@
     }
     return {location:[0,0,0],view:[0,1,0],up:[0,0,1]};
   }
+  let nativePastePending=false;
+  window.__fabricPasteClipboard=()=>{
+    if(!window.__fabricEmbedded||page!=='scene'||nameDialog.open||document.activeElement!==input)return false;
+    if(nativePastePending)return true;
+    const target=chat();
+    nativePastePending=true;
+    invoke('fabric_clipboard_read').then(async result=>{
+      if(target!==chat()||page!=='scene'||document.activeElement!==input)return;
+      if(result.images?.length){
+        const files=result.images.map(image=>new File([FabricRigGLB.decode(image.data)],image.name,{type:image.mime,lastModified:Date.now()}));
+        await receiveFiles(files,true);
+      }else if(result.text){
+        document.execCommand('insertText',false,result.text);
+      }
+    }).catch(error=>{if(target===chat()){target.status='Could not paste: '+String(error?.message??error);renderChat()}})
+      .finally(()=>{nativePastePending=false});
+    return true;
+  };
+  input.addEventListener('keydown',event=>{
+    if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='v'&&window.__fabricPasteClipboard())event.preventDefault();
+  });
   input.addEventListener('paste',event=>{
     if(page!=='scene'||nameDialog.open)return;
     const clipboard=event.clipboardData;
@@ -8118,6 +8139,7 @@
   if(window.__fabricEmbedded){exportForm.querySelector('.export-optimize').hidden=true;exportForm.querySelector('.export-topology').hidden=true;}
   function exportAsset(target){
     const visible=target.view==='main'?displayedAsset(target):target.asset;
+    if(window.__fabricEmbedded&&root.dataset.hostView==='blender'&&visible?.deferredDisplay&&visible.native)return visible;
     return maskDeleted(target,FabricLive.exportableAsset(visible,target.job?.checkpoint));
   }
 
@@ -9184,8 +9206,11 @@
     }catch(error){console.warn('Native activity update failed',error)}
     finally{nativeStatusPending=false}
   }
-  setInterval(syncNativeStatus,200);
-  window.__fabricModeChanged=simple=>{if(!simple)showPage('scene');else showMaterialBake(chat()?.asset?.materialBake)};
+  const nativeSync=FabricNativeSync.start({run:syncNativeStatus,simple:()=>root.dataset.hostView==='simple',active:()=>chats.some(item=>item.busy)});
+  window.__fabricConversationsChanged=()=>nativeSync.wake();
+  document.addEventListener('visibilitychange',()=>nativeSync.wake());
+  window.addEventListener('focus',()=>nativeSync.wake());
+  window.__fabricModeChanged=simple=>{if(!simple)showPage('scene');else showMaterialBake(chat()?.asset?.materialBake);nativeSync.wake()};
   const viewButtons=[...all('[data-workspace-view]')];
   viewButtons.forEach(button=>button.onclick=async()=>{
     if(button.getAttribute('aria-pressed')==='true')return;

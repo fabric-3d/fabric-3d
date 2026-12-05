@@ -34,7 +34,7 @@
   if(message.error)callback.reject(message.error);else callback.resolve(message.result);
  };
  window.__TAURI__={core:{invoke,Channel}};
- let geometry=null,scheduled=false,lastState='',conversationNonce=null;
+ let geometry=null,scheduled=false,lastState='',conversationNonce=null,conversationNames=null;
  let nativePopups=[],nativeChat=undefined,nativeActivity=undefined;
  function clipNativePopups(){
   // Convert the union into disjoint strips so cascading menus never XOR a
@@ -114,6 +114,10 @@
   if(nativeChat!==undefined)layout={...layout,chat:nativeChat};
   if(nativeActivity!==undefined)layout={...layout,activity:nativeActivity};
   geometry=layout;
+  if(layout.conversations){
+   const names=JSON.stringify(layout.conversations);
+   if(names!==conversationNames){conversationNames=names;window.__fabricConversationsChanged?.()}
+  }
   if(layout.sceneId)window.__fabricSceneId=layout.sceneId;
   if(layout.theme){window.__fabricTheme=layout.theme;window.__fabricHostTheme?.(layout.theme);}
   if(layout.conversationNonce&&layout.conversationNonce!==conversationNonce){

@@ -43,6 +43,7 @@ rpc('initialize', {'protocolVersion': '2024-11-05'})
 assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
 info = rpc('tools/call', {'name': 'get_scene_info'})
 assert not info.get('isError'), info
+if os.environ.get('FABRIC_FIXTURE_DELAY'):time.sleep(float(os.environ['FABRIC_FIXTURE_DELAY']))
 text('Connected to the actual Fabric native tool bridge.')
 if 'READ_ONLY_SMOKE' not in prompt:
     edited = rpc('tools/call', {'name': 'execute_blender_code', 'arguments': {'code': "bpy.ops.mesh.primitive_cube_add(location=(4,3,2))\nbpy.context.object.name='Local Fixture Cube'\nprint('local edit')", 'mode': 'edit'}})

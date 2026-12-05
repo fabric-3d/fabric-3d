@@ -58,7 +58,7 @@ def scene_api():
 
 
 
-def snapshot(preview=False, bake=None):
+def snapshot(preview=False, bake=None, native_only=False):
     module = ui()
     if bpy.context.scene.get('fabric_simple_id'):
         saved_generations({})
@@ -75,7 +75,7 @@ def snapshot(preview=False, bake=None):
     context = module.view_context()
     with bpy.context.temp_override(**context):
         from .scene_transfer import export_gltf
-        export_gltf(glb)
+        if not native_only:export_gltf(glb)
         names = [(obj, obj.get('fabric_history_name')) for obj in bpy.context.scene.objects]
         try:
             for obj, _ in names:
@@ -87,6 +87,12 @@ def snapshot(preview=False, bake=None):
                     del obj['fabric_history_name']
                 else:
                     obj['fabric_history_name'] = previous
+        if native_only:
+            from .public_scene import native_mesh_summaries
+            from .native_snapshots import put_file
+            return {'glb':None,'native':put_file(blend,module.STORE),'deferredDisplay':True,
+                    'meshes':native_mesh_summaries(objects),'bones':functions['scene_bones'](),'animation':[],
+                    'materialBake':{'state':'idle'},'title':module.active_text().name[8:] if module.active_text() else bpy.context.scene.name}
         meshes = functions['viewport_meshes'](objects, 14000)
         bones = functions['scene_bones']()
         # The exported playback is evaluated, including constraints and retargeted rigs.
@@ -170,7 +176,7 @@ def publish_conversation():
             except TypeError:area.tag_redraw() # The next native draw refreshes context availability.
     write_json(module.STORE / 'view-result.json', {
         'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-        'draft': module.settings().prompt, 'asset': snapshot(), 'messages': module.MESSAGES,
+        'draft': module.settings().prompt, 'asset': snapshot(native_only=module.settings().view_mode!='SIMPLE'), 'messages': module.MESSAGES,
         'status': module.STATUS, 'originalMessageCount': 0, 'nonce': nonce})
     # Publish the notification only after its payload is atomically readable.
     CONVERSATION_NONCE = nonce

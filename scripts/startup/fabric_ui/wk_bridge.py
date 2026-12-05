@@ -24,6 +24,7 @@ SIMPLE=True
 LIBRARY=None
 PORT=int(os.environ.get('FABRIC_UI_PORT', '28471'))
 LAST_LAYOUT=None
+LAST_THREAD_STATES=None
 
 CONVERSATION_NONCE = None
 IMAGE_EXECUTOR = None
@@ -91,6 +92,14 @@ def library():
         LIBRARY.GHOST_FabricWindowState.restype=ctypes.c_char_p
         LIBRARY.GHOST_FabricWebLayout.argtypes=[ctypes.c_char_p]
         LIBRARY.GHOST_FabricWebLayout.restype=None
+        LIBRARY.ED_fabric_thread_status_clear.argtypes=[]
+        LIBRARY.ED_fabric_thread_status_clear.restype=None
+        LIBRARY.ED_fabric_thread_status_set.argtypes=[ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p]
+        LIBRARY.ED_fabric_thread_status_set.restype=None
+        LIBRARY.ED_fabric_thread_status_redraw.argtypes=[ctypes.c_void_p]
+        LIBRARY.ED_fabric_thread_status_redraw.restype=None
+        LIBRARY.ED_fabric_mesh_face_counts.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_int64)]
+        LIBRARY.ED_fabric_mesh_face_counts.restype=None
     return LIBRARY
 
 
@@ -171,7 +180,8 @@ def update_layout(force=False):
                 triangles,quads=ui().FACE_STATS_CACHE.get('topology',(0,0))
                 counts=f'{scope} · {triangles:,} triangles · {quads:,} quads'
     from . import cloud_sessions
-    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':cloud_sessions.visual_state(bpy.context.scene),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,
+    conversations=[(text.get('fabric_id'),text.name) for text in bpy.data.texts if text.name.startswith('.fabric:')]
+    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':cloud_sessions.visual_state(bpy.context.scene),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,'conversations':conversations,
            'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
     serialized=json.dumps(value,ensure_ascii=False)
     if force or serialized!=LAST_LAYOUT:
@@ -309,6 +319,27 @@ def meta(request):
     return False
 
 
+def update_thread_states():
+    global LAST_THREAD_STATES
+    from . import cloud_sessions
+    states=cloud_sessions.thread_states()
+    module=ui()
+    if module.BUSY:
+        text=module.active_text()
+        if text and text.get('fabric_id') not in states:
+            states[text['fabric_id']]={'state':2 if module.QUESTION else 1,'detail':'Fabric is waiting for your reply' if module.QUESTION else 'Fabric is working'}
+    changed=states!=LAST_THREAD_STATES
+    if changed:
+        library().ED_fabric_thread_status_clear()
+        for identity,value in states.items():
+            library().ED_fabric_thread_status_set(identity.encode(),value['state'],value['detail'].encode())
+        LAST_THREAD_STATES=states
+    if changed or states:
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type=='OUTLINER':library().ED_fabric_thread_status_redraw(area.as_pointer())
+
+
 def pump():
     ensure_started()
     if not STARTED:return
@@ -318,11 +349,11 @@ def pump():
     try:cloud_connection.configure(module.settings().cloud_url)
     except ValueError:pass  # An incomplete Preferences edit must not disable the UI bridge.
     cloud_sessions.pump()
-    if cloud_sessions.JOBS:
+    update_thread_states()
+    visual=cloud_sessions.visual_state(bpy.context.scene)
+    if visual and not visual.get('question'):
         for area in bpy.context.screen.areas:
             if area.type == 'VIEW_3D':area.tag_redraw()
-    from .view_host import sync_conversations
-    sync_conversations()
     for _ in range(20):
         raw=library().GHOST_FabricNextWebRequest()
         if not raw:break

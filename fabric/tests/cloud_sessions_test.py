@@ -6,6 +6,7 @@ import threading
 import time
 import types
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from cloud_fake_server import FakeCloud, TOKEN
 
@@ -17,6 +18,17 @@ sessions = importlib.import_module('fabric_ui.cloud_sessions')
 
 
 class CloudSessions(unittest.TestCase):
+    def test_thread_states_follow_job_identity_across_work_wait_stop_and_finish(self):
+        a=SimpleNamespace(args={'sceneId':'monkey','agentBackend':'codex'},visual={'question':False},stopped=threading.Event())
+        b=SimpleNamespace(args={'sceneId':'robot','agentBackend':'claude'},visual={'question':True},stopped=threading.Event())
+        with patch.object(sessions,'JOBS',{'run-a':a,'run-b':b}):
+            values=sessions.thread_states()
+            self.assertEqual(values['monkey'],{'state':1,'detail':'Codex is working'})
+            self.assertEqual(values['robot'],{'state':2,'detail':'Claude is waiting for your reply'})
+            a.stopped.set();self.assertEqual(sessions.thread_states()['monkey']['state'],3)
+            del sessions.JOBS['run-a'];self.assertNotIn('monkey',sessions.thread_states())
+            sessions.JOBS.clear();self.assertEqual(sessions.thread_states(),{})
+
     def setUp(self):
         self.server = FakeCloud()
         cloud.configure(self.server.url, TOKEN)

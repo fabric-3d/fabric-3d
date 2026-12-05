@@ -12,6 +12,18 @@ controls visible at the bottom. Window → Toggle Timeline expands/collapses the
 frame grid; N opens the initially collapsed native
 sidebar. Modeling starts in Object Mode with Select Box. Activity stays in the viewport.
 Blender's editors, workspaces, native tools and file menus remain available.
+The native conversation list marks running threads with a pulsing icon and
+Working label, then shows Needs reply or Stopping as appropriate. These states
+follow the thread across scene switches and renames and are never saved into
+the document. On macOS, Cmd+V in either prompt view accepts clipboard images,
+TIFF screenshots and copied image files as previewable attachments; plain text
+still inserts at the caret.
+Thread animation redraws the existing tree without rebuilding or reopening it.
+Face counts reuse cached values until geometry, visibility, selection or playback
+changes, with native topology counting for dense meshes. Native status polling
+coalesces requests, sleeps when idle and wakes for conversation changes.
+Blender-mode handoffs keep native undo snapshots with lightweight bounds/counts;
+the full display GLB and material preparation are deferred until Simple view.
 File → Export uses a local file selector and Blender exporters for GLB, glTF,
 Blend, FBX, OBJ, STL and PLY. It preserves the open document and does not need
 Fabric services. Simple previews retain hidden rig dependencies and evaluated

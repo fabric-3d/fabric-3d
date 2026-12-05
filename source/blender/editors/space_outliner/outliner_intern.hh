@@ -65,6 +65,7 @@ struct SpaceOutliner_Runtime {
   std::unique_ptr<treehash::TreeHash> tree_hash;
 
   ListBaseT<ed::outliner::TreeElement> tree = {nullptr, nullptr};
+  uint32_t fabric_active_thread_uid = 0;
 
   SpaceOutliner_Runtime() = default;
   /** Used for copying runtime data to a duplicated space. */

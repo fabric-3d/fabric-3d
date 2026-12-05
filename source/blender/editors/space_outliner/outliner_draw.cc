@@ -7,6 +7,8 @@
  */
 
 #include "DNA_armature_types.h"
+#include <cmath>
+#include <unordered_map>
 #include "DNA_collection_types.h"
 #include "DNA_constraint_types.h"
 #include "DNA_gpencil_legacy_types.h"
@@ -26,6 +28,7 @@
 #include "BLI_string.hh"
 #include "BLI_string_utf8.hh"
 #include "BLI_string_utils.hh"
+#include "BLI_time.hh"
 #include "BLI_utildefines.hh"
 
 #include "BLT_translation.hh"
@@ -92,6 +95,62 @@
 #include "tree/tree_iterator.hh"
 
 namespace blender {
+
+/* Runtime-only thread status: never write activity into a user's .blend IDs. */
+struct FabricThreadStatus {
+  int state;
+  std::string detail;
+};
+static std::unordered_map<std::string, FabricThreadStatus> fabric_threads;
+
+extern "C" void ED_fabric_thread_status_redraw(void *area_pointer)
+{
+  ScrArea *area = static_cast<ScrArea *>(area_pointer);
+  if (!area || area->spacetype != SPACE_OUTLINER) return;
+  const SpaceOutliner *space = reinterpret_cast<SpaceOutliner *>(area->spacedata.first());
+  for (ARegion &region : area->regionbase) {
+    if (region.regiontype != RGN_TYPE_WINDOW) continue;
+    if (space->runtime->tree_display) ED_region_tag_redraw_no_rebuild(&region);
+    else ED_region_tag_redraw(&region);
+  }
+}
+
+extern "C" void ED_fabric_thread_status_clear()
+{
+  fabric_threads.clear();
+}
+
+extern "C" void ED_fabric_thread_status_set(const char *identity, int state, const char *detail)
+{
+  if (!identity || !identity[0]) return;
+  if (state == 0) fabric_threads.erase(identity);
+  else fabric_threads[identity] = {state, detail ? detail : ""};
+}
+
+static const FabricThreadStatus *fabric_thread_status(const ID *id)
+{
+  if (!id || GS(id->name) != ID_TXT || !STRPREFIX(id->name + 2, ".fabric:")) return nullptr;
+  const IDProperty *identity = IDP_GetPropertyFromGroup_null(id->properties, "fabric_id");
+  if (!identity || identity->type != IDP_STRING) return nullptr;
+  const auto found = fabric_threads.find(IDP_string_get(identity));
+  return found == fabric_threads.end() ? nullptr : &found->second;
+}
+
+extern "C" int ED_fabric_thread_is_open(const void *area_pointer, const char *identity)
+{
+  const ScrArea *area = static_cast<const ScrArea *>(area_pointer);
+  if (!area || area->spacetype != SPACE_OUTLINER || !identity) return -1;
+  const SpaceOutliner *space = reinterpret_cast<const SpaceOutliner *>(area->spacedata.first());
+  for (const ed::outliner::TreeElement &element : space->runtime->tree) {
+    const TreeStoreElem *stored = TREESTORE(&element);
+    if (!stored->id || GS(stored->id->name) != ID_TXT) continue;
+    const IDProperty *id = IDP_GetPropertyFromGroup_null(stored->id->properties, "fabric_id");
+    if (id && id->type == IDP_STRING && STREQ(IDP_string_get(id), identity)) {
+      return (stored->flag & TSE_CLOSED) == 0;
+    }
+  }
+  return -1;
+}
 
 namespace ed::outliner {
 
@@ -2649,6 +2708,9 @@ static BIFIconID tree_element_get_icon_from_id(const ID *id)
       return ICON_NLA;
     case ID_TXT: {
       if (STRPREFIX(id->name + 2, ".fabric:")) {
+        if (const FabricThreadStatus *status = fabric_thread_status(id)) {
+          return status->state == 2 ? ICON_QUESTION : ICON_TIME;
+        }
         return ICON_COMMUNITY;
       }
       const Text *text = id_cast<Text *>(const_cast<ID *>(id));
@@ -2792,6 +2854,10 @@ static bool tselem_draw_icon(ui::Block *block,
   if (data.icon == 0) {
     return false;
   }
+  const FabricThreadStatus *thread_status = fabric_thread_status(tselem->id);
+  if (thread_status && thread_status->state == 1) {
+    alpha *= 0.72f + 0.28f * float(std::sin(BLI_time_now_seconds() * 4.0));
+  }
 
   const bool is_collection = outliner_is_collection_tree_element(te);
   ui::IconTextOverlay text_overlay;
@@ -2853,6 +2919,7 @@ static bool tselem_draw_icon(ui::Block *block,
         nullptr,
         0.0,
         0.0,
+        thread_status ? StringRef(thread_status->detail) :
         (data.drag_id && ID_IS_LINKED(data.drag_id)) ? data.drag_id->lib->filepath : "");
     button_label_alpha_factor_set(but, alpha);
   }
@@ -3366,6 +3433,21 @@ static void outliner_draw_tree_element(ui::Block *block,
     }
 
     offsx += int(UI_UNIT_X + ui::fontstyle_string_width(fstyle, te->name));
+
+    if (const FabricThreadStatus *status = fabric_thread_status(tselem->id)) {
+      const char *label = status->state == 2 ? "Needs reply" : status->state == 3 ? "Stopping" : "Working";
+      const int width = ui::fontstyle_string_width(fstyle, label) + 8 * ufac;
+      const int x = startx + offsx - UI_UNIT_X / 2;
+      if (x + width <= xmax) {
+        ui::Button *but = uiDefIconTextBut(block, ui::ButtonType::Label,
+            ICON_NONE, label,
+            x, *starty, width, UI_UNIT_Y, nullptr, status->detail);
+        button_flag_disable(but, ui::BUT_UNDO);
+        button_label_alpha_factor_set(but, status->state == 1 ?
+            0.72f + 0.28f * float(std::sin(BLI_time_now_seconds() * 4.0)) : 1.0f);
+        offsx += width;
+      }
+    }
 
     /* Closed item, we draw the icons, not when it's a scene, or master-server list though. */
     if (!TSELEM_OPEN(tselem, space_outliner)) {
