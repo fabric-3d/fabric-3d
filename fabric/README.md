@@ -65,6 +65,22 @@ See [CLOUD_PROTOCOL.md](CLOUD_PROTOCOL.md) for the client/server contract.
 
 ## Build on macOS arm64
 
+The GitHub mirror does not host Blender's inherited LFS objects. `.lfsconfig`
+downloads those assets from Blender's public server and excludes optional test
+fixtures from the default checkout. Git and LFS pushes still target this GitHub
+repository. Fabric UI artwork is stored directly in Git.
+
+For an existing clone that failed during LFS checkout:
+
+```sh
+git lfs install --local
+git -c lfs.url=https://projects.blender.org/blender/blender.git/info/lfs lfs pull --exclude="tests/**"
+```
+
+To download the optional Blender test assets, run `git lfs pull --exclude=""`.
+Keep new Fabric-specific artwork outside LFS, as the configured download server
+only contains upstream Blender assets.
+
 Use Xcode, CMake, Ninja and Git LFS. This checkout uses Blender 5.4 alpha; keep its
 pinned library revision rather than the older reference's libraries.
 

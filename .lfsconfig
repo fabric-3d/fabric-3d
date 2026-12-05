@@ -1,0 +1,4 @@
+[lfs]
+	url = https://projects.blender.org/blender/blender.git/info/lfs
+	pushurl = https://github.com/fabric-3d/fabric-3d.git/info/lfs
+	fetchexclude = tests/**
