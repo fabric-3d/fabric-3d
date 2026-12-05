@@ -94,6 +94,14 @@ html:has(#fabric-review),body:has(#fabric-review){background:transparent;}
 #fabric-review .remote-chat-image>a{cursor:pointer;text-decoration:underline;}
 
 #fabric-review .workspace-status{justify-self:end;display:flex;align-items:center;gap:12px;white-space:nowrap}
+#fabric-review .workspace-status>[data-account-open]{font-size:11px;line-height:1.2;padding:0 4px;min-height:0;height:22px;border:0;background:transparent;color:var(--muted)}
+#fabric-review .workspace-status>.allowance-ring{width:20px;padding:0;margin-right:-9px;color:var(--ink);display:grid;place-items:center}
+#fabric-review .allowance-ring svg{width:18px;height:18px;transform:rotate(-90deg);fill:none;stroke:currentColor;stroke-width:2}
+#fabric-review .allowance-track{opacity:.2}
+#fabric-review .allowance-remaining{stroke-dasharray:var(--allowance,0) 1;transition:stroke-dasharray .3s ease}
+#fabric-review .allowance-ring[data-unknown] .allowance-remaining{display:none}
+#fabric-review .viewport-tip.allowance-tip{white-space:pre-line;max-width:260px}
+#fabric-review .window-tools>[data-theme-toggle]{display:inline-flex;align-items:center;justify-content:center;width:26px;height:24px;padding:3px;color:var(--muted)}
 #fabric-review .autosave-status{font-size:11px;color:var(--muted);white-space:nowrap}
 #fabric-review .autosave-status[data-state=error]{color:var(--bad,#b23b30)}
 #fabric-review .native-agent-cursor{position:fixed;z-index:6;pointer-events:none;color:var(--ink);font-size:12px;padding-left:24px;line-height:20px;transform:translateY(-10px);text-shadow:0 1px 2px var(--paper)}

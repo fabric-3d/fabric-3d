@@ -21,7 +21,7 @@ fabric_ui.STORE.mkdir(parents=True,exist_ok=True)
 os.environ['CODEX_HOME']=str(fabric_ui.STORE/'codex-fixture')
 fixture=fabric_ui.STORE/'fixture-codex';fixture.write_bytes(Path(__file__).with_name('local_cli_fixture.py').read_bytes());fixture.chmod(0o755)
 cloud_connection.find_cli=lambda name:str(fixture) if name=='codex' else None
-server=FakeCloud(token=cloud_connection.DEFAULT_PUBLIC_TOKEN);server.deny_agents=True
+server=FakeCloud();server.deny_agents=True
 (fabric_ui.STORE/'preferences.json').write_text(json.dumps({'cloud_url':server.url,'view_mode':'BLENDER'}))
 runtime_image=fabric_ui.STORE/'runtime-image.png';runtime_image.write_bytes(fixture_png((40,200,90),(20,80,230)))
 os.environ['FABRIC_RUNTIME_IMAGE']=str(runtime_image)

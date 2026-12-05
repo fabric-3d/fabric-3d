@@ -46,9 +46,7 @@ class Images:
         known = self.items.get(self.aliases.get(identity))
         if known:
             return self.register(base64.b64decode(known['base64']), known['mime'], known['name'], role, identity)
-        request = Request(self.client.url + '/v1/artifacts/' + identity + '/content',
-                          headers={'Authorization': 'Bearer ' + self.client.token})
-        with self.client.opener.open(request, timeout=30) as response:
+        with self.client.open('/v1/artifacts/'+identity+'/content',timeout=30) as response:
             raw = response.read(LIMIT + 1)
             mime = response.headers.get_content_type()
         if mime != metadata['media_type']:raise ValueError('Image artifact MIME type does not match its metadata.')

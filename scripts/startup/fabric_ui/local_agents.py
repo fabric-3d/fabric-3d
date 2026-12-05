@@ -208,9 +208,8 @@ class LocalJob(cloud_sessions.Job):
         return {'accepted': True}
 
     def native(self, name, args):
-        identity = secrets.token_hex(16)
-        self.event({'type': 'execute', 'id': identity, 'tool': name, 'arguments': args})
-        return self.executed[identity]
+        from . import native_tools
+        return self.execute_native(name,args,self.args.get('agent'),native_tools.execute_local)
 
     def attachment(self, name):
         return next((item for item in self.args.get('attachments', []) + self.args.get('imageLibrary', [])
@@ -226,7 +225,7 @@ class LocalJob(cloud_sessions.Job):
         if name == 'request_user':
             identity, future = secrets.token_hex(16), Future()
             with self.question_lock:self.answers[identity] = future
-            self.event({'type': 'question', 'id': identity, 'agent': self.args.get('agent'),
+            self.question({'type': 'question', 'id': identity, 'agent': self.args.get('agent'),
                         'question': args['question'], 'options': args.get('options', []),
                         'images': self.images.resolve(args.get('artifacts', []))})
             try:
@@ -298,14 +297,14 @@ class LocalJob(cloud_sessions.Job):
                 raise ValueError('Use upload_artifact for file uploads. It sends file bytes to POST /v1/artifacts?name=<filename>; fabric_cloud_request sends JSON.')
             if method not in {'GET', 'POST'}:raise ValueError('Use GET or POST.')
             body = json.dumps(args.get('payload', {})).encode() if method == 'POST' else None
-            request = Request(self.client.url + route, data=body, headers={'Authorization': 'Bearer ' + self.client.token, 'Content-Type': 'application/json'})
             from urllib.error import HTTPError
             try:
-                with self.client.opener.open(request, timeout=1800) as response:
+                with self.client.open(route,body,method,{'Content-Type':'application/json'},1800) as response:
                     raw, mime = response.read(), response.headers.get_content_type()
             except HTTPError as error:
                 if error.code == 422:raise RuntimeError(cloud_sessions.validation_error_message(error)) from None
-                raise
+                from .cloud_auth import response_error
+                raise response_error(error) from None
             if mime == 'application/json':
                 result = json.loads(raw)
                 self.images.consume(result)

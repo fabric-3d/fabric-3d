@@ -25,6 +25,8 @@
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
+  if(message.accountRequested){window.FabricAccount?.open();return;}
+  if(message.retryAllowance){window.FabricAccount?.retry();return;}
   if(message.channel){
    channels.get(message.channel)?.onmessage?.(message.event);
    if(message.event?.kind==='cloud_questions_closed')channels.delete(message.channel);
@@ -32,7 +34,11 @@
   }
   const callback=pending.get(message.id);if(!callback)return;
   pending.delete(message.id);
-  if(message.error)callback.reject(message.error);else callback.resolve(message.result);
+  if(message.error){
+   const value=message.error;
+   const error=typeof value==='object'?Object.assign(new Error(value.message||'Cloud request failed'),value):new Error(String(value));
+   callback.reject(error);
+  }else callback.resolve(message.result);
  };
  window.__TAURI__={core:{invoke,Channel}};
  let geometry=null,scheduled=false,lastState='',conversationNonce=null,conversationNames=null;

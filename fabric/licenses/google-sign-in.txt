@@ -1,0 +1,13 @@
+Google Sign-in brand assets
+
+The official pre-approved light rectangular button is bundled unchanged from:
+https://developers.google.com/static/identity/images/signin-assets.zip
+Android + Web/PNG @2x/Light/Theme=Light, Show text=Yes, Shape=Square, Platform=Android+Web@2x.png
+
+The official multicolor G for the native sign-in button is bundled unchanged from:
+https://developers.google.com/static/identity/images/g-logo.png
+
+Branding guidance: https://developers.google.com/identity/branding-guidelines
+Downloaded 2026-12-05. Google brand features remain Google's property and are
+used solely to identify Sign in with Google. These brand assets are not relicensed
+under Fabric3D's GPL license.

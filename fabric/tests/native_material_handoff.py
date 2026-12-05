@@ -88,7 +88,7 @@ def tick():
             if last.get('view')!='simple' or not last.get('prepared'):return .2
             assert last['prepared'][0]['width']==128,last
             assert last['prepared'][0]['roughness'] and last['prepared'][0]['metallic']
-            assert any('Preparing materials' in entry for entry in last.get('progress',[])),last
+            assert any('Preparing' in entry for entry in last.get('progress',[])),last
             if not last.get('noticeHidden'):return .2
             assert obj.active_material==original
             checks.append('Switching to Simple shows progress and loads baked textures into the real Three.js material')

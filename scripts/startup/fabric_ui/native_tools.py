@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Standard Blender primitives for an authenticated cloud desktop session.
+"""Standard Blender primitives with separate cloud and local entry points.
 
 Only bpy operations live here. Fabric's workflows, helpers, model adapters and
 skills are cloud-owned and are not imported into this public GUI.
@@ -89,7 +89,83 @@ def operator(name):
     return getattr(getattr(bpy.ops, group), action)
 
 
-def execute(name, args, scene):
+def execute_local(name, args, scene):
+    """User/local CLI scripting. Cloud requests never enter this function."""
+    if name != 'execute_blender_code':return _execute_primitive(name,args,scene)
+    with context(scene,args):
+        code = args.get('code')
+        if not isinstance(code,str) or not 0<len(code)<=64000:raise ValueError('Invalid Blender Python code.')
+        if args.get('mode')=='inspect':
+            raise ValueError('Discard/inspect Python is unavailable. Use structured inspection tools or mode=edit for intended changes.')
+        import bmesh,mathutils
+        scope={'bpy':bpy,'bmesh':bmesh,'mathutils':mathutils,'__name__':'__fabric_local__'}
+        stream=io.StringIO()
+        with redirect_stdout(stream):exec(compile(code,'<Fabric Local Blender>','exec'),scope)
+        bpy.context.view_layer.update()
+        value=scope.get('result')
+        try:json.dumps(value)
+        except (TypeError,ValueError):value=str(value)
+        return {'output':stream.getvalue()[-32000:],'result':value},True
+
+
+# Compatibility for existing local integrations. Cloud dispatch uses only the
+# explicit execute_cloud entry point below; payloads cannot select an executor.
+execute=execute_local
+
+
+def scene_revision(scene):
+    from .view_host import scene_signature
+    with context(scene):return scene_signature(scene)
+
+
+def execute_cloud(name,args,scene,expected_revision=None):
+    from . import desktop_contract as contract
+    args=contract.validate_command(name,args)
+    with context(scene,args):
+        before_revision=scene_revision(scene)
+        if name in contract.MUTATING and expected_revision!=before_revision:
+            raise contract.ContractError('The scene changed after the cloud inspected it. Inspect the current revision before applying results.','revision_conflict')
+        if name=='import_asset':
+            raw=contract.prepare_asset(args)
+            args={**args,'base64':base64.b64encode(raw).decode()}
+        if name=='export_asset':
+            targets=args.get('objects',[])
+            if any(target not in scene.objects for target in targets):
+                raise contract.ContractError('An export target is no longer in this scene.','revision_conflict')
+            if not targets and args.get('selection_only',True) and not bpy.context.selected_objects:
+                raise contract.ContractError('Select objects to export; the selection is empty.')
+            args.setdefault('selection_only',True)
+        if name=='blender_ui':
+            editor=args.get('editor_type',args.get('editor','VIEW_3D'))
+            ui=args.get('ui_type')
+            if ui and ((ui in {'ShaderNodeTree','GeometryNodeTree','CompositorNodeTree'} and editor!='NODE_EDITOR') or (ui in {'DOPESHEET','TIMELINE'} and editor!='DOPESHEET_EDITOR')):
+                raise contract.ContractError('The UI type does not match the requested editor.')
+        if name=='import_asset' and bpy.context.mode!='OBJECT':
+            raise contract.ContractError('Return to Object Mode before applying an asset.')
+        selected=list(bpy.context.selected_objects);active=bpy.context.view_layer.objects.active
+        objects=set(scene.objects)
+        autoexec=bpy.context.preferences.filepaths.use_scripts_auto_execute
+        try:
+            if name=='import_asset':bpy.context.preferences.filepaths.use_scripts_auto_execute=False
+            if name in contract.MUTATING and bpy.ops.ed.undo_push.poll():bpy.ops.ed.undo_push(message='Before Fabric cloud edit')
+            result,changed=_execute_primitive(name,args,scene)
+            bpy.context.view_layer.update()
+            if changed and bpy.ops.ed.undo_push.poll():bpy.ops.ed.undo_push(message='Fabric cloud '+name)
+            return {**result,'revision':scene_revision(scene)},changed
+        except Exception:
+            # Importers can fail after creating part of an asset. Remove only
+            # their newly added objects, keeping unrelated scene edits intact.
+            if name=='import_asset':
+                for obj in set(scene.objects)-objects:bpy.data.objects.remove(obj,do_unlink=True)
+            raise
+        finally:
+            if name=='import_asset':
+                bpy.context.preferences.filepaths.use_scripts_auto_execute=autoexec
+                for obj in scene.objects:obj.select_set(obj in selected)
+                bpy.context.view_layer.objects.active=active
+
+
+def _execute_primitive(name, args, scene):
     import fabric_ui
     with context(scene, args):
         if name in {'get_scene_info', 'get_object_info'}:
@@ -129,26 +205,16 @@ def execute(name, args, scene):
             if args.get('mode'):bpy.ops.object.mode_set(mode=args['mode'])
             if args.get('frame') is not None:scene.frame_set(int(args['frame']))
             return {'status': 'applied'}, True
-        if name == 'execute_blender_code':
-            code = args.get('code')
-            if not isinstance(code, str) or not 0 < len(code) <= 64000:raise ValueError('Invalid Blender Python code.')
-            if args.get('mode') == 'inspect':
-                raise ValueError('This live executor does not run arbitrary Python in discard/inspect mode. Use get_scene_info or blender_ui_info for inspection, or mode=edit for intended native operations. Private Fabric helpers are cloud-owned; use standard bpy, bmesh and mathutils here.')
-            import bmesh, mathutils
-            scope = {'bpy': bpy, 'bmesh': bmesh, 'mathutils': mathutils, '__name__': '__fabric_cloud__'}
-            stream = io.StringIO()
-            # Mark before execution: a script can change the scene and then fail.
-            with redirect_stdout(stream):exec(compile(code, '<Fabric Cloud Blender>', 'exec'), scope)
-            bpy.context.view_layer.update()
-            value = scope.get('result')
-            try:json.dumps(value)
-            except (TypeError, ValueError):value = str(value)
-            return {'output': stream.getvalue()[-32000:], 'result': value}, True
         if name in {'capture_viewport', 'capture_view', 'get_viewport_screenshot'}:
             from .public_scene import capture_viewport
             folder = fabric_ui.STORE / 'cloud-assets'
             folder.mkdir(parents=True, exist_ok=True)
-            return capture_viewport(folder), False
+            render=scene.render
+            old=(render.resolution_x,render.resolution_y,render.resolution_percentage)
+            try:
+                render.resolution_x=args.get('width',1024);render.resolution_y=args.get('height',768);render.resolution_percentage=100
+                return capture_viewport(folder), False
+            finally:render.resolution_x,render.resolution_y,render.resolution_percentage=old
         if name == 'stage_asset':return stage(args), False
         if name == 'stage_image':return stage(args, image=True), False
         if name == 'import_asset':
@@ -166,6 +232,7 @@ def execute(name, args, scene):
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / 'export.glb'
             selected = list(bpy.context.selected_objects)
+            active=bpy.context.view_layer.objects.active
             try:
                 if args.get('objects'):
                     for obj in scene.objects:obj.select_set(obj.name in args['objects'])
@@ -173,5 +240,6 @@ def execute(name, args, scene):
                                           use_selection=bool(args.get('selection_only') or args.get('objects')))
             finally:
                 for obj in scene.objects:obj.select_set(obj in selected)
+                bpy.context.view_layer.objects.active=active
             return {'base64': base64.b64encode(path.read_bytes()).decode(), 'mime': 'model/gltf-binary', 'name': 'scene.glb'}, False
         raise ValueError('Unsupported desktop primitive: ' + str(name) + '. Use the generic native bpy/operator tools; Fabric workflows and helpers must execute on the cloud.')

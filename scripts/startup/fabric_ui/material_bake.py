@@ -17,7 +17,7 @@ import traceback
 
 import bpy
 
-VERSION = 1
+VERSION = 2
 RESOLUTION = 1024
 JOBS = {}
 CURRENT = None
@@ -368,6 +368,22 @@ def _has_emission(tree):
         or (getattr(node, 'node_tree', None) and _has_emission(node.node_tree)) for node in tree.nodes)
 
 
+def _bind_source_uv(tree,name,seen):
+    if not name or tree.as_pointer() in seen:return
+    seen.add(tree.as_pointer())
+    source=None
+    for node in list(tree.nodes):
+        if getattr(node,'node_tree',None):_bind_source_uv(node.node_tree,name,seen)
+        if node.type in {'UVMAP','NORMAL_MAP'} and not node.uv_map:node.uv_map=name
+        sockets=[]
+        if node.type=='TEX_IMAGE' and not node.inputs['Vector'].is_linked:sockets.append(node.inputs['Vector'])
+        if node.type=='TEX_COORD':
+            sockets.extend(link.to_socket for link in list(node.outputs['UV'].links))
+        if sockets:
+            if source is None:source=tree.nodes.new('ShaderNodeUVMap');source.uv_map=name
+            for socket in sockets:tree.links.new(source.outputs['UV'],socket)
+
+
 def _bake_object(scene, obj, folder, resolution, report):
     if obj.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
@@ -377,8 +393,11 @@ def _bake_object(scene, obj, folder, resolution, report):
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     # Mesh data is private already, but linked objects need independent atlases.
-    obj.data = obj.data.copy()
+    if obj.data.users>1:obj.data = obj.data.copy()
+    source_uv=next((layer.name for layer in obj.data.uv_layers if layer.active_render),None)
     uv = obj.data.uv_layers.new(name='Fabric Simple UV')
+    # Attribute RNA pointers do not survive edit-mode/custom-data reallocations.
+    uv_name=str(uv.name)
     obj.data.uv_layers.active = uv
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
@@ -388,8 +407,7 @@ def _bake_object(scene, obj, folder, resolution, report):
     if not originals:
         return
     # Source textures keep their original render UV; bake targets use uv_layer.
-    if len(obj.data.uv_layers) == 1:
-        uv.active_render = True
+    obj.data.uv_layers[source_uv or uv_name].active_render = True
     normal = any(m and m.use_nodes and _has_input(m.node_tree, 'Normal') for m in originals)
     emission = any(m and m.use_nodes and _has_emission(m.node_tree) for m in originals)
     opacity = any(m and m.use_nodes and _has_transparency(m.node_tree) for m in originals)
@@ -409,6 +427,7 @@ def _bake_object(scene, obj, folder, resolution, report):
                 if original and not original.use_nodes:
                     material.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = original.diffuse_color
                 _copy_groups(material.node_tree, groups)
+                _bind_source_uv(material.node_tree,source_uv,set())
                 if channel != 'normal':
                     _emission_channel(material.node_tree, channel, converted)
                 target = material.node_tree.nodes.new('ShaderNodeTexImage')
@@ -418,8 +437,9 @@ def _bake_object(scene, obj, folder, resolution, report):
                     node.select = node == target
                 copies.append(material)
                 obj.material_slots[index].material = material
+            obj.data.uv_layers[uv_name if channel=='normal' else source_uv or uv_name].active_render=True
             result = bpy.ops.object.bake(type='NORMAL' if channel == 'normal' else 'EMIT',
-                uv_layer=uv.name, margin=12, use_clear=True, use_selected_to_active=False,
+                uv_layer=uv_name, margin=12, use_clear=True, use_selected_to_active=False,
                 normal_space='TANGENT')
             if 'FINISHED' not in result:
                 raise RuntimeError('Could not bake ' + channel)
@@ -452,7 +472,7 @@ def _bake_object(scene, obj, folder, resolution, report):
     tree = material.node_tree
     shader = tree.nodes.get('Principled BSDF')
     coordinate = tree.nodes.new('ShaderNodeUVMap')
-    coordinate.uv_map = uv.name
+    coordinate.uv_map = uv_name
     emission_strength = 1.0
     for channel, image in images.items():
         if channel == 'alpha':
@@ -475,7 +495,7 @@ def _bake_object(scene, obj, folder, resolution, report):
         tree.links.new(coordinate.outputs['UV'], node.inputs['Vector'])
         if channel == 'normal':
             normal_node = tree.nodes.new('ShaderNodeNormalMap')
-            normal_node.uv_map = uv.name
+            normal_node.uv_map = uv_name
             tree.links.new(node.outputs['Color'], normal_node.inputs['Color'])
             tree.links.new(normal_node.outputs['Normal'], shader.inputs['Normal'])
         else:
@@ -486,7 +506,7 @@ def _bake_object(scene, obj, folder, resolution, report):
             if channel == 'emission':
                 shader.inputs['Emission Strength'].default_value = emission_strength
     # Set the tangent basis to the atlas used by the normal map.
-    uv.active_render = True
+    obj.data.uv_layers[uv_name].active_render = True
     obj.data.materials.clear()
     obj.data.materials.append(material)
     for polygon in obj.data.polygons:
@@ -509,6 +529,8 @@ def worker(folder, scene_name, resolution):
     try:
         for index, obj in enumerate(objects):
             original_mesh = obj.data
+            original_uvs={layer.name for layer in obj.data.uv_layers}
+            original_render=next((layer.name for layer in obj.data.uv_layers if layer.active_render),None)
             originals = [slot.material for slot in obj.material_slots]
             try:
                 def report(channel, channels):
@@ -521,6 +543,9 @@ def worker(folder, scene_name, resolution):
                 if obj.mode != 'OBJECT':
                     bpy.ops.object.mode_set(mode='OBJECT')
                 obj.data = original_mesh
+                for layer in list(obj.data.uv_layers):
+                    if layer.name not in original_uvs:obj.data.uv_layers.remove(layer)
+                if original_render:obj.data.uv_layers[original_render].active_render=True
                 for slot, original in zip(obj.material_slots, originals):
                     slot.material = original
                 warnings.append(obj.name + ': ' + str(error))

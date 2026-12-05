@@ -1,14 +1,26 @@
 """Local protocol fixture. No model, cloud or paid provider is contacted."""
+import base64
 import json
 import threading
 import time
 import struct
+import copy
 import zlib
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = 'fixture-access-token'
-CODE = "bpy.ops.mesh.primitive_cube_add(location=(3, 2, 1))\nbpy.context.object.name='Cloud Fixture Cube'\nprint('Created native fixture')"
+
+def fixture_glb():
+    binary=struct.pack('<9f',0,0,0,1,0,0,0,1,0)
+    document={'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[0]}],
+              'nodes':[{'mesh':0,'name':'Cloud Fixture Cube','translation':[3,1,-2]}],
+              'meshes':[{'name':'Cloud Fixture Mesh','primitives':[{'attributes':{'POSITION':0}}]}],
+              'buffers':[{'byteLength':len(binary)}],'bufferViews':[{'buffer':0,'byteLength':len(binary),'target':34962}],
+              'accessors':[{'bufferView':0,'componentType':5126,'count':3,'type':'VEC3','min':[0,0,0],'max':[1,1,0]}]}
+    raw=json.dumps(document).encode();raw+=b' '*(-len(raw)%4)
+    payload=struct.pack('<II',len(raw),0x4e4f534a)+raw+struct.pack('<II',len(binary),0x004e4942)+binary
+    return b'glTF'+struct.pack('<II',2,12+len(payload))+payload
 
 def png_chunk(kind, data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
 def fixture_png(a=(220,70,60),b=(60,150,220)):
@@ -47,6 +59,8 @@ class FakeCloud:
                 return True
             def do_GET(self):
                 if not self.allowed():return
+                if self.path == '/v1/desktop/protocol':
+                    return self.respond({'version':1,'python_execution':False,'commands':dict.fromkeys(['get_scene_info','get_object_info','blender_ui_info','blender_operator_info','blender_operator','blender_ui','capture_viewport','import_asset','export_asset'],{})})
                 if self.path == '/v1/jobs/image-fixture/result':return self.respond({'data': {}, 'artifacts': [{'role':'reference_image','artifact':{'id':'image-fixture','name':'Fixture reference.png','media_type':'image/png','size':len(IMAGE)}}]})
                 if self.path == '/v1/artifacts/image-fixture/content':
                     self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(IMAGE)));self.end_headers();self.wfile.write(IMAGE);return
@@ -85,8 +99,8 @@ class FakeCloud:
                     owner.sessions[identity] = {'hello': body, 'messages': [], 'done': False, 'events': [
                         {'sequence': 1, 'event': {'type': 'started', 'agent': 'all'}},
                         {'sequence': 2, 'event': {'type': 'progress', 'agent': 'all', 'message': 'Creating test cube'}},
-                        {'sequence': 3, 'event': {'type': 'execute', 'id': 'native-1', 'tool': 'execute_blender_code',
-                                                'arguments': {'mode': 'edit', 'code': CODE}}}]}
+                        {'sequence': 3, 'event': {'desktop_protocol':1,'type': 'execute', 'id': 'native-1', 'tool': 'import_asset',
+                                                'arguments': {'format':'glb','name':'Cloud Fixture Cube','base64':base64.b64encode(fixture_glb()).decode()}}}]}
                     return self.respond({'id': identity, 'transport': 'http-poll-v1', 'after': 0}, 201)
                 if self.path.endswith('/messages'):
                     identity = self.path.split('/')[3]
@@ -98,7 +112,7 @@ class FakeCloud:
                             event({'type': 'error', 'message': body['result']['error']});job['done'] = True
                         else:
                             event({'type': 'message', 'agent': 'all', 'message': 'I updated the open Blender scene.'})
-                            event({'type': 'question', 'id': 'question-1', 'agent': 'all', 'question': 'Keep this native cube?', 'options': ['Keep cube', 'Stop']})
+                            event({'desktop_protocol':1,'type': 'question', 'id': 'question-1', 'agent': 'all', 'question': 'Keep this native cube?', 'options': ['Keep cube', 'Stop']})
                     elif body['type'] == 'answer':
                         event({'type': 'completed', 'agent': 'all', 'summary': 'Created the native test cube.'});job['done'] = True
                     elif body['type'] == 'stop':
@@ -108,5 +122,18 @@ class FakeCloud:
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
         self.url = 'http://127.0.0.1:' + str(self.server.server_address[1])
+        # Explicit fixture-only dependency injection. Tests never create real
+        # OS credential entries, including when the native telemetry wakes up.
+        try:
+            import fabric_ui.cloud_auth as auth
+            import fabric_ui.cloud_connection as connection
+            class MemoryStore:
+                def __init__(self):self.value={};self.lock=threading.RLock()
+                def locked(self):return self.lock
+                def read(self):return copy.deepcopy(self.value)
+                def write(self,value):self.value=copy.deepcopy(value)
+            auth._SESSIONS[self.url]=auth.Session(self.url,MemoryStore())
+            connection.configure(self.url,token)
+        except ImportError:pass
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
     def close(self):self.server.shutdown();self.server.server_close()

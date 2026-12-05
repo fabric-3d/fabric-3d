@@ -161,7 +161,15 @@ def dispatch(request, root=None):
         return None
     if command == 'open_preferences':
         import bpy
-        bpy.context.preferences.active_section = 'SYSTEM'
+        section=args.get('section','SYSTEM')
+        if section not in {'SYSTEM','ACCOUNT'}:raise ValueError('Unknown settings tab.')
+        bpy.context.preferences.active_section = section
+        if section=='ACCOUNT':
+            from .account_services import status
+            if args.get('email') is True:
+                from .account_preferences import open_email
+                open_email()
+            status(recheck=True)
         bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
         return None
     if command == 'agents_list':

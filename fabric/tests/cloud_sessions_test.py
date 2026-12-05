@@ -45,7 +45,7 @@ class CloudSessions(unittest.TestCase):
         self.assertNotIn(TOKEN, str(view))
 
     def test_rejection_missing_routes_and_redirects_do_not_look_connected(self):
-        for field, text in [('deny', 'access was rejected'), ('missing', 'not available'), ('redirect', 'HTTP 302')]:
+        for field, text in [('deny', 'not authorized'), ('missing', 'not available'), ('redirect', 'HTTP 302')]:
             setattr(self.server, field, True)
             with self.assertRaisesRegex(RuntimeError, text):sessions.Client().request('/v1/desktop/agents')
             setattr(self.server, field, False)
@@ -63,11 +63,11 @@ class CloudSessions(unittest.TestCase):
     def run_job(self, stop=False, reconnect=False):
         seen, calls, result = [], [], {}
         thread = threading.get_ident()
-        def execute(tool, args, scene):
+        def execute(tool, args, scene, expected_revision=None):
             self.assertEqual(threading.get_ident(), thread)
             calls.append(tool)
             return {'output': 'fixture'}, False
-        fake = types.ModuleType('fabric_ui.native_tools');fake.execute = execute
+        fake = types.ModuleType('fabric_ui.native_tools');fake.execute_cloud = execute
         fake.snapshot = lambda scene: {'meshes': [{'name': 'fixture'}]}
         job = sessions.Job({'jobId': 'fixture', 'prompt': 'Create a cube', 'progress': {'__fabric_channel__': 'fixture'}})
         def worker():
@@ -88,7 +88,7 @@ class CloudSessions(unittest.TestCase):
             worker.join(1)
         self.assertFalse(worker.is_alive())
         if 'error' in result:raise result['error']
-        self.assertEqual(calls, ['execute_blender_code'])
+        self.assertEqual(calls, ['import_asset'])
         self.assertEqual(len([e for e in seen if e['kind'] == 'cloud_question']), 1)
         return result['value']
 

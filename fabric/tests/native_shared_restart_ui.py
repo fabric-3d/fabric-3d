@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).parent))
 from cloud_fake_server import FakeCloud
 assert os.environ.get('BLENDER_USER_CONFIG')
 expected=autosave.read_manifest();assert expected.get('project')
-server=FakeCloud(token=cloud_connection.DEFAULT_PUBLIC_TOKEN);server.deny_agents=True
+server=FakeCloud();server.deny_agents=True
 cloud_connection.find_cli=lambda backend:None
 (fabric_ui.STORE/'preferences.json').write_text(json.dumps({'cloud_url':server.url,'view_mode':'BLENDER'}))
 wk_bridge.PORT=0

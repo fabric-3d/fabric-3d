@@ -14,7 +14,7 @@ from cloud_fake_server import FakeCloud, TOKEN
 
 assert os.environ.get('BLENDER_USER_CONFIG'), 'Run with an isolated profile.'
 wk_bridge.PORT = 0
-server = FakeCloud(token=cloud_connection.DEFAULT_PUBLIC_TOKEN)
+server = FakeCloud()
 fabric_ui.STORE.mkdir(parents=True, exist_ok=True)
 backend = os.environ.get('FABRIC_TEST_AGENT', 'fabric_cloud')
 if backend in {'codex', 'claude'}:
@@ -95,8 +95,9 @@ def tick():
         elif phase == 1:
             if '@all' not in last_stats.get('mentions', ''):return .2
             checks.append('actual @mention suggestions and selected ' + expected_agent)
-            assert all(auth == 'Bearer ' + cloud_connection.DEFAULT_PUBLIC_TOKEN for _,_,auth in server.requests)
-            checks.append('bundled public token authenticates automatically; stale saved override is ignored')
+            protected=[auth for _,path,auth in server.requests if path.startswith('/v1/sessions') or path=='/v1/desktop/agents']
+            assert protected and all(auth=='Bearer '+server.token for auth in protected)
+            checks.append('native credentials authenticate without exposing a token to the renderer')
             submit();phase = 2
         elif phase == 2:
             if not last_stats.get('question'):return .2

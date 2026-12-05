@@ -9,7 +9,7 @@ from cloud_fake_server import FakeCloud
 assert os.environ.get('BLENDER_USER_CONFIG'),'Use an isolated profile.'
 wk_bridge.PORT=0
 fabric_ui.STORE.mkdir(parents=True,exist_ok=True)
-server=FakeCloud(token=cloud_connection.DEFAULT_PUBLIC_TOKEN)
+server=FakeCloud()
 (fabric_ui.STORE/'preferences.json').write_text(json.dumps({'cloud_url':server.url,'view_mode':'BLENDER'}))
 result=Path(os.environ['FABRIC_UI_RESULT']);phase=0;started=time.monotonic();changed_at=0;checks=[];identity=None;area=None;thread=None;original=None
 library=wk_bridge.library();library.ED_fabric_thread_is_open.argtypes=[ctypes.c_void_p,ctypes.c_char_p];library.ED_fabric_thread_is_open.restype=ctypes.c_int

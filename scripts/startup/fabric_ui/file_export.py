@@ -83,6 +83,18 @@ def begin(request):
         raise
 
 
+def begin_data_export(identity,raw):
+    """Save the authenticated, sanitized account export through the file picker."""
+    folder=Path(tempfile.mkdtemp(prefix='fabric-history-export-'))
+    (folder/'export.json').write_bytes(raw)
+    PENDING[identity]={'folder':folder,'format':'json','source':'account'}
+    try:
+        result=bpy.ops.fabric.export_file('INVOKE_DEFAULT',request_id=identity,format='json',
+            filepath=str(Path.home()/'Documents'/'Fabric3D-history.json'),filter_glob='*.json')
+        if 'RUNNING_MODAL' not in result:raise RuntimeError('Could not open the history export selector.')
+    except Exception as error:reply(identity,error=str(error))
+
+
 class FABRIC_OT_export_file(Operator,ExportHelper):
     bl_idname='fabric.export_file'
     bl_label='Export scene'
@@ -100,6 +112,12 @@ class FABRIC_OT_export_file(Operator,ExportHelper):
         if not path.parent.is_dir():
             reply(self.request_id,error='The export folder does not exist.');return {'CANCELLED'}
         folder=pending['folder']
+        if pending.get('source')=='account':
+            try:
+                from .ui_commands import atomic_write
+                atomic_write(path,(folder/'export.json').read_bytes());reply(self.request_id,True)
+                return {'FINISHED'}
+            except OSError as error:reply(self.request_id,error=str(error));return {'CANCELLED'}
         options={'format':self.format,'source':pending['source'],'path':str(path)}
         (folder/'options.json').write_text(json.dumps(options))
         log=(folder/'worker.log').open('w');pending['log']=log

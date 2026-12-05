@@ -149,14 +149,12 @@ def show_simple():
     identity = scene.get('fabric_simple_id') or uuid.uuid4().hex
     scene['fabric_simple_id'] = identity
     text = module.active_text()
-    asset=snapshot(bake=True)
+    from . import simple_preview
     revision=scene_signature(scene)
-    if asset.get('materialBakeKey') and asset.get('materialBake',{}).get('state')=='ready':revision+=':'+asset['materialBakeKey']
+    key,status=simple_preview.request(scene,revision,module.STORE)
     payload = {'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-               'createdAt':transition_time,'revision':revision,'draft': module.settings().prompt, 'asset': asset,
-               'messages': module.MESSAGES,
-               'originalMessageCount': (TRANSFER or {}).get('message_count', 0) if (TRANSFER or {}).get('scene_id') == identity else 0,
-               'nonce': uuid.uuid4().hex}
+               'createdAt':transition_time,'metadataOnly':True,'draft':module.settings().prompt,
+               'messages':module.MESSAGES,'originalMessageCount':0,'nonce':uuid.uuid4().hex}
     write_json(module.STORE / 'view-result.json', payload)
     module.settings().view_mode = 'SIMPLE'
     module.save_preferences()
@@ -824,21 +822,10 @@ def native_scene_state(arguments):
     identity = bpy.context.scene.get('fabric_simple_id')
     if arguments.get('sceneId') != identity:
         return None
-    bpy.context.view_layer.update()
-    revision = scene_signature(bpy.context.scene)
-    from . import material_bake
-    key = BAKE_KEYS.get((identity, revision))
-    status = material_bake.state(key, ui().STORE) if key else {'state': 'idle'}
-    display_revision = revision + (':' + key if key and status['state'] == 'ready' else '')
-    if arguments.get('revision') == display_revision:
-        return {'sceneId': identity, 'revision': display_revision, 'materialBake': status}
-    asset = snapshot(bake=True)
-    key = asset.get('materialBakeKey')
-    BAKE_KEYS.clear()
-    BAKE_KEYS[(identity, revision)] = key
-    status = asset['materialBake']
-    display_revision = revision + (':' + key if key and status['state'] == 'ready' else '')
-    return {'sceneId': identity, 'revision': display_revision, 'asset': asset, 'materialBake': status}
+    from . import simple_preview
+    revision=scene_signature(bpy.context.scene)
+    key,status=simple_preview.request(bpy.context.scene,revision,ui().STORE)
+    return {'sceneId':identity,**simple_preview.result(key,ui().STORE,arguments.get('revision'))}
 
 
 def rename_conversation(arguments):

@@ -46,6 +46,10 @@
 namespace blender {
 
 const EnumPropertyItem rna_enum_preference_section_items[] = {
+    /* Fabric's presentation-only account context. Keep its ID outside upstream
+     * DNA section IDs; no account data or credentials enter user preferences. */
+    {240, "ACCOUNT", 0, "Account", "Fabric account, usage, billing and privacy"},
+    RNA_ENUM_ITEM_SEPR,
     {USER_SECTION_INTERFACE, "INTERFACE", 0, "Interface", ""},
     {USER_SECTION_VIEWPORT, "VIEWPORT", 0, "Viewport", ""},
     {USER_SECTION_LIGHT, "LIGHTS", 0, "Lights", ""},

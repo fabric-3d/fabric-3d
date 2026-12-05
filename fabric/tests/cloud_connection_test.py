@@ -28,7 +28,7 @@ class CloudConnectionTests(unittest.TestCase):
                 result = cloud.probe()
                 self.assertEqual(result['state'], state)
                 self.assertFalse(result['authenticated'])
-                self.assertNotIn(cloud.PUBLIC_TOKEN, str(result))
+                self.assertNotIn('Bearer ', str(result))
 
     def test_background_check_returns_immediately_and_is_coalesced(self):
         entered, release = threading.Event(), threading.Event()

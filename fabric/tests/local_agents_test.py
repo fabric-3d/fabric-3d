@@ -31,7 +31,7 @@ class LocalAgents(unittest.TestCase):
         def execute(tool, args, scene):
             self.assertEqual(threading.get_ident(), main);calls.append(tool)
             return {'objects': [], 'output': 'fixture'}, False
-        native.execute = execute;native.snapshot = lambda scene: {'meshes': []}
+        native.execute_local = execute;native.snapshot = lambda scene: {'meshes': []}
         args = {'jobId': 'job', 'sceneId': 'same-scene', 'agentBackend': backend, 'agent': 'all', 'prompt': 'Make a cube', 'progress': {'__fabric_channel__': 'events'}}
         with patch.object(cloud, 'find_cli', return_value=str(self.fixture)), patch.dict(sys.modules, {'fabric_ui.native_tools': native}), patch.object(pkg, 'native_tools', native, create=True), patch.object(sessions, 'emit', side_effect=lambda channel, event: events.append(event)):
             job = local.LocalJob(args, None, self.root)

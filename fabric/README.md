@@ -55,7 +55,9 @@ or Fabric Cloud through its HTTP desktop-session API. Local agents connect to
 standard native Blender tools through the bundled stdio MCP bridge. Each backend
 keeps a separate CLI session per conversation and model. Provider credentials,
 private Fabric skills and modeling algorithms are not packaged in this GUI.
-Cloud model services remain available through the bundled public connection.
+Cloud uses individual guest/account credentials from the OS credential store.
+Account provides usage, billing and privacy controls; the matching server contract
+is documented in `CLOUD_PROTOCOL.md`.
 The prompt picker lists only available backends. Codex-generated images are
 collected from their own runtime session and kept with the chat; existing outputs
 can be recovered without regeneration. Remote reference images are fetched in the

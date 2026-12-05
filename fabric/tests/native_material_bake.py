@@ -63,6 +63,10 @@ shader.inputs['Roughness'].default_value=.65
 other.node_tree.nodes.get('Principled BSDF').inputs['Metallic'].default_value=.3
 other.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value=.65
 fabric_ui.new_conversation(scene)
+if os.environ.get('FABRIC_MULTI_UV'):
+    for name in ['UV secondary','UV third']:obj.data.uv_layers.new(name=name)
+    obj.data.attributes.new('custom_normal','FLOAT_VECTOR','CORNER')
+original_uv_count=len(obj.data.uv_layers)
 original_uv=[tuple(loop.uv) for loop in obj.data.uv_layers.active.data]
 engine=scene.render.engine
 selection=list(bpy.context.selected_objects)
@@ -83,13 +87,21 @@ while True:
 assert status['state']=='ready' and not status.get('warnings'),status
 assert process.wait(timeout=5)==0
 assert engine==scene.render.engine and selection==list(bpy.context.selected_objects)
-assert obj.active_material==material and len(obj.data.uv_layers)==1
+assert obj.active_material==material and len(obj.data.uv_layers)==original_uv_count
 assert original_uv==[tuple(loop.uv) for loop in obj.data.uv_layers.active.data]
 assert counts==[len(bpy.data.materials),len(bpy.data.images),len(bpy.data.node_groups)]
 assert fingerprint==view_host.scene_signature(scene)
-# Poll publishes the finished GLB once, then returns only status on later polls.
+# The display pipeline stages once and performs export, snapshot compression
+# and baking in a worker. Polling never waits for those expensive operations.
 identity=scene['fabric_simple_id']
+started=time.monotonic()
 result=view_host.native_scene_state({'sceneId':identity,'revision':fingerprint})
+assert time.monotonic()-started<3, 'Polling waited for scene export or baking'
+assert result['materialBake']['state']=='baking',result
+while result['materialBake']['state']=='baking':
+    if time.monotonic()-started>100:raise TimeoutError(result)
+    time.sleep(.15)
+    result=view_host.native_scene_state({'sceneId':identity,'revision':fingerprint})
 assert result['materialBake']['state']=='ready' and result['asset']['glb']
 assert result['revision']!=fingerprint
 assert 'asset' not in view_host.native_scene_state({'sceneId':identity,'revision':result['revision']})

@@ -53,6 +53,10 @@ const FabricSplash = (() => {
 
   // The first frame with the splash on screen: the `splash` timing mark.
   function reportPainted() {
+    if(!element()){
+      scope.document?.addEventListener?.('DOMContentLoaded',reportPainted,{once:true});
+      return;
+    }
     const frame = scope.requestAnimationFrame?.bind(scope);
     if (!frame) return;
     frame(() => frame(() => {
@@ -86,7 +90,7 @@ const FabricSplash = (() => {
       try { scope.document.documentElement.dataset.restart = ''; } catch {}
       if (!quiet()) scope.document.addEventListener?.('DOMContentLoaded', quiet, {once: true});
     }
-    if (!state.restarted) reportPainted();
+    reportPainted();
   }
 
   return {status, done, appearance, isRestart, remember, quiet, state};

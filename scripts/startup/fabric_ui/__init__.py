@@ -15,6 +15,7 @@ import uuid
 import bpy
 from bpy.app.handlers import persistent
 from .file_export import FABRIC_OT_export_file
+from . import account_preferences
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Header, Menu, Operator, Panel, PropertyGroup
 
@@ -43,6 +44,7 @@ PAPER_COLORS = {
     'Rose': ('ffe1dc', '3d2d2b'), 'Stone': ('dedede', '2c2c2c')}
 PAPER_ITEMS = [(name, name, 'Use ' + name + ' paper', 'NONE', index)
                for index, name in enumerate(PAPER_COLORS)]
+THEME_UPDATING=False
 
 
 def paper_palette_items(_self, _context):
@@ -50,7 +52,7 @@ def paper_palette_items(_self, _context):
 
 
 def paper_palette_changed(self, context):
-    if INITIALIZED:
+    if INITIALIZED and not THEME_UPDATING:
         apply_theme(self.dark)
         save_preferences()
 
@@ -160,6 +162,15 @@ def append_message(role, text):
     if text:
         message = {'id': uuid.uuid4().hex, 'role': role, 'text': str(text), 'time': time.time()}
         MESSAGES.append(message)
+        if settings().coding_agent in {'codex','claude'} and role in {'You','Fabric','user','assistant'}:
+            from . import account_services
+            conversation=bpy.context.scene.get('fabric_simple_id')
+            args={'conversation_id':conversation,'id':message['id'],'role':'user' if role in {'You','user'} else 'assistant',
+                  'content':str(text),'sent_at':message['time']}
+            def share():
+                try:account_services.share_message(args)
+                except Exception:pass
+            account_services.EXECUTOR.submit(share)
         persist()
         redraw()
         return message
@@ -543,6 +554,13 @@ def update_simple_lighting(cfg, context):
 
 
 class FabricSettings(PropertyGroup):
+    account_plan: EnumProperty(name='Plan',items=account_preferences.plan_items,options={'SKIP_SAVE'})
+    account_pack: EnumProperty(name='Credits',items=account_preferences.pack_items,options={'SKIP_SAVE'})
+    account_purchase_purpose: EnumProperty(name='Use',items=[('personal','Personal','Personal use'),('business','Business','Business use')],default='personal',options={'SKIP_SAVE'})
+    account_checkout_display: EnumProperty(name='Checkout',items=[('browser','Browser','Pay in your browser'),('qr','Scan to pay','Pay with Apple Pay, Google Pay or card on your phone')],default='browser',options={'SKIP_SAVE'})
+    account_training: BoolProperty(name='Conversation training',get=account_preferences.training_get,set=account_preferences.training_set,options={'SKIP_SAVE'})
+    account_email: StringProperty(name='Email',get=account_preferences.email_get,set=account_preferences.email_set,options={'SKIP_SAVE'},maxlen=320)
+    account_password: StringProperty(name='Password',subtype='PASSWORD',get=account_preferences.password_get,set=account_preferences.password_set,options={'SKIP_SAVE'},maxlen=1024)
     cloud_url: StringProperty(name='Cloud URL', default='https://akatary.com/fabric3d')
     show_properties_tabs: BoolProperty(name='Show Properties controls', default=False)
     embedded_renderer: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
@@ -563,7 +581,7 @@ class FabricSettings(PropertyGroup):
     coding_agent: EnumProperty(name='Coding agent', items=coding_items)
     model: StringProperty(name='Model', default='gpt-6-sol')
     effort: EnumProperty(name='Reasoning', items=[(v, n, '') for v, n in [('low', 'Low'), ('medium', 'Medium'), ('high', 'High'), ('xhigh', 'Extra high')]], default='high')
-    dark: BoolProperty(name='Dark appearance', default=True)
+    dark: BoolProperty(name='Dark appearance', default=True,update=paper_palette_changed)
     dev_mode: BoolProperty(name='Developer mode', default=False)
     thoughts_open: BoolProperty(name='Keep activity open', default=False)
     activity_panel_height: IntProperty(default=82, min=70, max=360, options={'HIDDEN', 'SKIP_SAVE'})
@@ -1200,14 +1218,25 @@ def apply_theme(dark):
     redraw()
 
 
+def set_appearance(paper,dark):
+    """Commit paper and appearance together, then repaint once."""
+    global THEME_UPDATING
+    THEME_UPDATING=True
+    try:
+        settings().paper_palette=paper
+        settings().dark=bool(dark)
+    finally:THEME_UPDATING=False
+    apply_theme(settings().dark)
+    save_preferences()
+    return {'paper':settings().paper_palette,'dark':settings().dark}
+
+
 class FABRIC_OT_theme_toggle(Operator):
     bl_idname = 'fabric.theme_toggle'
     bl_label = 'Toggle Fabric appearance'
 
     def execute(self, context):
-        settings().dark = not settings().dark
-        apply_theme(settings().dark)
-        save_preferences()
+        set_appearance(settings().paper_palette,not settings().dark)
         return {'FINISHED'}
 
 
@@ -1249,6 +1278,16 @@ class FABRIC_OT_cloud_recheck(Operator):
         return {'FINISHED'}
 
 
+class FABRIC_OT_account(Operator):
+    bl_idname='fabric.account'
+    bl_label='Account, usage and privacy'
+
+    def execute(self,context):
+        context.preferences.active_section='ACCOUNT'
+        if not context.area or context.area.type!='PREFERENCES':bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
+        return {'FINISHED'}
+
+
 class FABRIC_PT_preferences(Panel):
     bl_label = 'Fabric3D'
     bl_space_type = 'PREFERENCES'
@@ -1276,7 +1315,8 @@ class FABRIC_PT_preferences(Panel):
             path = cloud_connection.find_cli(name)
             col.label(text=(name.title() + ': ' + (path or 'not installed')))
         col.prop(cfg, 'cloud_url')
-        col.label(text='Uses bundled public access automatically.')
+        col.label(text='Individual guest/account credentials are kept in the OS credential store.')
+        col.operator('fabric.account')
         col.operator('fabric.cloud_recheck')
         col.operator('fabric.save_preferences')
 
@@ -1994,8 +2034,8 @@ CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, 
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
            FABRIC_OT_attach, FABRIC_OT_reference_open, FABRIC_PT_transcript, FABRIC_HT_composer,
-           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + SIMPLE_CLASSES
+           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_PT_preferences,
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + SIMPLE_CLASSES + account_preferences.CLASSES
 
 
 def register():
@@ -2004,6 +2044,7 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.WindowManager.fabric = PointerProperty(type=FabricSettings)
+    bpy.app.timers.register(account_preferences.initialize_branding,first_interval=0)
     bpy.context.preferences.view.show_splash = False
     PREVIEWS = bpy.utils.previews.new()
     PREVIEWS.load('fabric-logo', str(ROOT / 'assets/fabric-logo.png'), 'IMAGE')
@@ -2031,8 +2072,11 @@ def register():
 
 
 def unregister():
+    account_preferences.shutdown()
     from . import autosave
     autosave.shutdown()
+    from . import simple_preview
+    simple_preview.stop()
     from . import scene_cache
     if scene_cache.before_save in bpy.app.handlers.save_pre:bpy.app.handlers.save_pre.remove(scene_cache.before_save)
     if scene_cache.reserve_names in bpy.app.handlers.depsgraph_update_post:bpy.app.handlers.depsgraph_update_post.remove(scene_cache.reserve_names)

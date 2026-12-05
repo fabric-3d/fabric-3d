@@ -12,8 +12,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 URL = 'https://akatary.com/fabric3d'
-# Deliberately public, matching the distributed desktop client key.
-PUBLIC_TOKEN = 'fpk_oyheu9JPc5sLjssbsn2YNqBbEWdu4fsHlnmUIJdRNTk'
+# Optional explicit local/test connection override; the GUI never sets a token.
+_TOKEN_OVERRIDE = None
 _LOCK = threading.Lock()
 _RUNNING = False
 _CHECKED = 0
@@ -37,38 +37,30 @@ def find_cli(name):
 
 def configure(url=None, token=None):
     """Called on the UI thread; workers retain an immutable connection tuple."""
-    global URL, PUBLIC_TOKEN, _CHECKED, _STATE
+    global URL, _TOKEN_OVERRIDE, _CHECKED, _STATE
     from urllib.parse import urlsplit
     url = (url or 'https://akatary.com/fabric3d').strip().rstrip('/')
     parsed = urlsplit(url)
     if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('Enter an HTTP(S) cloud URL without credentials or a query.')
-    token = token.strip() if token else DEFAULT_PUBLIC_TOKEN
-    if '\n' in token or '\r' in token:
+    token = token.strip() if token else (_TOKEN_OVERRIDE if url==URL else None)
+    if token and ('\n' in token or '\r' in token):
         raise ValueError('Invalid cloud access token.')
     with _LOCK:
-        if (url, token) == (URL, PUBLIC_TOKEN):return
-        URL, PUBLIC_TOKEN = url, token
+        if (url, token) == (URL, _TOKEN_OVERRIDE):return
+        URL, _TOKEN_OVERRIDE = url, token
         _CHECKED = 0
         _STATE = {'state': 'checking', 'reachable': False, 'authenticated': False,
                   'agents': False, 'label': 'Cloud · connecting…', 'detail': 'Checking Fabric Cloud.'}
 
 
-DEFAULT_PUBLIC_TOKEN = PUBLIC_TOKEN
-
-
 def connection():
-    with _LOCK:return URL, PUBLIC_TOKEN
+    with _LOCK:return URL, _TOKEN_OVERRIDE
 
 
 def get_json(route):
-    # Use the system trust store on macOS; embedded Python has no OpenSSL CA path.
-    cafile = '/etc/ssl/cert.pem' if Path('/etc/ssl/cert.pem').is_file() else None
-    url, token = connection()
-    request = Request(url + route, headers={'Authorization': 'Bearer ' + token,
-                                           'Accept': 'application/json', 'User-Agent': 'Fabric3D/1'})
-    with urlopen(request, context=ssl.create_default_context(cafile=cafile), timeout=6) as response:
-        return json.load(response)
+    from .cloud_sessions import Client
+    with Client().open(route,timeout=6) as response:return json.load(response)
 
 
 def probe():
@@ -83,7 +75,7 @@ def probe():
                 bootstrap = get_json('/v1/ui/bootstrap')
                 agents = isinstance(bootstrap, dict) and bool(bootstrap.get('endpoints', {}).get('http_sessions'))
             except HTTPError as error:
-                agent_error = ('The server rejected bundled public access to agents. Enable public agent access on the server.' if error.code in {401, 403}
+                agent_error = ('Sign in again to connect cloud agents.' if error.code in {401, 403}
                                else 'Cloud agent API is not available on this server.')
             except (URLError, OSError, ValueError, TimeoutError):
                 agent_error = 'Could not check the cloud agent API.'
@@ -93,12 +85,18 @@ def probe():
                 'detail': ('Cloud agent API is available.' if agents else agent_error or 'Cloud agent API is not available on this server.') if connected else 'Cloud workers are not ready.',
                 'url': URL, 'error': None if connected else 'Cloud workers are not ready.'}
     except HTTPError as error:
-        detail = ('Public access was rejected by the cloud.' if error.code in {401, 403}
+        detail = ('Cloud access was rejected. Sign in again from Account.' if error.code in {401, 403}
                   else 'Cloud returned HTTP ' + str(error.code) + '.')
         return {'state': 'authentication_error' if error.code in {401, 403} else 'unavailable',
                 'reachable': True, 'authenticated': False, 'agents': False,
                 'label': 'Cloud · access rejected' if error.code in {401, 403} else 'Cloud · unavailable',
                 'detail': detail, 'error': detail, 'url': URL}
+    except RuntimeError as error:
+        from .cloud_auth import CloudError
+        authentication=isinstance(error,CloudError) and error.status in {401,403}
+        return {'state':'authentication_error' if authentication else 'unavailable','reachable':isinstance(error,CloudError),
+                'authenticated':False,'agents':False,'label':'Cloud · sign in' if authentication else 'Cloud · unavailable',
+                'detail':str(error),'error':str(error),'url':URL}
     except (URLError, OSError, ValueError, TimeoutError):
         return {'state': 'offline', 'reachable': False, 'authenticated': False, 'agents': False,
                 'label': 'Cloud disconnected', 'detail': 'Could not reach Fabric Cloud. Retrying automatically.',
@@ -111,7 +109,7 @@ def _refresh():
         origin = connection()
         result = probe()
         with _LOCK:
-            if origin == (URL, PUBLIC_TOKEN):
+            if origin == (URL, _TOKEN_OVERRIDE):
                 _STATE = result
                 _CHECKED = time.monotonic()
     finally:

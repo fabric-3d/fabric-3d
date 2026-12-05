@@ -202,7 +202,7 @@ def update_layout(force=False):
 
 
 def deliver(identity,result=None,error=None):
-    library().GHOST_FabricWebDeliver(json.dumps({'id':identity,'result':result,'error':str(error) if error else None},ensure_ascii=False).encode())
+    library().GHOST_FabricWebDeliver(json.dumps({'id':identity,'result':result,'error':error if isinstance(error,dict) else str(error) if error else None},ensure_ascii=False).encode())
 
 
 def meta(request):
@@ -331,11 +331,7 @@ def meta(request):
         deliver(request['id'],value)
         return True
     if command=='fabric_theme':
-        module.settings().paper_palette=args.get('paper','Paper')
-        module.settings().dark=bool(args.get('dark'))
-        module.apply_theme(module.settings().dark)
-        module.save_preferences()
-        deliver(request['id'],{})
+        deliver(request['id'],module.set_appearance(args.get('paper','Paper'),bool(args.get('dark'))))
         return True
     return False
 
@@ -366,10 +362,12 @@ def pump():
     if not STARTED:return
     update_layout()
     module=ui()
-    from . import cloud_connection, cloud_sessions
+    from . import cloud_connection, cloud_sessions,account_services
     try:cloud_connection.configure(module.settings().cloud_url)
     except ValueError:pass  # An incomplete Preferences edit must not disable the UI bridge.
     cloud_sessions.pump()
+    account_services.foreground(bpy.context.scene)
+    module.account_preferences.poll()
     update_thread_states()
     for _ in range(20):
         raw=library().GHOST_FabricNextWebRequest()
@@ -378,6 +376,7 @@ def pump():
         identity=request.get('id','')
         if len(identity)!=32 or any(c not in '0123456789abcdef' for c in identity):continue
         try:
+            if account_services.handle(request):continue
             if cloud_sessions.handle(request):continue
             if meta(request):continue
             from . import ui_commands

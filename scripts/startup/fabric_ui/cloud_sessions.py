@@ -53,29 +53,34 @@ def validation_error_message(error):
 
 class Client:
     def __init__(self, connection=None):
-        self.url, self.token = connection or cloud_connection.connection()
+        self.url, self._token = connection or cloud_connection.connection()
+        from .cloud_auth import session
+        self.auth=session(self.url)
+        self.conversation=None
         cafile = '/etc/ssl/cert.pem' if Path('/etc/ssl/cert.pem').is_file() else None
         self.opener = build_opener(NoRedirect(), HTTPSHandler(context=ssl.create_default_context(cafile=cafile)))
 
-    def request(self, route, body=None, timeout=28):
-        if not route.startswith('/v1/') or urlsplit(route).netloc:
+    @property
+    def token(self):return self._token or self.auth.token()
+
+    def open(self,route,data=None,method=None,headers=None,timeout=28):
+        if (not route.startswith('/v1/') and route!='/ready') or urlsplit(route).netloc:
             raise ValueError('Invalid cloud API route.')
-        request = Request(self.url + route, data=json.dumps(body).encode() if body is not None else None,
-                          headers={'Authorization': 'Bearer ' + self.token, 'Accept': 'application/json',
-                                   'Content-Type': 'application/json', 'User-Agent': 'Fabric3D/1'})
+        headers={**(headers or {}),**({'X-Fabric-Conversation':self.conversation} if self.conversation else {})}
+        if not self._token:return self.auth.open(route,data,method,headers,timeout)
+        return self.opener.open(Request(self.url+route,data=data,method=method,headers={**headers,'Authorization':'Bearer '+self._token,'User-Agent':'Fabric3D/1'}),timeout=timeout)
+
+    def request(self, route, body=None, timeout=28, method=None):
         try:
-            with self.opener.open(request, timeout=timeout) as response:
+            with self.open(route,json.dumps(body).encode() if body is not None else None,method,
+                           {'Accept':'application/json','Content-Type':'application/json'},timeout) as response:
                 data = json.load(response)
                 if not isinstance(data, dict):raise ValueError('Invalid cloud API response.')
                 return data
         except HTTPError as error:
-            if error.code == 404:message = 'Cloud agent API is not available on this server.'
-            elif error.code in {401, 403}:message = 'Bundled public access was rejected by the cloud agent API. Enable public agent access on the server.'
-            elif error.code == 429:message = 'The cloud session limit was reached. Wait for a running request to finish.'
-            elif error.code == 422:message = validation_error_message(error)
-            elif error.code == 409:message = 'The cloud session or event cursor has expired. Start a new request; native scene changes are kept.'
-            else:message = 'Cloud agent API returned HTTP ' + str(error.code) + '.'
-            raise RuntimeError(message) from None
+            from .cloud_auth import CloudError,response_error
+            if error.code==422:raise CloudError(422,'validation_error',validation_error_message(error)) from None
+            raise response_error(error) from None
 
 
     def upload_artifact(self, name, raw, mime='application/octet-stream'):
@@ -85,17 +90,16 @@ class Client:
             raise ValueError('Artifact must contain file bytes and be no larger than 50 MB.')
         # The upload endpoint takes a raw body, with its name in the query.
         route='/v1/artifacts?'+urlencode({'name':name})
-        request=Request(self.url+route,data=bytes(raw),method='POST',headers={
-            'Authorization':'Bearer '+self.token,'Content-Type':mime,'Accept':'application/json','User-Agent':'Fabric3D/1'})
         try:
-            with self.opener.open(request,timeout=180) as response:
+            with self.open(route,bytes(raw),'POST',{'Content-Type':mime,'Accept':'application/json'},180) as response:
                 result=json.load(response)
             if not isinstance(result,dict) or not isinstance(result.get('id'),str) or not result['id']:
                 raise ValueError('Cloud did not return an artifact ID for the upload.')
             return result
         except HTTPError as error:
             if error.code==422:raise RuntimeError(validation_error_message(error)) from None
-            raise RuntimeError('Artifact upload failed (HTTP '+str(error.code)+').') from None
+            from .cloud_auth import response_error
+            raise response_error(error) from None
 
 
 def registry(local=True):
@@ -120,7 +124,7 @@ def registry(local=True):
         if not any(a.get('enabled') and not a.get('hidden') for a in value['agents']):
             value['error'] = 'The cloud server has no enabled agents.'
     except (RuntimeError, OSError, ValueError) as error:
-        value = {'agents': [], 'error': str(error).replace(connection[1], '[redacted]')}
+        value = {'agents': [], 'error': str(error).replace(connection[1], '[redacted]') if connection[1] else str(error)}
     with _lock:
         REGISTRY, _registry_at, _registry_connection = value, time.monotonic(), connection
     if local:
@@ -152,11 +156,8 @@ def hello(args):
     result = {names.get(k, k): v for k, v in args.items() if k in names or k in fields}
     efforts = args.get('agentEfforts') or {}
     if efforts.get(args.get('agent')):result['effort'] = efforts[args['agent']]
-    result['client_capabilities'] = {'transport': 'http-poll-v1', 'native_tools': [
-        'get_scene_info', 'get_object_info', 'blender_ui_info', 'blender_operator_info',
-        'blender_operator', 'blender_ui', 'execute_blender_code', 'capture_viewport',
-        'stage_asset', 'stage_image', 'import_asset', 'export_asset'],
-        'python_helpers': 'standard bpy, bmesh and mathutils only', 'discard_python_inspection': False}
+    from .desktop_contract import VERSION,COMMANDS
+    result['client_capabilities'] = {'transport':'http-poll-v1','desktop_protocol':VERSION,'native_tools':list(COMMANDS)}
     # The backend connection/credentials and local native/GLB snapshots are
     # deliberately not serialized into the agent hello.
     return result
@@ -166,12 +167,15 @@ class Job:
     def __init__(self, args, scene=None):
         self.args, self.scene = args, scene
         self.client = Client()
+        self.client.conversation=args.get('sceneId')
         self.id = args['jobId']
         self.channel = (args.get('progress') or {}).get('__fabric_channel__')
         self.session = None
         self.cursor = 0
         self.stopped = threading.Event()
         self.executed = {}
+        self.request_fingerprints = {}
+        self.cloud_revision = None
         self.changed = False
         self.pending_questions = set()
         self.question_lock = threading.Lock()
@@ -208,44 +212,28 @@ class Job:
     def event(self, value):
         kind = value.get('type')
         if kind == 'execute':
+            from . import desktop_contract as contract
             identity = value.get('id')
-            if not isinstance(identity, str) or not identity:raise ValueError('Invalid cloud tool request.')
+            if not isinstance(identity,str) or not 1<=len(identity)<=200:raise contract.ContractError('Invalid cloud request ID.')
+            try:
+                value=contract.validate_event(value)
+                digest=contract.fingerprint(value)
+                if identity in self.request_fingerprints and self.request_fingerprints[identity]!=digest:
+                    raise contract.ContractError('A replayed request ID contains different arguments.','replay_conflict')
+            except contract.ContractError as error:
+                self.message({'type':'tool_result','id':identity,'result':error.result()});return
             if identity not in self.executed:
                 from . import native_tools
-                def execute():
-                    if self.stopped.is_set():return {'error': 'Request stopped; no tool was executed.'}
-                    try:
-                        if value['tool'] in {'execute_blender_code','blender_operator','blender_ui','import_asset'}:
-                            from . import autosave
-                            autosave.mark_scene(self.scene)
-                        self.visual.update(agent=value.get('agent') or self.visual['agent'], active=True)
-                        self.changed |= value['tool'] in {'execute_blender_code', 'blender_operator', 'blender_ui', 'import_asset'}
-                        result, changed = native_tools.execute(value['tool'], value.get('arguments') or {}, self.scene)
-                        focus = native_tools.focus(self.scene, value.get('arguments') or {}) if hasattr(native_tools, 'focus') else None
-                        if focus:
-                            self.visual.update(focus)
-                            emit(self.channel, {'kind': 'focus', 'agent': self.visual['agent'], 'name': focus['object'],
-                                                'point': focus['point'], 'message': 'Working on'})
-                        self.changed |= changed
-                        if changed and wk_preview_needed(self.scene):
-                            from . import view_host
-                            with native_tools.context(self.scene):
-                                preview = view_host.snapshot(preview=True)
-                            emit(self.channel, {'kind': 'preview', **preview})
-                        return {'result': result}
-                    except Exception as error:return {'error': str(error)}
-                self.executed[identity] = self.native_result(on_main(execute))
+                self.request_fingerprints[identity]=digest
+                def execute(name,args,scene):
+                    result,changed=native_tools.execute_cloud(name,args,scene,self.cloud_revision)
+                    self.cloud_revision=result.get('revision',self.cloud_revision)
+                    return result,changed
+                self.executed[identity]=self.execute_native(value['tool'],value['arguments'],value.get('agent'),execute)
             self.message({'type': 'tool_result', 'id': identity, 'result': self.executed[identity]})
         elif kind == 'question':
-            with self.question_lock:self.pending_questions.add(value['id'])
-            review = bool(re.search(r'\breference\b', value.get('question', ''), re.I))
-            pictures = [self.images.inline(item, 'reference' if review or item.get('reference') else item.get('role', 'image'))
-                        for item in value.get('images', []) if isinstance(item, dict)]
-            pictures = [item for item in pictures if item]
-            self.question_images[value['id']] = pictures
-            self.update_visual(question=True)
-            value = {**value, 'images': pictures}
-            emit(self.channel, {'kind': 'cloud_question', **{k: v for k, v in value.items() if k != 'type'}})
+            from .desktop_contract import validate_event
+            self.question(validate_event(value))
         elif kind == 'ui_event':
             event = value['event']
             if event.get('kind') == 'focus':self.update_visual(object=event.get('name'), point=event.get('point'), agent=event.get('agent') or self.visual['agent'])
@@ -266,9 +254,58 @@ class Job:
             return value
         elif kind == 'stopped':self.stopped.set()
 
+    def execute_native(self,name,args,agent,executor):
+        """Shared scheduling only; the caller supplies its fixed executor."""
+        def execute():
+            if self.stopped.is_set():return {'error':'Request stopped; no tool was executed.'}
+            try:
+                from . import native_tools
+                if name in {'execute_blender_code','blender_operator','blender_ui','import_asset'}:
+                    from . import autosave
+                    autosave.mark_scene(self.scene)
+                self.visual.update(agent=agent or self.visual['agent'],active=True)
+                result,changed=executor(name,args,self.scene)
+                self.changed|=changed
+                if changed:
+                    from .account_services import event
+                    event(self.args.get('sceneId'),'native_action')
+                focus=native_tools.focus(self.scene,args) if hasattr(native_tools,'focus') else None
+                if focus:
+                    self.visual.update(focus)
+                    emit(self.channel,{'kind':'focus','agent':self.visual['agent'],'name':focus['object'],'point':focus['point'],'message':'Working on'})
+                if changed and wk_preview_needed(self.scene):
+                    from . import view_host
+                    with native_tools.context(self.scene):preview=view_host.snapshot(preview=True)
+                    emit(self.channel,{'kind':'preview',**preview})
+                return {'result':result}
+            except Exception as error:
+                from .desktop_contract import ContractError
+                if isinstance(error,ContractError):return error.result()
+                # A local script/operator can fail after changing the scene.
+                self.changed|=name in {'execute_blender_code','blender_operator','blender_ui','import_asset'}
+                return {'error':str(error)}
+        return self.native_result(on_main(execute))
+
+    def question(self,value):
+        with self.question_lock:self.pending_questions.add(value['id'])
+        review=bool(re.search(r'\breference\b',value.get('question',''),re.I))
+        pictures=[self.images.inline(item,'reference' if review or item.get('reference') else item.get('role','image'))
+                  for item in value.get('images',[]) if isinstance(item,dict)]
+        pictures=[item for item in pictures if item]
+        self.question_images[value['id']]=pictures
+        self.update_visual(question=True)
+        emit(self.channel,{'kind':'cloud_question',**{k:v for k,v in value.items() if k!='type'},'images':pictures})
+
     def run(self):
         try:
             if self.stopped.is_set():return self.finish(stopped=True)
+            from .desktop_contract import VERSION,COMMANDS
+            protocol=self.client.request('/v1/desktop/protocol')
+            if type(protocol.get('version')) is not int or protocol['version']!=VERSION or protocol.get('python_execution') is not False or not set(COMMANDS)<=set(protocol.get('commands',{})):
+                raise RuntimeError('Cloud desktop protocol is incompatible. Update Fabric3D and the server together.')
+            if self.scene is not None:
+                from . import native_tools
+                self.cloud_revision=on_main(lambda:native_tools.scene_revision(self.scene)).result(timeout=30)
             created = self.client.request('/v1/sessions', hello(self.args))
             self.session = created.get('id')
             if not isinstance(self.session, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', self.session):
@@ -304,7 +341,9 @@ class Job:
             if self.session:
                 try:self.message({'type': 'stop'})
                 except Exception:pass
-            raise RuntimeError(str(error).replace(self.client.token, '[redacted]')) from None
+            from .cloud_auth import CloudError
+            if isinstance(error,CloudError):raise
+            raise RuntimeError(str(error).replace(self.client._token, '[redacted]') if self.client._token else str(error)) from None
 
     def finish(self, result=None, stopped=False):
         result = result or {}
@@ -386,7 +425,9 @@ def handle(request):
     def run():
         result, error = None, None
         try:result = work()
-        except Exception as failure:error = str(failure)
+        except Exception as failure:
+            from .cloud_auth import CloudError
+            error=failure.public() if isinstance(failure,CloudError) else str(failure)
         def done():
             if command == 'generate_scene':
                 job.visual['active'] = False

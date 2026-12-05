@@ -23,6 +23,75 @@
 #import <Metal/Metal.h>
 #import <WebKit/WebKit.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
+
+/* Cover the native startup layout before the first window is ordered onscreen.
+ * Hand off only after the web loading screen has painted, not just loaded. */
+@interface FabricStartupCover : NSView
+@end
+
+@implementation FabricStartupCover
+- (BOOL)isOpaque { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)drawRect:(NSRect)dirty
+{
+  const BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
+      @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+  NSColor *paper = dark ? [NSColor colorWithWhite:43.0 / 255 alpha:1] :
+      [NSColor colorWithRed:240.0 / 255 green:239.0 / 255 blue:233.0 / 255 alpha:1];
+  [paper setFill];
+  NSRectFill(self.bounds);
+  const CGFloat center = (self.bounds.size.height - 29) / 2;
+  NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:
+      @"fabric-simple-ui/icons/fabric-3d.png"];
+  NSImage *logo = [[NSImage alloc] initWithContentsOfFile:path];
+  [logo drawInRect:NSMakeRect((self.bounds.size.width - 64) / 2, center + 1, 64, 64)
+          fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+  [logo release];
+  NSDictionary *wordStyle = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+      NSKernAttributeName:@2.3, NSForegroundColorAttributeName:dark ? NSColor.whiteColor : NSColor.labelColor};
+  NSString *word = @"FABRIC 3D";
+  [word drawAtPoint:NSMakePoint((self.bounds.size.width - [word sizeWithAttributes:wordStyle].width) / 2,
+                                center - 31) withAttributes:wordStyle];
+  NSDictionary *statusStyle = @{NSFontAttributeName:[NSFont systemFontOfSize:14],
+      NSForegroundColorAttributeName:dark ? [NSColor colorWithWhite:.68 alpha:1] : NSColor.secondaryLabelColor};
+  NSString *status = @"Starting Fabric…";
+  [status drawAtPoint:NSMakePoint((self.bounds.size.width - [status sizeWithAttributes:statusStyle].width) / 2,
+                                  center - 65) withAttributes:statusStyle];
+}
+@end
+
+static char fabric_startup_cover_key;
+static bool fabric_startup_installed = false;
+
+static NSView *fabric_startup_cover(NSWindow *window)
+{
+  return (NSView *)objc_getAssociatedObject(window, &fabric_startup_cover_key);
+}
+
+static void fabric_startup_install(NSWindow *window)
+{
+  if (fabric_startup_installed || getenv("FABRIC_UI_NATIVE_ONLY")) return;
+  NSString *html = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"fabric-simple-ui/index.html"];
+  if (![NSFileManager.defaultManager fileExistsAtPath:html]) return;
+  fabric_startup_installed = true;
+  FabricStartupCover *cover = [[FabricStartupCover alloc] initWithFrame:window.contentView.bounds];
+  cover.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  cover.wantsLayer = YES;
+  cover.accessibilityLabel = @"Loading Fabric3D";
+  [window.contentView addSubview:cover positioned:NSWindowAbove relativeTo:nil];
+  objc_setAssociatedObject(window, &fabric_startup_cover_key, cover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [cover setNeedsDisplay:YES];
+  [cover release];
+}
+
+static void fabric_startup_finish(NSWindow *window)
+{
+  NSView *cover = fabric_startup_cover(window);
+  if (!cover) return;
+  [cover removeFromSuperview];
+  objc_setAssociatedObject(window, &fabric_startup_cover_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 /* --------------------------------------------------------------------
  * Blender window delegate object.
@@ -484,6 +553,7 @@ GHOST_WindowCocoa::GHOST_WindowCocoa(GHOST_SystemCocoa *systemCocoa,
     if (state == GHOST_kWindowStateFullScreen && !getenv("FABRIC3D_TEST_WINDOW")) {
       setState(GHOST_kWindowStateFullScreen);
     }
+    if (!custom_popup) fabric_startup_install(window_);
     [window_ makeKeyAndOrderFront:nil];
 
     updateDrawingSize();
@@ -1479,6 +1549,16 @@ static NSDictionary *fabric_clipboard_contents()
 @interface FabricEmbeddedBridge : NSObject <WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate>
 @end
 @implementation FabricEmbeddedBridge
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation
+     withError:(NSError *)error
+{
+  fabric_startup_finish(webView.window);
+}
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation
+     withError:(NSError *)error
+{
+  fabric_startup_finish(webView.window);
+}
 - (void)parentFrameChanged:(NSNotification *)notification { fabric_web_frame(); }
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
 {
@@ -1505,6 +1585,10 @@ static NSDictionary *fabric_clipboard_contents()
   if (![message.body isKindOfClass:[NSString class]]) return;
   NSData *data = [(NSString *)message.body dataUsingEncoding:NSUTF8StringEncoding];
   NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if ([request[@"command"] isEqual:@"startup_mark"] &&
+      [request[@"args"][@"name"] isEqual:@"splash"]) {
+    fabric_startup_finish(message.webView.window);
+  }
   if ([request[@"command"] isEqual:@"fabric_clipboard_read"]) {
     NSDictionary *reply = @{@"id": request[@"id"], @"result": fabric_clipboard_contents()};
     NSData *encoded = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
@@ -1597,6 +1681,8 @@ extern "C" bool GHOST_FabricEmbeddedView(const char *url, bool simple)
     [[NSNotificationCenter defaultCenter] addObserver:bridge selector:@selector(parentFrameChanged:)
         name:NSViewFrameDidChangeNotification object:window.contentView];
     [window.contentView addSubview:web];
+    NSView *cover = fabric_startup_cover(window);
+    if (cover) [window.contentView addSubview:cover positioned:NSWindowAbove relativeTo:web];
     [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@(url)]]];
     [configuration release];
   }

@@ -1,112 +1,93 @@
-# Embedded GUI cloud contract
+# Fabric desktop cloud contract
 
-The GUI is an HTTP client and native Blender executor. It contains no agent
-prompts, private skills, provider adapters or Fabric modeling algorithms.
+The public client follows the server’s `docs/accounts.md`, `docs/desktop.md`,
+and `GET /v1/desktop/protocol`. Private algorithms, prompts and workers remain
+on the server. Deploy the matching account and desktop protocol together.
 
-## Connection
+## Account connection
 
-Preferences → System → Fabric3D contains the base Cloud URL, which defaults to
-`https://akatary.com/fabric3d`. The embedded GUI always uses its bundled public
-access key automatically, including for agent discovery and sessions. Saved
-personal-token overrides are ignored. All requests send `Authorization: Bearer
-<bundled-public-token>`. The server must authorize that key for agent sessions.
-Rejected credentials and missing routes remain visible errors. The client never
-substitutes a fake agent list. HTTP redirects are rejected for session traffic.
+The default base URL is `https://akatary.com/fabric3d`. No shared access key ships
+in the GUI. An installation enrolls or resumes through `POST /v1/auth/guest`
+with a persistent random UUID and secret. Access, refresh and device credentials
+are kept in the OS credential store, never renderer storage. A cross-process lock
+covers credential reads, single-use refresh and atomic persistence. An ambiguous
+refresh cannot replay its token; a guest resumes the same installation, and a
+member signs in again.
 
-There is no personal-token field in the embedded UI. The bundled key is sent in
-request headers, never in the agent prompt/hello.
+Settings → Account uses native preferences controls for sign-in, usage, Upgrade,
+credits and collapsed privacy/usage details. Welcome offers Google, email and
+guest access. Email registration/sign-in and password reset are native forms in
+Account. Password fields use runtime-only getters/setters, clear on submission
+or leaving Account, and never enter renderer storage, preferences or scene files.
+Google authorization uses the system browser. Email verification/recovery links
+use a loopback PKCE callback, with new passwords entered back in Account.
+`POST /v1/auth/link` converts a guest without replacing their conversation,
+scene or consumed allowance; returning accounts use `/v1/auth/exchange`.
 
-## Routes
+`GET /v1/me` supplies authoritative balances and privacy state. Included Fabric
+hours are cost-weighted usage, not elapsed clock time. Free includes 20/month,
+limited to 5/week; monthly plans are $50/100, $100/220 and $200/480 hours.
+The server catalog separately advertises $25/50, $50/120 and $100/250 credit
+packs and their availability. Purchased credits carry over. Reserved usage is
+not subtracted again from the balance returned by the server.
 
-| Method | Path | Response |
-| --- | --- | --- |
-| GET | `/ready` | `{ "ready": true }` or `{ "ok": true }` |
-| GET | `/v1/ui/bootstrap` | `{ "endpoints": { "http_sessions": "/v1/sessions" } }` |
-| GET | `/v1/desktop/agents` | `{ "agents": [...] }` |
-| POST | `/v1/sessions` | `201 { "id": "...", "transport": "http-poll-v1", "after": 0 }` |
-| GET | `/v1/sessions/{id}/events?after={cursor}` | `{ "events": [{ "sequence": 1, "event": {...} }], "after": 1, "done": false }` |
-| POST | `/v1/sessions/{id}/messages` | `202 { "accepted": true }` |
+Guests sign in before purchasing. Checkout sends `kind`, `product`, `purpose`
+(`personal` or `business`) and a stable UUID `request_id`; the portal and Checkout
+open only verified Stripe URLs in the system browser. Scan to pay displays a locally generated QR of the same
+verified checkout URL, allowing Apple Pay, Google Pay or card payment on a phone.
+It does not generate an Apple wallet authorization token. Returning or keeping
+Account open refreshes `/v1/me`; redirects never unlock usage.
+A typed HTTP 402 preserves the prompt and attachments and offers plans/credits
+and an explicit retry. Refreshing balances never retries generation.
 
-Agent display fields: `id`, `name`, `description`, `role`, `enabled`, `hidden`,
-`coordinator`, `builtin`. No instructions or skill bodies are needed on the UI.
+Training permission is separate, optional and off by default. The current notice
+and version come from `/v1/auth/config`. Consent can be withdrawn through
+`PUT /v1/me/consent`. History export and confirmed cloud-data deletion use
+`GET /v1/me/export` and `DELETE /v1/me/data`; local scenes remain open.
+Only new local conversation text after consent is eligible for upload, with
+UUID message IDs and timezone-aware timestamps. Existing history is not backfilled.
+Telemetry sends only typed events, IDs and bounded durations—no credentials,
+message content, images or mesh bytes. Native foreground heartbeats work in
+both views. Direct jobs/tools send `X-Fabric-Conversation`; agent sessions use
+the same stable `scene_id` throughout the conversation.
 
-The session hello contains `prompt`, `agent`, `scene_id`, `conversation`,
-`attachments`, `image_library`, `selection`, `selected_regions`, `render_view`,
-`tools`, `image_size`, `agent_budgets`, `agent_efforts`, `effort`, `turn_time_s`,
-`harness`, `reviewer` and reference-review fields when supplied. Attachments use
-`{ "name": "reference.png", "data": "<base64>" }`. The client's own native
-scene/GLB snapshots and connection credentials are not sent in the hello.
-`client_capabilities` advertises the implemented desktop primitives and limits.
+## Restricted execution
 
-## Events and replies
+Before creating a cloud run, the client checks the published protocol and sends
+`client_capabilities.desktop_protocol: 1` and its implemented `native_tools`.
+Incoming execute/question envelopes require `desktop_protocol: 1`. Unknown
+fields, unsupported versions, commands, operators and operator properties are
+rejected before the main-thread queue. Validation errors are structured. There
+is no cloud Python fallback and no payload field selecting a local executor.
 
-Supported server events:
+Cloud commands are `get_scene_info`, `get_object_info`, `blender_ui_info`,
+`blender_operator_info`, `blender_operator`, `blender_ui`, `capture_viewport`,
+`export_asset` and `import_asset`. The reviewed operator/property allowlist is
+implemented in `desktop_contract.py` from the server’s published contract.
+Local user/Codex/Claude scripting has a separate `execute_local` entry point.
 
-- `started`, `progress`: activity/status with optional `agent`, `message`.
-- `message`: completed assistant text in `message`, displayed while the run continues.
-- `usage`: token usage in `usage`.
-- `ui_event`: an existing Fabric UI progress event under `event`.
-- `notes_taken`: IDs of user steering notes read by the agent.
-- `execute`: `{ "id": "call-id", "tool": "...", "arguments": {...} }`.
-- `question`: `{ "id": "question-id", "question": "...", "options": [...], "images": [...] }`.
-- `completed`: `summary`, optional `agent`, `generated_images`, `usage`,
-  `library_used`, `editor_action`.
-- `error`: `message`. `stopped` marks cancellation.
+Cloud edits check the scene revision captured for that session or its latest
+inspection. A conflicting edit returns `revision_conflict`; it cannot overwrite
+a newer user edit. Exports require exact existing objects or the current
+selection. GLB/binary FBX imports add geometry, materials, rigs and animation,
+preserve selection and unrelated objects, and create an undo boundary. Import
+failures remove newly created objects. External-resource GLBs, disguised files
+and `.blend` handoffs are rejected; script execution is disabled during import.
+This protocol does not support replacing an arbitrary live `.blend` scene.
 
-Messages returned by the client:
+Request IDs replay their cached result only for the identical request. Reusing
+an ID with different content returns `replay_conflict`. Sequence gaps fail
+explicitly. Only safe GET polling retries after transport disconnects; POST
+creation and generation are never blindly replayed.
 
-```json
-{"type":"tool_result","id":"call-id","result":{"result":{"output":"..."}}}
-{"type":"tool_result","id":"call-id","result":{"error":"actual failure"}}
-{"type":"answer","id":"question-id","result":{"answer":"user's reply"}}
-{"type":"note","id":1,"message":"user steering"}
-{"type":"control","command":"retry_scene_provider","jobId":"..."}
-{"type":"stop"}
-```
+Uploads send raw bytes to `POST /v1/artifacts?name=<encoded filename>` with
+individual authorization. Binary downloads, JSON requests and uploads share
+the same refresh-aware transport. Redirects never forward credentials.
 
-Events must have monotonically increasing contiguous sequence numbers, beginning
-at 1. Duplicate replay is ignored and native call IDs are cached within a run.
-Safe GET polling retries after temporary disconnects; session creation and
-message POSTs are not blindly retried. Keep completed sessions/events long enough
-for the client to receive their terminal event. Long native calls renew the
-session lease with read-only polling. Session ownership/auth belongs to the server.
+## Validation
 
-## Artifact uploads
-
-Local agents use `upload_artifact` to upload an attachment/library entry, a retained
-artifact handle or a file produced in the current runtime session. The client sends
-raw file bytes to `POST /v1/artifacts?name=<URL-encoded filename>` with the actual
-media type and bundled authorization header. The response must contain an artifact
-ID. Uploads are not retried automatically and redirects are rejected. The generic
-`fabric_cloud_request` JSON tool rejects artifact uploads and directs the agent to
-this binary tool. HTTP 422 errors retain field locations and messages without
-including rejected input values or credentials.
-
-## Native executor
-
-Implemented tools: `get_scene_info`, `get_object_info`, `blender_ui_info`,
-`blender_operator_info`, `blender_operator`, `blender_ui`,
-`execute_blender_code`, `capture_viewport` (`capture_view` alias), `stage_asset`,
-`stage_image`, `import_asset`, `export_asset`.
-
-`execute_blender_code` executes intended live edits with standard `bpy`, `bmesh`
-and `mathutils`. It returns captured `output` and an optional JSON-compatible
-`result` variable. Arbitrary discard/inspect Python is rejected; use structured
-inspection tools. Private Fabric helper functions are not injected. The server
-must execute those workflows remotely and call the advertised native primitives
-for their ordinary Blender steps. Unsupported tools return an explicit error.
-
-Native operations run on Blender's main thread and target the run's owning
-scene. Preview geometry updates Simple view during edits; completion/cancellation
-returns a native/GLB snapshot to the shared UI. Standard imports support GLB,
-glTF, FBX and OBJ; scene export returns base64 GLB.
-
-## Local validation without models
-
-`cloud_fake_server.py` implements the protocol without a model or paid job.
-`cloud_sessions_test.py` covers actual HTTP discovery, auth failures, redirects,
-replay, reconnects, question replies and cancellation. `native_cloud_chat.py`
-drives the actual embedded composer against that fixture and validates a live
-native edit, @mentions, visible replies, question answers and cancellation.
-`native_cloud_tools.py` covers scene isolation and real GLB export/stage/import.
-Run native fixtures with an isolated `BLENDER_USER_CONFIG`.
+Local fixtures cover account linking, credential rotation, ambiguous refresh,
+consent withdrawal, checkout, typed 402 errors, rejected scripting, malformed
+requests, protocol mismatches, replay and real native GLB application. Native
+WKWebView fixtures exercise the actual account/composer flow without calling
+models, Supabase or Stripe. Use an isolated `BLENDER_USER_CONFIG` for fixtures.

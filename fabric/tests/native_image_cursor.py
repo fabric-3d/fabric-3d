@@ -16,7 +16,7 @@ from cloud_fake_server import FakeCloud, fixture_png
 
 assert os.environ.get('BLENDER_USER_CONFIG'), 'Use an isolated test profile.'
 wk_bridge.PORT=0
-server=FakeCloud(token=cloud_connection.DEFAULT_PUBLIC_TOKEN);server.deny_agents=True
+server=FakeCloud();server.deny_agents=True
 fabric_ui.STORE.mkdir(parents=True,exist_ok=True)
 fixture=fabric_ui.STORE/'fixture-codex';fixture.write_bytes(Path(__file__).with_name('local_cli_fixture.py').read_bytes());fixture.chmod(0o755)
 cloud_connection.find_cli=lambda name:str(fixture) if name=='codex' else None

@@ -11,11 +11,12 @@
     tip.className='viewport-tip';tip.hidden=true;tip.setAttribute('role','tooltip');
     root.append(tip);
     const tipFor=target=>target?.closest?.('.viewport-toolstrip button,.viewport-header button,.viewport-toolstrip select,.viewport-header select,'
-      +'.outliner-tab,.outliner-close,.titlebar .window-tools>.app-menu-anchor>button,.window-controls button,.content-topbar button');
+      +'.outliner-tab,.outliner-close,.titlebar .window-tools>.app-menu-anchor>button,[data-theme-toggle],[data-allowance-ring],.window-controls button,.content-topbar button');
     const show=button=>{
       if(button.title){button.dataset.tip=button.title;button.removeAttribute('title')}
       const text=button.dataset.tip||button.getAttribute('aria-label');
       if(!text)return;
+      tip.classList.toggle('allowance-tip',button.matches('[data-allowance-ring]'));
       tip.textContent=text;tip.hidden=false;
       const box=button.getBoundingClientRect(),strip=!!button.closest('.viewport-toolstrip'),notch=button.matches('.outliner-tab');
       const width=tip.offsetWidth,height=tip.offsetHeight;
@@ -131,7 +132,7 @@
   const agentColors=document.createElement('style');
   document.head.append(agentColors);
   const themes={
-    Paper:null,
+    Paper:['#f0efe9','#e5e5e3','#3e3e40','#1c1c1e','#5e5e62','#2b2b2b','#3a3a3a','#d6d6d2','#f0f0f0','#aaa'],
     Sky:['#d9ecff','#c7def5','#2d5b84','#17384f','#3c5f79','#24323d','#31414f','#a5cde9','#e1edf7','#c1d4e2'],
     Lemon:['#fff6cc','#ebe2b6','#7d6625','#4e4210','#786833','#363126','#464030','#dac781','#f5edcf','#ddd2ac'],
     Mint:['#ddf4e5','#c8e1d1','#2f6a4f','#1f4c38','#44745f','#25372c','#33483b','#9acfb0','#e1f1e6','#c1d8ca'],
@@ -712,6 +713,10 @@
 
   function record(target, sender, message, image, skills){
     target.messages.push([sender,message,Date.now(),image,skills,target.job?.efforts]);
+    const turn=target.messages.at(-1);
+    const backend=FabricAgentChoice.effective(target,defaultAgentChoice())?.backend;
+    if(['codex','claude'].includes(backend)&&(sender==='You'||sender==='Fabric'||String(sender).startsWith('@')))
+      window.FabricAccount?.message(target.sceneId,sender==='You'?'user':'assistant',String(message??''),turn[2],target.messages.length);
     // A vague first message ("can you make her?") is titled once @all's
     // first reply says what is being made.
     const wait=target.job?.titleWait;
@@ -1306,6 +1311,7 @@
       try{target.asset=await commitDeletions(asset,names,target.title,target.sceneId,target.deleteSource??null)}
       finally{committingDeletions.delete(target)}
       target.deletedObjects=target.deletedObjects.filter(name=>!names.includes(name));
+      window.FabricAccount?.event(target.sceneId,'deleted');
     }
   }
 
@@ -2230,7 +2236,7 @@
   afterStartup(()=>checkServer());
   find('[data-cloud-connection]')?.addEventListener('click',()=>checkServer(true));
   const agentBackend=find('[data-agent-backend]');
-  const serverToken=find('[data-fabric-server-token]');
+  const serverToken={value:''}; // Credentials stay in the native OS credential store.
   const roomCode=find('[data-room-code]');
   const roomStatus=find('[data-room-status]');
   function newId(){
@@ -2254,48 +2260,22 @@
   }).catch(()=>{});
   // The server URL is built into the app; drop the URL older versions stored.
   localStorage.removeItem('fabric-server-url');
-  serverToken.value=localStorage.getItem('fabric-server-token')||'';
-  if(window.__fabricEmbedded){
-    serverToken.value='';serverToken.disabled=true;serverToken.closest('label').hidden=true;
-    localStorage.removeItem('fabric-server-token');
-  }
+  localStorage.removeItem('fabric-server-token');
   const accountStatus=find('[data-fabric-account]');
   const roomHint=find('[data-room-hint]');
-  // Personal token only; Rust adds the server URL and, for image generation
-  // and hosted models, falls back to the shared token when this is blank.
-  const serverConfig=()=>({token:serverToken.value.trim(),id:installId});
-  let accountLookup=0;
+  const serverConfig=()=>({id:installId});
+  window.FabricAccount=window.__fabricEmbedded?FabricAccountUI.create({invoke,active:()=>chats.some(item=>item.busy),onRefresh:state=>{
+    const me=state?.me;accountStatus.textContent=me?'Fabric Cloud · '+(me.guest?'Guest':me.email||'Signed in'):'Sign in from Account.';
+    const ring=find('[data-allowance-ring]'),usage=FabricAllowance.describe(state);
+    ring.style.setProperty('--allowance',usage.fraction??0);
+    ring.toggleAttribute('data-unknown',usage.fraction===null);
+    ring.title=usage.label;ring.setAttribute('aria-label',usage.label);
+  }}):null;
   async function refreshFabricAccount(){
-    const check=++accountLookup;
-    // Rooms need a personal token, whichever agent is selected.
-    const hasToken=!!serverToken.value.trim();
-    roomHint.hidden=hasToken;
-    find('[data-room-create]').disabled=!hasToken;
-    find('[data-room-join]').disabled=!hasToken;
-    if(window.__fabricEmbedded){
-      accountStatus.textContent='Uses bundled public access automatically.';roomHint.hidden=true;return;
-    }
-    if(!hasToken){
-      accountStatus.textContent='Enter the access token that comes with your Fabric Cloud plan.';
-      return;
-    }
-    accountStatus.textContent='Checking access…';
-    try{
-      const account=await invoke('fabric_account',{remote:serverConfig()});
-      const tier=String(account.tier??'').trim();
-      if(check===accountLookup)accountStatus.textContent='Fabric Cloud · '+(tier?tier[0].toUpperCase()+tier.slice(1)+' tier':'Connected');
-    }catch(error){
-      if(check===accountLookup)accountStatus.textContent=String(error);
-    }
+    find('[data-room-create]').disabled=true;find('[data-room-join]').disabled=true;
+    roomHint.hidden=false;roomHint.textContent='Collaboration rooms are unavailable with this cloud server.';
+    await window.FabricAccount?.refresh({welcome:true});
   }
-  serverToken.onchange=()=>{
-    if(window.__fabricEmbedded){
-      serverToken.value='';return;
-    }
-    localStorage.setItem('fabric-server-token',serverToken.value.trim());
-    void refreshFabricAccount();
-    renderAgentChoice();
-  };
   afterStartup(()=>void refreshFabricAccount());
   let collaboration;
   const maxSharedBytes=96*1024*1024;
@@ -2590,7 +2570,7 @@
   const backendReady=service.then(status=>{
     if(status.startup_server_token){
       // A local development server; its token is not saved for later sessions.
-      serverToken.value=status.startup_server_token;
+      serverToken.value='';
       void refreshFabricAccount();
       localStorage.setItem('fabric-agent-backend','fabric_cloud');
     }
@@ -3188,6 +3168,7 @@
       target.busy=true;
       void invoke('native_scene_history',{sceneId:target.sceneId,native:state.asset?.native??null}).then(result=>{
         FabricSceneActions.restore(target,undo?'undo':'redo',steps);
+        if(undo)window.FabricAccount?.event(target.sceneId,'undo');
         // The restored native snapshot remains the authoritative geometry.
         target.asset=centerAsset(result);layerPlacement=null;pruneSelection(target);target.status='';
       }).catch(error=>{target.status=String(error)}).finally(()=>{
@@ -3197,6 +3178,7 @@
     }
     const restored=FabricSceneActions.restore(target,undo?'undo':'redo',steps);
     if(restored){
+      if(undo)window.FabricAccount?.event(target.sceneId,'undo');
       historyToBlender(target,undo?'undo':'redo');
       target.userScene=target.asset;
       layerPlacement=null;
@@ -5647,6 +5629,7 @@
       return !!meta&&meta.undoSteps>0&&meta.undoDepth===target.undo.length&&!target.busy&&target.sceneLoaded&&!meta.kept&&!meta.undone;
     },
     keep(turn){
+      window.FabricAccount?.event(chat()?.sceneId,'accepted');
       FabricChatTimeline.setMeta(turn,{...(FabricChatTimeline.metaOf(turn)??{kind:'result',outcome:FabricChatTimeline.outcomeOf(turn)}),kept:true});
       saveWorkspace();
       renderChat();
@@ -5662,7 +5645,7 @@
     },
     retry(turn){
       const target=chat(),request=requestOf(target,turn);
-      if(request&&!target.busy)buildScene(target,request.text,[]);
+      if(request&&!target.busy){window.FabricAccount?.event(target.sceneId,'regenerated');buildScene(target,request.text,[]);}
     },
     // "Finish the rest": continue the unfinished part of that request from
     // the scene as it is, not resend the request (owner, Nov 24: it pasted the
@@ -5790,6 +5773,7 @@
     // and sent only to the Fabric team with this rating (feedback_transcript.rs).
     const save=(entry,transcript=false)=>{
       saveWorkspace();
+      if(entry?.vote)window.FabricAccount?.event(target.sceneId,entry.vote==='up'?'positive_feedback':'negative_feedback');
       feedbackLogged=invoke('feedback_append',{entry:line(entry),transcript:FabricFeedback.transcriptRequest(target,turn,id,transcript)})
         .catch(error=>console.warn('Could not log feedback',error));
       return entry;
@@ -7884,6 +7868,15 @@
       target.missingImageRecovery=null;
     }catch(error){
       if(before){target.selection=before.selection;target.regionSelection=before.regionSelection;}
+      if(error?.status===402){
+        job.allowanceExhausted=true;job.pendingGuidance=[];
+        target.draft=text;target.attachments=[...new Set([...target.attachments,...files])];
+        window.FabricAccount?.exhausted(async()=>{
+          if(target.busy)return;
+          await openConversation(target);
+          void buildScene(target,text,files,{approved,declined,partImages,buildBrief,followup,continuation,drop,retry:true});
+        });
+      }
       // Streamed edits of a step Stop cancelled are not in the kept scene:
       // the viewer drops them, so it shows exactly the committed checkpoint.
       const stripped=!!(job.stopping&&job.checkpoint?.ops?.length);
@@ -7928,11 +7921,11 @@
       // Notes no agent read before the run ended go out as a follow-up
       // request (FOLLOWUP_NOTE); after Stop they go back to the composer.
       const unread=[...(job.notes?.values()??[])].map(message=>message[1]);
-      if(job.notes?.size&&!job.stopping){
+      if(job.notes?.size&&!job.stopping&&!job.allowanceExhausted){
         job.pendingGuidance=[...new Set([...(job.pendingGuidance??[]),...unread])];
         markNotes(target,job,[...job.notes.keys()],'after');
       }else if(job.notes?.size)markNotes(target,job,[...job.notes.keys()],'unread');
-      const unsent=[...(job.stopping?unread:[]),job.note.trim()].filter(Boolean);
+      const unsent=[...(job.stopping||job.allowanceExhausted?unread:[]),job.note.trim()].filter(Boolean);
       if(unsent.length)target.draft=[target.draft,...unsent].filter(Boolean).join('\n\n');
       if(job.steps?.length){
         addActivityStep(job,job.agent,outcome);
@@ -8004,7 +7997,7 @@
         await runSceneCommand(target,{...job.editorAction,fromAgent:true});
       }
       const followup=job.pendingGuidance?.join('\n\n');
-      if(followup&&!job.stopping)queueMicrotask(()=>buildScene(target,followup,[],{followup:true}));
+      if(followup&&!job.stopping&&!job.allowanceExhausted)queueMicrotask(()=>buildScene(target,followup,[],{followup:true}));
     }
   }
   // Fabric's record of a run the user stopped (run_record.rs), settled with
@@ -8437,7 +8430,7 @@
       const native=(optimize||format!=='glb')&&(format==='blend'||!posed)?asset.native??null:null;
       const data=posed?FabricRigGLB.encode(FabricRigGLB.withPose(FabricRigGLB.decode(asset.glb),exportPose)):asset.glb;
       const saved=await invoke('export_scene',{data,native,format,optimize,sceneId:target.sceneId,title:target.title,posed:!!posed,fromNativeView:root.dataset.hostView==='blender'});
-      if(saved)status='Export saved.';
+      if(saved){status='Export saved.';window.FabricAccount?.event(target.sceneId,'exported');}
     }catch(error){status=String(error)}
     finally{
       target.exporting=false;
@@ -9005,29 +8998,38 @@
   }
 
   let receivingHostTheme=false;
+  const themeSync=FabricThemeSync.create({send:theme=>invoke('fabric_theme',theme)});
   function syncHostTheme(){
     if(receivingHostTheme)return;
     if(!window.__fabricEmbedded)return;
-    const mode=localStorage.getItem('fabric3d-appearance')||'auto';
-    invoke('fabric_theme',{paper:papers[paperIndex],dark:mode==='dark'||mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches}).catch(console.warn);
+    const mode=appearance;
+    themeSync.request({paper:papers[paperIndex],dark:mode==='dark'||mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches})
+      .then(theme=>{if(theme)window.__fabricHostTheme(theme,true)}).catch(console.warn);
   }
   function applyAppearance(){
     const mode=appearance;
     document.documentElement.style.colorScheme=mode==='auto'?'light dark':mode;
+    root.style.colorScheme=document.documentElement.style.colorScheme;
     for(const radio of appearanceChoice.querySelectorAll('input'))radio.checked=radio.value===mode;
+    const dark=mode==='dark'||mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches;
+    const toggle=find('[data-theme-toggle]');
+    toggle.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');
+    toggle.title=toggle.getAttribute('aria-label');toggle.dataset.tip=toggle.title;
+    for(const glyph of toggle.querySelectorAll('[data-theme-glyph]'))glyph.toggleAttribute('hidden',glyph.dataset.themeGlyph!==(dark?'sun':'moon'));
     syncHostTheme();
   }
 
   let hostThemeKey=null;
-  window.__fabricHostTheme=theme=>{
-    const key=JSON.stringify(theme);
+  window.__fabricHostTheme=(theme,fromRequest=false)=>{
+    if(!fromRequest&&!themeSync.accepts(theme))return;
+    const key=JSON.stringify({paper:theme.paper,dark:!!theme.dark});
     if(hostThemeKey===key)return;
     hostThemeKey=key;
     const index=papers.indexOf(theme.paper);
     if(index<0)return;
     receivingHostTheme=true;
     try{
-      paperIndex=index;appearance=theme.dark?'dark':'light';
+      paperIndex=index;appearance=fromRequest&&appearance==='auto'?'auto':theme.dark?'dark':'light';
       localStorage.setItem('fabric3d-paper',theme.paper);
       localStorage.setItem('fabric3d-appearance',appearance);
       applyPaper();applyAppearance();afterStartup(draw);
@@ -9035,6 +9037,12 @@
   };
   if(window.__fabricTheme)window.__fabricHostTheme(window.__fabricTheme);
   else{applyPaper();applyAppearance();}
+  find('[data-theme-toggle]').onclick=()=>{
+    const dark=appearance==='dark'||appearance==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches;
+    appearance=dark?'light':'dark';localStorage.setItem('fabric3d-appearance',appearance);
+    applyAppearance();draw();
+  };
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(appearance==='auto'){applyAppearance();draw()}});
   for(const radio of appearanceChoice.querySelectorAll('input'))radio.onchange=()=>{
     if(!radio.checked)return;
     appearance=radio.value;
@@ -9047,7 +9055,7 @@
   // Title bar menus (File, Settings): open below their button, close on a press outside, on
   // Escape (focus back to the button), on Tab out, or once an item is chosen. Arrow keys,
   // Home and End move through a menu's items.
-  const appMenuButtons=[...all('[data-file-menu],[data-settings]')];
+  const appMenuButtons=[...all('[data-file-menu],[data-settings],[data-paper-menu]')];
   function closeAppMenus(except,restoreFocus=false){
     for(const button of appMenuButtons){
       const popup=document.getElementById(button.getAttribute('aria-controls'));
