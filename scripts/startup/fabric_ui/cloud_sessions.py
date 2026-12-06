@@ -474,10 +474,8 @@ def thread_states():
 
 
 def wk_preview_needed(scene):
-    """Background threads and the native viewport do not need web preview geometry."""
-    import bpy
-    from . import wk_bridge
-    return wk_bridge.ui().settings().view_mode=='SIMPLE' and bpy.context.scene==scene
+    """Blender renders every scene; cloud sessions never export web previews."""
+    return False
 
 
 def shutdown():

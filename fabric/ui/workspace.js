@@ -1195,7 +1195,7 @@ const FabricWorkspace = (() => {
   // full or any error) leaves the previous files as they were; the error is
   // thrown after the rest is saved, and the next save tries again.
   async function save(chats, selected, options = {}) {
-    const {clearModels = false, groups, summarize} = typeof options === 'boolean' ? {clearModels: options} : options;
+    const {clearModels = false, groups, summarize, nativeOnly = false} = typeof options === 'boolean' ? {clearModels: options} : options;
     const {invoke} = environment();
     if (clearModels) {
       await invoke('workspace_clear_scenes');
@@ -1225,7 +1225,9 @@ const FabricWorkspace = (() => {
         const {asset, ...extras} = scene;
         const state = sceneState(scene);
         const previous = saved.get(chat);
-        if (state.asset !== previous?.asset) writes.push({chat, kind: 'asset', state: state.asset, ...toTree({asset}, {external: true})});
+        // Opening native chat metadata must not replace an older Simple-only
+        // scene with null before it has been imported into Blender.
+        if (state.asset !== previous?.asset && (!nativeOnly || asset?.native)) writes.push({chat, kind: 'asset', state: state.asset, ...toTree({asset}, {external: true})});
         if (state.history !== previous?.history && !keepHistory.has(chat)) writes.push({chat, kind: 'history', state: state.history, ...toTree(extras, {external: true})});
       }
       // The conversation's detail goes to its own file; the list keeps a

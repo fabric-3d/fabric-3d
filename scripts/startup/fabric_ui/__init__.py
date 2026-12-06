@@ -566,7 +566,7 @@ class FabricSettings(PropertyGroup):
     embedded_renderer: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     right_panel_width: FloatProperty(default=0, min=0, max=2000)
     panel_defaults_version: IntProperty(default=0)
-    view_mode: EnumProperty(name='View', items=[('BLENDER', 'Blender', ''), ('SIMPLE', 'Simple', '')], default='BLENDER')
+    view_mode: EnumProperty(name='View', items=[('BLENDER', 'Blender', '')], default='BLENDER')
     paper_palette: EnumProperty(name='Paper color', items=paper_palette_items, default=0, update=paper_palette_changed)
     simple_shading: StringProperty(default='STUDIO')
     simple_intensity: IntProperty(default=100, min=0, max=200, update=lambda self,ctx: update_simple_lighting(self,ctx))
@@ -712,56 +712,66 @@ class FABRIC_OT_conversation_new(Operator):
         return {'FINISHED'}
 
 
+def open_conversation(context, conversation):
+    global MESSAGES, QUESTION, IMAGES, STATUS, SESSION, BUSY
+    if BUSY and not QUESTION:
+        raise RuntimeError('Stop the active request before switching conversations.')
+    text = bpy.data.texts.get(conversation)
+    if not text or not text.name.startswith('.fabric:'):
+        return {'CANCELLED'}
+    json.loads(text.as_string())  # Validate before touching the active conversation.
+    scene = text.get('fabric_scene')
+    if isinstance(scene, str):
+        scene = bpy.data.scenes.get(scene)
+    if scene is not None:
+        from . import scene_cache
+        scene = scene_cache.ensure(scene)
+    persist()
+    park_waiting_conversation()
+    value = json.loads(text.as_string())
+    if scene is None:
+        scene = bpy.data.scenes.new(value.get('scene') or 'Scene')
+        text['fabric_scene'] = scene
+    context.window.scene = scene
+    context.window.scene['fabric_chat'] = text.name
+    if not scene.get('fabric_simple_id'):scene['fabric_simple_id'] = text.get('fabric_id') or uuid.uuid4().hex
+    MESSAGES = value.get('messages', [])
+    settings().coding_agent = value.get('coding_agent', 'codex')
+    settings().model = value.get('model', 'gpt-6-sol')
+    settings().prompt = ''
+    QUESTION = None
+    restore_references(value.get('references', []))
+    restore_activity(value)
+    parked = PAUSED_CONVERSATIONS.pop(scene.get('fabric_simple_id'), None)
+    SESSION = None
+    BUSY = False
+    if parked:
+        SESSION, QUESTION = parked['session'], parked['question']
+        MESSAGES, IMAGES = parked['messages'], parked['images']
+        STEPS[:] = parked['steps']
+        FOCUS.update(parked['focus'])
+        STATUS = parked['status']
+        BUSY = True
+        for event in parked['events']:EVENTS.put((SESSION.id,event))
+    from . import view_host
+    view_host.publish_conversation()
+    redraw()
+    return {'FINISHED'}
+
+
 class FABRIC_OT_conversation_open(Operator):
     bl_idname = 'fabric.conversation_open'
     bl_label = 'Open conversation'
     conversation: StringProperty()
 
     def execute(self, context):
-        global MESSAGES, QUESTION, IMAGES, STATUS, SESSION, BUSY
-        if BUSY and not QUESTION:
-            self.report({'INFO'}, 'Stop the active request before switching conversations.')
+        from . import scene_cache, wk_bridge
+        try:
+            return open_conversation(context, self.conversation)
+        except scene_cache.SceneUnavailable as error:
+            text=bpy.data.texts.get(self.conversation)
+            wk_bridge.scene_error(text.get('fabric_id') if text else None,error)
             return {'CANCELLED'}
-        text = bpy.data.texts.get(self.conversation)
-        if not text or not text.name.startswith('.fabric:'):
-            return {'CANCELLED'}
-        persist()
-        park_waiting_conversation()
-        value = json.loads(text.as_string())
-        scene = text.get('fabric_scene')
-        if isinstance(scene, str):
-            scene = bpy.data.scenes.get(scene)
-        if scene is not None:
-            from . import scene_cache
-            scene = scene_cache.ensure(scene)
-        if scene is None:
-            scene = bpy.data.scenes.new(value.get('scene') or 'Scene')
-            text['fabric_scene'] = scene
-        context.window.scene = scene
-        context.window.scene['fabric_chat'] = text.name
-        if not scene.get('fabric_simple_id'):scene['fabric_simple_id'] = text.get('fabric_id') or uuid.uuid4().hex
-        MESSAGES = value.get('messages', [])
-        settings().coding_agent = value.get('coding_agent', 'codex')
-        settings().model = value.get('model', 'gpt-6-sol')
-        settings().prompt = ''
-        QUESTION = None
-        restore_references(value.get('references', []))
-        restore_activity(value)
-        parked = PAUSED_CONVERSATIONS.pop(scene.get('fabric_simple_id'), None)
-        SESSION = None
-        BUSY = False
-        if parked:
-            SESSION, QUESTION = parked['session'], parked['question']
-            MESSAGES, IMAGES = parked['messages'], parked['images']
-            STEPS[:] = parked['steps']
-            FOCUS.update(parked['focus'])
-            STATUS = parked['status']
-            BUSY = True
-            for event in parked['events']:EVENTS.put((SESSION.id,event))
-        from . import view_host
-        view_host.publish_conversation()
-        redraw()
-        return {'FINISHED'}
 
 
 class FABRIC_OT_attach(Operator):
@@ -905,7 +915,7 @@ class FABRIC_HT_composer(Header):
 
 def simple_view(screen=None):
     screen = screen or bpy.context.screen
-    return bool(screen and screen.name.startswith('.Fabric Simple'))
+    return False  # Legacy screens are migrated by ensure_native_workspace.
 
 
 def view_state(screen):
@@ -933,91 +943,34 @@ def restore_view_state(screen, state):
         space.shading.type = state[4]
 
 
+def ensure_native_workspace(window=None):
+    """Migrate the retired native Simple layout without replacing scene data."""
+    window=window or bpy.context.window
+    settings().view_mode='BLENDER'
+    if not window or not window.screen.name.startswith('.Fabric Simple'):return
+    old=window.screen;full=bpy.data.screens.get(old.get('fabric_full_screen',''))
+    if full and full!=old:
+        window.screen=full
+        return
+    areas=sorted(old.areas,key=lambda a:a.width*a.height,reverse=True)
+    main=next((a for a in areas if a.type=='VIEW_3D'),areas[0] if areas else None)
+    if main:main.type='VIEW_3D'
+    for area in areas:
+        if area!=main and area.type=='FABRIC':area.type='OUTLINER'
+    old.name='Fabric workspace'
+
+
 class FABRIC_OT_view_mode(Operator):
     bl_idname = 'fabric.view_mode'
-    bl_label = 'Switch Fabric view'
-    bl_description = 'Switch views while keeping the open scene and conversation'
-    mode: EnumProperty(items=[('SIMPLE', 'Simple', ''), ('BLENDER', 'Blender', '')])
+    bl_label = 'Show Fabric workspace'
+    bl_description = 'Show the native Blender workspace'
+    mode: EnumProperty(items=[('BLENDER', 'Blender', '')], default='BLENDER')
 
     def execute(self, context):
-        global VIEW_SWITCH_PENDING
-        if VIEW_SWITCH_PENDING:
-            return {'CANCELLED'}
-        mode = self.mode
-        if mode == 'SIMPLE':
-            from . import view_host
-            if not view_host.available():
-                self.report({'ERROR'}, 'The shared Fabric renderer is required for Simple view.')
-                return {'CANCELLED'}
-            return {'FINISHED'} if view_host.show_simple() else {'CANCELLED'}
+        ensure_native_workspace(context.window)
         from . import wk_bridge
-        if wk_bridge.STARTED and not simple_view(context.screen):
-            settings().view_mode = 'BLENDER'
-            save_preferences()
-            wk_bridge.show(False)
-            return {'FINISHED'}
-        window, source = context.window, context.screen
-        valid = lambda screen: screen and len(screen.areas) == 4 and any(a.type == 'FABRIC' and a.spaces.active.role == 'SCENE_HEADER' for a in screen.areas)
-        if simple_view(source) == (self.mode == 'SIMPLE') and (self.mode == 'BLENDER' or valid(source)):
-            return {'FINISHED'}
-        state = view_state(source)
-        full = bpy.data.screens.get(source.get('fabric_full_screen', '')) if simple_view(source) else source
-        if full is None:
-            self.report({'ERROR'}, 'The saved Blender layout is unavailable.')
-            return {'CANCELLED'}
-        if self.mode == 'SIMPLE':
-            target = bpy.data.screens.get(full.get('fabric_simple_screen', ''))
-            if not valid(target):
-                name = '.Fabric Simple-' + uuid.uuid4().hex[:12]
-                if 'FINISHED' not in bpy.ops.screen.fabric_simple_layout(name=name):
-                    return {'CANCELLED'}
-                target = bpy.data.screens[name]
-                full['fabric_simple_screen'] = target.name
-                target['fabric_full_screen'] = full.name
-                for area in target.areas:
-                    space = area.spaces.active
-                    if area.type == 'VIEW_3D':
-                        space.show_region_header = True
-                        space.show_region_toolbar = False
-                        space.show_region_ui = False
-                        space.show_region_tool_header = False
-                        space.overlay.show_extras = False
-                        space.overlay.show_text = False
-                        space.overlay.show_floor = False
-                        space.overlay.show_axis_x = False
-                        space.overlay.show_axis_y = False
-                        space.show_gizmo = True
-                    elif area.type == 'PROPERTIES':
-                        space.show_properties_fabric = True
-                        space.show_region_header = False
-                    elif area.type == 'FABRIC':
-                        space.show_region_header = False
-            target.show_statusbar = False
-        else:
-            target = full
-        restore_view_state(target, state)
-        VIEW_SWITCH_PENDING = target.name
-        window.screen = target
-        deadline = time.monotonic() + 10
-        def finish():
-            global VIEW_SWITCH_PENDING, WORKSPACE
-            if window.screen != target:
-                if time.monotonic() < deadline:
-                    return .05
-                VIEW_SWITCH_PENDING = None
-                return None
-            WORKSPACE = None
-            ensure_chat_workspace(force=True)
-            if WORKSPACE_PENDING is not None and time.monotonic() < deadline:
-                return .05
-            settings().view_mode = mode
-            if mode == 'SIMPLE':
-                bpy.ops.fabric.simple_viewer(view=settings().simple_viewer)
-            VIEW_SWITCH_PENDING = None
-            save_preferences()
-            redraw()
-            return None
-        bpy.app.timers.register(finish, first_interval=.05)
+        if wk_bridge.available():wk_bridge.show(False)
+        save_preferences();redraw()
         return {'FINISHED'}
 
 
@@ -1070,11 +1023,6 @@ class FABRIC_HT_titlebar(Header):
             filename = filename[:23] + '…'
         document.label(text=('• ' if bpy.data.is_dirty else '') + filename, icon_value=logo_icon())
         row.separator(factor=1.5)
-        mode = row.row(align=True)
-        mode.emboss = 'NONE'
-        mode.alignment = 'LEFT'
-        mode.operator('fabric.view_mode', text='Simple', depress=simple_view(), emboss=simple_view()).mode = 'SIMPLE'
-        mode.operator('fabric.view_mode', text='Blender', depress=not simple_view(), emboss=not simple_view()).mode = 'BLENDER'
         row.separator_spacer()
         if not simple_view():
             scene = row.row(align=True)
@@ -1477,6 +1425,17 @@ def sync_sidebar_width():
         save_preferences()
 
 
+def apply_viewport_defaults(screen):
+    """Apply initial display defaults once, preserving later manual choices."""
+    if screen.get('fabric_viewport_defaults_v1'):return
+    for area in screen.areas:
+        if area.type=='VIEW_3D':
+            space=area.spaces.active
+            space.overlay.show_overlays=False
+            space.shading.type='MATERIAL'
+    screen['fabric_viewport_defaults_v1']=True
+
+
 def ensure_chat_workspace(force=False):
     global WORKSPACE, WORKSPACE_PENDING
     if bpy.app.background or not bpy.context.window:
@@ -1486,6 +1445,7 @@ def ensure_chat_workspace(force=False):
     if key == WORKSPACE and not force and WORKSPACE_PENDING is None:
         return
     screen = window.screen
+    apply_viewport_defaults(screen)
     if not screen.get('fabric_grid_defaults_v1'):
         for area in screen.areas:
             if area.type=='VIEW_3D':
@@ -1916,10 +1876,11 @@ def initialize():
     if path.exists():
         try:
             for key, value in json.loads(path.read_text()).items():
-                if hasattr(settings(), key):
+                if key not in {'view_mode','simple_viewer'} and hasattr(settings(), key):
                     setattr(settings(), key, value)
         except (ValueError, TypeError):
             traceback.print_exc()
+    ensure_native_workspace()
     bpy.context.preferences.filepaths.use_load_ui = False
     if bpy.context.preferences.edit.undo_memory_limit==0:bpy.context.preferences.edit.undo_memory_limit=512
     apply_theme(settings().dark)
@@ -1944,13 +1905,6 @@ def initialize():
         # Start from pump on the following tick, after native file/layout
         # initialization has returned and the active window is stable.
         wk_bridge.NEXT_START = 0
-    elif (settings().view_mode == 'SIMPLE' or simple_view()) and not bpy.app.background:
-        def restore_simple():
-            if not VIEW_SWITCH_PENDING:
-                bpy.ops.fabric.view_mode(mode='SIMPLE')
-                return None
-            return .1
-        bpy.app.timers.register(restore_simple, first_interval=.2)
     refresh_agents()
     return None
 
@@ -2020,11 +1974,34 @@ class FABRIC_OT_timeline_toggle(Operator):
         return {'FINISHED'}
 
 
+class FABRIC_OT_storyboard(Operator):
+    bl_idname='fabric.storyboard'
+    bl_label='Storyboard'
+    bl_description='Open the conversation reference board'
+
+    @classmethod
+    def poll(cls,context):
+        from . import wk_bridge
+        return wk_bridge.available() and wk_bridge.READY
+
+    def execute(self,context):
+        from . import wk_bridge
+        wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'storyboardRequested':True}).encode())
+        return {'FINISHED'}
+
+
+def draw_file_actions(self, context):
+    self.layout.operator('fabric.conversation_new', text='New conversation', icon='COMMUNITY')
+    from . import wk_bridge
+    if wk_bridge.available():self.layout.operator('fabric.storyboard', text='Storyboard…', icon='IMAGE_DATA')
+    self.layout.separator()
+
+
 def draw_window_actions(self, context):
     self.layout.operator('fabric.timeline_toggle', icon='TIME')
 
 
-from .simple import SIMPLE_CLASSES
+from .simple import WORKSPACE_CLASSES
 
 
 CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config, FABRIC_HT_titlebar,
@@ -2034,8 +2011,8 @@ CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, 
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
            FABRIC_OT_attach, FABRIC_OT_reference_open, FABRIC_PT_transcript, FABRIC_HT_composer,
-           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + SIMPLE_CLASSES + account_preferences.CLASSES
+           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_OT_storyboard, FABRIC_PT_preferences,
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES
 
 
 def register():
@@ -2060,6 +2037,7 @@ def register():
         PREVIEWS.load('original-' + path.stem, str(path), 'IMAGE')
     bpy.types.OUTLINER_HT_header.append(draw_outliner_actions)
     bpy.types.TOPBAR_MT_window.append(draw_window_actions)
+    bpy.types.TOPBAR_MT_file.prepend(draw_file_actions)
     from . import scene_cache
     bpy.app.handlers.save_pre.append(scene_cache.before_save)
     bpy.app.handlers.depsgraph_update_post.append(scene_cache.reserve_names)
@@ -2075,12 +2053,11 @@ def unregister():
     account_preferences.shutdown()
     from . import autosave
     autosave.shutdown()
-    from . import simple_preview
-    simple_preview.stop()
     from . import scene_cache
     if scene_cache.before_save in bpy.app.handlers.save_pre:bpy.app.handlers.save_pre.remove(scene_cache.before_save)
     if scene_cache.reserve_names in bpy.app.handlers.depsgraph_update_post:bpy.app.handlers.depsgraph_update_post.remove(scene_cache.reserve_names)
     bpy.types.TOPBAR_MT_window.remove(draw_window_actions)
+    bpy.types.TOPBAR_MT_file.remove(draw_file_actions)
     from . import wk_bridge
     wk_bridge.shutdown()
     from . import file_export

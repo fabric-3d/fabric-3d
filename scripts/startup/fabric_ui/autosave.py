@@ -89,13 +89,21 @@ def _finish_files(folder,staged,manifest,cancel):
                 os.replace(temporary,path)
             finally:temporary.unlink(missing_ok=True)
         if cancel.is_set():return None
+        for name in manifest.get('archives',{}).values():
+            path=folder/name
+            if path.parent!=folder or not path.is_file():
+                raise RuntimeError('A conversation checkpoint is missing. Reopen that conversation to recover it before saving.')
         old=folder/'manifest.json'
         previous=read_manifest(folder)
         if old.is_file():atomic_write(folder/'manifest.previous.json',old.read_bytes())
         atomic_write(old,json.dumps(manifest,ensure_ascii=False).encode())
-        keep={name for record in manifest['scenes'].values() for name in [record['file'],*record.get('history',[])]}
-        keep.update(record['file'] for record in previous.get('scenes',{}).values())
-        keep.update(name for name in [manifest.get('project'),previous.get('project'),*manifest.get('project_history',[])] if name)
+        keep=set()
+        for saved in (manifest,previous):
+            keep.update(name for record in saved.get('scenes',{}).values() for name in [record['file'],*record.get('history',[])])
+            keep.update(saved.get('archives',{}).values())
+            projects={name for name in [saved.get('project'),*saved.get('project_history',[])] if name}
+            keep.update(projects)
+            for project in projects:keep.update(saved.get('project_archives',{}).get(project,[]))
         for path in folder.glob('scene-*.blend'):
             if path.name not in keep:path.unlink(missing_ok=True)
         return manifest
@@ -160,7 +168,9 @@ def tick(force=False):
             STATE.update(state='error',error=str(error));RETRY_AT=now+RETRY_SECONDS
             native_autosave(True)
         FUTURE=None;CAPTURED={}
-    live={identity(scene):scene for scene in bpy.data.scenes}
+    scenes=list(bpy.data.scenes)
+    live={identity(scene):scene for scene in scenes}
+    duplicate_ids=len(live)!=len(scenes)
     if LAST_LIVE is None:
         LAST_LIVE=set(live);mark_scene(bpy.context.scene)
     elif set(live)!=LAST_LIVE:
@@ -172,11 +182,14 @@ def tick(force=False):
                           now-max(value['changed'] for value in DIRTY.values())>=QUIET_SECONDS):return
     folder=root();captured=dict(DIRTY);staged=[];manifest=read_manifest(folder)
     manifest['scenes']={key:value for key,value in manifest.get('scenes',{}).items() if key in live}
+    # A workspace can contain unloaded scene stubs. Its referenced files remain
+    # dependencies even after that scene is reopened and its own history rotates.
+    manifest['archives']={scene.name:scene.get('fabric_scene_archive') for scene in scenes if scene.get('fabric_scene_archive')}
     manifest.update(version=1,live=list(live),active=identity(bpy.context.scene),base=bpy.data.filepath,saved_at=time.time())
     try:
         STAGING=True
         from . import scene_cache
-        joint=any(scene_cache.owned_blocks(live[key]) is None for key in captured)
+        joint=duplicate_ids or any(scene_cache.owned_blocks(live[key]) is None for key in captured)
         if joint:
             # Shared IDs must be serialized once as a workspace, preserving links.
             name='scene-project-'+uuid.uuid4().hex+'.blend';stage=folder/('.stage-'+uuid.uuid4().hex+'.blend')
@@ -190,7 +203,12 @@ def tick(force=False):
             bpy.data.libraries.write(str(stage),blocks,fake_user=True,compress=False,path_remap='ABSOLUTE')
             manifest['project_history']=([manifest['project'],*manifest.get('project_history',[])][:2] if manifest.get('project') else [])
             manifest['project']=name
-            manifest['scenes']={key:value for key,value in manifest['scenes'].items() if live[key].get(scene_cache.ARCHIVE)}
+            dependencies=manifest.setdefault('project_archives',{})
+            dependencies[name]=list(manifest['archives'].values())
+            retained={name,*manifest['project_history']}
+            manifest['project_archives']={key:value for key,value in dependencies.items() if key in retained}
+            archived_ids={identity(scene) for scene in scenes if scene.get(scene_cache.ARCHIVE)}
+            manifest['scenes']={key:value for key,value in manifest['scenes'].items() if key in archived_ids}
         for key in ([] if joint else captured):
             scene=live[key];name='scene-'+hashlib.sha256(key.encode()).hexdigest()[:24]+'-'+uuid.uuid4().hex+'.blend'
             stage=folder/('.stage-'+uuid.uuid4().hex+'.blend')

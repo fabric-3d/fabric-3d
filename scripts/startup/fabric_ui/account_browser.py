@@ -5,6 +5,7 @@ import hashlib
 import html
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
+import re
 import secrets
 import threading
 import time
@@ -30,6 +31,12 @@ class Flow:
         if not self.url.endswith('/auth/v1'):self.url+='/auth/v1'
         self.key=config.get('publishable_key')
         if not isinstance(self.key,str) or not self.key:raise ValueError('Account sign-in is not configured on this server.')
+        self.gateway=str(config.get('google_gateway_url') or '').rstrip('/')
+        if self.gateway:
+            gateway=urlsplit(self.gateway)
+            if gateway.scheme!='https' or not gateway.hostname or gateway.username or gateway.password or gateway.query or gateway.fragment or gateway.path:
+                raise ValueError('The Google sign-in service is not configured correctly.')
+        self.callback_lock=threading.Lock();self.callback_received=False
         self.status='waiting';self.error=None;self.identity=None;self.created=time.monotonic()
         self.network=opener()
         owner=self
@@ -53,7 +60,12 @@ class Flow:
                         if query.get('error'):raise ValueError('Sign-in was cancelled or the verification link expired.')
                         code=query.get('code',[''])[0]
                         if not 1<=len(code)<=4096:raise ValueError('The account callback did not contain an authorization code.')
-                        value=owner.identity_request('/token?grant_type=pkce',{'auth_code':code,'code_verifier':owner.verifier})
+                        if owner.mode=='google' and owner.gateway:
+                            with owner.callback_lock:
+                                if owner.callback_received:return self.page('This sign-in callback has already been used.',409)
+                                owner.callback_received=True
+                            value=owner.gateway_request('/v1/desktop/redeem',{'code':code,'code_verifier':owner.verifier})
+                        else:value=owner.identity_request('/token?grant_type=pkce',{'auth_code':code,'code_verifier':owner.verifier})
                         owner.identity=value['access_token']
                         if owner.mode=='recovery':
                             if owner.embedded:
@@ -113,6 +125,17 @@ class Flow:
             except (ValueError,AttributeError):message='Account sign-in failed. Check the email verification and try again.'
             raise ValueError(message) from None
 
+    def gateway_request(self,route,body):
+        request=Request(self.gateway+route,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Accept':'application/json'})
+        try:
+            with self.network.open(request,timeout=20) as response:
+                value=json.loads(response.read(32000))
+                if not isinstance(value,dict):raise ValueError('Invalid sign-in service response.')
+                return value
+        except HTTPError:
+            # Do not expose request bodies or identity provider tokens in UI errors.
+            raise ValueError('Google sign-in could not be completed. Start sign-in again in Fabric3D.') from None
+
     def submit_email(self,action,email='',password=''):
         """Native Account form; neither credentials nor tokens enter the renderer."""
         if action not in {'signin','signup','recover','reset'}:raise ValueError('Unknown account action.')
@@ -170,7 +193,13 @@ class Flow:
 
     def open(self):
         url=self.origin+'/'+self.id+'/signin'
-        if self.mode=='google':url=self.url+'/authorize?'+urlencode({'provider':'google','redirect_to':self.callback,'code_challenge':self.challenge,'code_challenge_method':'s256'})
+        if self.mode=='google':
+            if self.gateway:
+                value=self.gateway_request('/v1/desktop/start',{'redirect_uri':self.callback,'code_challenge':self.challenge})
+                url=value.get('url','');parsed=urlsplit(url)
+                if parsed.scheme!='https' or parsed.netloc!=urlsplit(self.gateway).netloc or not re.fullmatch(r'/signin/[A-Za-z0-9_-]{43}',parsed.path) or parsed.query or parsed.fragment or parsed.username or parsed.password:
+                    raise ValueError('The sign-in service returned an invalid browser link.')
+            else:url=self.url+'/authorize?'+urlencode({'provider':'google','redirect_to':self.callback,'code_challenge':self.challenge,'code_challenge_method':'s256'})
         webbrowser.open(url)
 
 

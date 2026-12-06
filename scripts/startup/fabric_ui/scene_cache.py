@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Unload exclusively owned inactive scenes only after their checkpoint is durable."""
 import json,time
+from pathlib import Path
 import bpy
 from bpy.app.handlers import persistent
 LAST_USED={}
@@ -9,6 +10,51 @@ NEXT=0.0
 MIN_BYTES=32*1024*1024
 ARCHIVE='fabric_scene_archive'
 LAST_REFUSAL=None
+
+
+class SceneUnavailable(RuntimeError):
+    code='scene_unavailable'
+
+
+def checkpoint_candidates(scene):
+    """Prefer the scene's own checkpoint; include retained recovery generations."""
+    from . import autosave
+    import fabric_ui
+    folder=autosave.root();key=scene.get('fabric_simple_id');seen=set()
+    names={scene.name}
+    candidates=[]
+    def add(path):
+        path=path.resolve()
+        if path not in seen and path.is_file():seen.add(path);candidates.append(path)
+    name=scene.get(ARCHIVE)
+    if isinstance(name,str) and (folder/name).parent==folder:add(folder/name)
+    for manifest_name in ['manifest.json','manifest.previous.json']:
+        try:manifest=json.loads((folder/manifest_name).read_text())
+        except (OSError,ValueError):continue
+        record=manifest.get('scenes',{}).get(key,{})
+        if record.get('name'):names.add(record['name'])
+        for item in [record.get('file'),*record.get('history',[]),manifest.get('project'),*manifest.get('project_history',[])]:
+            if isinstance(item,str) and (folder/item).parent==folder:add(folder/item)
+        base=manifest.get('base')
+        if isinstance(base,str) and base.endswith('.blend'):add(Path(base))
+    add(fabric_ui.STORE/'workspace.blend')
+    return candidates,names
+
+
+def _bind(scene,loaded):
+    """Remap the empty cache stub only after a full matching scene is available."""
+    text=bpy.data.texts.get(scene.get('fabric_chat',''));title=scene.name;key=scene.get('fabric_simple_id')
+    for window in bpy.context.window_manager.windows:
+        if window.scene==scene:window.scene=loaded
+    scene.user_remap(loaded)
+    bpy.data.scenes.remove(scene)
+    loaded.name=title;loaded['fabric_simple_id']=key;loaded.pop(ARCHIVE,None)
+    if text:text['fabric_scene']=loaded;loaded['fabric_chat']=text.name
+    for obj in loaded.objects:
+        if obj.get('fabric_autosave_name'):obj.name=obj.pop('fabric_autosave_name')
+    for name in [n for n,owner in RESERVED_NAMES.items() if owner==key]:RESERVED_NAMES.pop(name,None)
+    LAST_USED[key]=time.monotonic()
+    return loaded
 
 
 def owned_blocks(scene):
@@ -108,6 +154,8 @@ def unload(scene,force=False):
     global LAST_REFUSAL
     from . import autosave
     key=autosave.identity(scene)
+    if any(other!=scene and autosave.identity(other)==key for other in bpy.data.scenes):
+        LAST_REFUSAL='duplicate conversation identity';return False
     if scene.get(ARCHIVE) or protected(scene) or key in autosave.DIRTY or autosave.FUTURE is not None:
         LAST_REFUSAL=('protected or pending',protected(scene),key in autosave.DIRTY,autosave.FUTURE is not None);return False
     record=autosave.read_manifest().get('scenes',{}).get(key)
@@ -130,26 +178,38 @@ def ensure(scene):
     name=scene.get(ARCHIVE)
     if not name:return scene
     from . import autosave
-    folder=autosave.root();path=folder/name
-    if path.parent!=folder or not path.is_file():raise RuntimeError('The saved conversation scene is unavailable. Its checkpoint has been preserved.')
-    text=bpy.data.texts.get(scene.get('fabric_chat',''));title=scene.name;identity=scene.get('fabric_simple_id')
-    autosave.RESTORING=True
+    identity=scene.get('fabric_simple_id')
+    if scene.objects:raise SceneUnavailable('This cached scene contains live geometry. Its recovery files have been kept for review.')
+    resident=[other for other in bpy.data.scenes if other!=scene and identity and other.get('fabric_simple_id')==identity and not other.get(ARCHIVE)]
+    if len(resident)>1:raise SceneUnavailable('More than one saved scene matches this conversation. Its recovery files have been kept.')
+    if resident and not resident[0].objects:raise SceneUnavailable('The matching scene is empty. Its recovery files have been kept for review.')
+    result=None;autosave.RESTORING=True
     try:
-        record=autosave.read_manifest().get('scenes',{}).get(identity,{})
-        with bpy.data.libraries.load(str(path),link=False) as (source,target):target.scenes=[record.get('name') if record.get('name') in source.scenes else source.scenes[0]]
-        loaded=target.scenes[0]
-        for window in bpy.context.window_manager.windows:
-            if window.scene==scene:window.scene=loaded
-        scene.user_remap(loaded)
-        bpy.data.scenes.remove(scene)
-        loaded.name=title;loaded['fabric_simple_id']=identity;loaded.pop(ARCHIVE,None)
-        if text:text['fabric_scene']=loaded;loaded['fabric_chat']=text.name
-        for obj in loaded.objects:
-            if obj.get('fabric_autosave_name'):obj.name=obj.pop('fabric_autosave_name')
-        for name in [n for n,owner in RESERVED_NAMES.items() if owner==identity]:RESERVED_NAMES.pop(name,None)
-        LAST_USED[identity]=time.monotonic()
-        return loaded
+        if resident:result=_bind(scene,resident[0])
+        else:
+            paths,names=checkpoint_candidates(scene)
+            result=None
+            for path in paths:
+                # The ID is verified after append; a filename or scene name alone
+                # must never attach another conversation's geometry.
+                try:
+                    with bpy.data.libraries.load(str(path),link=False) as (source,_):matching=[name for name in source.scenes if name in names]
+                except (OSError,RuntimeError):continue
+                for name in matching:
+                    before=set(bpy.data.user_map());loaded=None
+                    try:
+                        with bpy.data.libraries.load(str(path),link=False) as (_,target):target.scenes=[name]
+                        loaded=target.scenes[0]
+                    except (OSError,RuntimeError,IndexError):pass
+                    if loaded and loaded.get('fabric_simple_id')==identity and not loaded.get(ARCHIVE):
+                        result=_bind(scene,loaded);break
+                    added={block for block in set(bpy.data.user_map())-before if not block.is_embedded_data}
+                    if added:bpy.data.batch_remove(ids=added)
+                if result:break
+            if result is None:raise SceneUnavailable('The saved scene could not be recovered. Your conversation and recovery files have been kept.')
     finally:autosave.RESTORING=False
+    autosave.mark_scene(result)
+    return result
 
 
 def tick():

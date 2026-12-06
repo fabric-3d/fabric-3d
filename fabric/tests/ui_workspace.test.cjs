@@ -94,3 +94,28 @@ test('UI detects local clients, separates cloud connectivity from execution, and
   await assert.rejects(invoke('save_dev_settings', {key: 'test-secret'}), /UI-only build/);
   assert.equal(fs.existsSync(path.join(root, 'ui-workspace')), false);
 });
+
+
+test('native chat saves preserve legacy Simple assets until Blender imports them', async t => {
+  const {invoke} = bridge(t);
+  let api=workspace(invoke);
+  const item={sceneId:'legacy-simple',title:'Keep model',sceneLoaded:true,detailLoaded:true,
+    messages:[['You','Preserve my model',123]],library:[],board:[],lastActivity:[],
+    asset:{glb:'legacy-glb-bytes',meshes:[{name:'Original mesh'}]},
+    undo:[{label:'Before original move'}],redo:[],renders:new Map(),offline:new Set()};
+  await api.save([item],0);
+  api=workspace(invoke);
+  const reopened=(await api.load()).projects[0];
+  Object.assign(reopened,await api.loadDetail(reopened),{sceneLoaded:true,detailLoaded:true,asset:null});
+  api.deferHistory(reopened);
+  reopened.messages.push(['You','New native message',124]);
+  await api.save([reopened],0,{nativeOnly:true});
+  api=workspace(invoke);
+  const again=(await api.load()).projects[0];
+  const scene=await api.loadScene(again,()=>true);
+  assert.equal(scene.asset.glb,'legacy-glb-bytes');
+  assert.equal(scene.asset.meshes[0].name,'Original mesh');
+  assert.equal(scene.undo[0].label,'Before original move');
+  const detail=await api.loadDetail(again);
+  assert.equal(detail.messages.at(-1)[1],'New native message');
+});

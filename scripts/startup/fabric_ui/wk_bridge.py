@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The shared Fabric renderer inside the native Fabric3D window.
 
-Blender owns the scene, native tools and both view modes; the same web
-titlebar stays on top. Presentation commands run locally without a worker.
+Blender owns the scene and native tools; web chat and the titlebar stay on top. Presentation commands run locally without a worker.
 """
 import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +19,7 @@ SERVER=None
 STARTED=False
 READY=False
 NEXT_START=0
-SIMPLE=True
+SIMPLE=False
 LIBRARY=None
 PORT=int(os.environ.get('FABRIC_UI_PORT', '28471'))
 LAST_LAYOUT=None
@@ -45,11 +44,8 @@ def ensure_started():
     NEXT_START=time.monotonic()+5
     try:
         startup_log('Starting shared renderer: '+ui().settings().view_mode)
-        if ui().settings().view_mode=='SIMPLE':
-            from . import view_host
-            view_host.show_simple()
-        else:
-            show(False)
+        ui().ensure_native_workspace()
+        show(False)
     except Exception:
         startup_log(traceback.format_exc())
         traceback.print_exc()
@@ -129,15 +125,15 @@ def static_server():
 
 
 
-def show(simple=True):
+def show(simple=False):
     global STARTED,SIMPLE
     if not available():return False
     module=ui()
     if SERVER is None:static_server()
-    if not library().GHOST_FabricEmbeddedView(f'http://127.0.0.1:{PORT}/'.encode(),simple):
+    if not library().GHOST_FabricEmbeddedView(f'http://127.0.0.1:{PORT}/'.encode(),False):
         raise RuntimeError('The native Fabric window is unavailable.')
     STARTED=True
-    SIMPLE=simple
+    SIMPLE=False
     update_layout(force=True)
     return True
 
@@ -202,7 +198,17 @@ def update_layout(force=False):
 
 
 def deliver(identity,result=None,error=None):
+    if getattr(error,'code',None)=='scene_unavailable':error={'code':error.code,'message':str(error)}
     library().GHOST_FabricWebDeliver(json.dumps({'id':identity,'result':result,'error':error if isinstance(error,dict) else str(error) if error else None},ensure_ascii=False).encode())
+
+
+def scene_error(identity,error):
+    """Expected recovery failures use the shared dismissible notice, not a report popup."""
+    startup_log('Scene recovery '+str(identity)+': '+str(error))
+    if STARTED:
+        library().GHOST_FabricWebDeliver(json.dumps({'sceneError':{'sceneId':identity,'message':str(error),'code':'scene_unavailable'}}).encode())
+    else:
+        ui().STATUS=str(error);ui().redraw()
 
 
 def meta(request):
@@ -291,14 +297,11 @@ def meta(request):
         return True
     if command=='workspace_view':
         from . import view_host
-        simple=args.get('mode')=='simple'
-        if simple:
-            view_host.show_simple()
-        else:
-            view_host.activate_conversation(args)
-            module.settings().view_mode='BLENDER'
-            module.save_preferences()
-            show(False)
+        if args.get('mode')!='blender':raise ValueError('Fabric3D uses the native Blender workspace.')
+        view_host.activate_conversation(args)
+        module.ensure_native_workspace()
+        module.save_preferences()
+        show(False)
         deliver(request['id'],{})
         return True
     if command=='workspace_delete_conversations':
@@ -309,6 +312,10 @@ def meta(request):
     if command=='workspace_conversation_changes':
         from .view_host import sync_conversations
         deliver(request['id'], sync_conversations())
+        return True
+    if command=='workspace_focus_objects':
+        from .view_host import focus_objects
+        deliver(request['id'],focus_objects(args))
         return True
     if command=='workspace_native_scene':
         from .view_host import native_scene_state

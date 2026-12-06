@@ -24,6 +24,29 @@ class AccountBrowser(unittest.TestCase):
         self.assertEqual(query['code_challenge_method'],['s256']);self.assertEqual(query['redirect_to'],[self.flow.callback])
         self.assertNotIn(self.flow.verifier,url)
         self.assertNotIn('access_token',url);self.assertNotIn('refresh_token',url)
+
+    def test_owned_gateway_uses_pkce_without_sending_fabric_credentials(self):
+        self.flow.mode='google';self.flow.gateway='https://auth.fabric.ai'
+        with patch.object(self.flow,'gateway_request',return_value={'url':'https://auth.fabric.ai/signin/'+'x'*43}) as request,patch.object(browser.webbrowser,'open') as opened:
+            self.flow.open()
+        self.assertEqual(request.call_args.args,('/v1/desktop/start',{'redirect_uri':self.flow.callback,'code_challenge':self.flow.challenge}))
+        self.assertNotIn(self.flow.verifier,str(request.call_args))
+        self.assertEqual(opened.call_args.args[0],'https://auth.fabric.ai/signin/'+'x'*43)
+        with patch.object(self.flow,'gateway_request',return_value={'access_token':'identity-secret'}) as request,patch.object(self.flow,'identity_request') as identity:
+            with urlopen(self.flow.callback+'?code='+'z'*43) as response:page=response.read().decode()
+        identity.assert_not_called();self.session.link.assert_called_once_with('identity-secret')
+        self.assertEqual(request.call_args.args,('/v1/desktop/redeem',{'code':'z'*43,'code_verifier':self.flow.verifier}))
+        self.assertNotIn('identity-secret',page)
+        with patch.object(self.flow,'gateway_request') as request:
+            with self.assertRaises(HTTPError):urlopen(self.flow.callback+'?code='+'z'*43)
+            request.assert_not_called()
+
+    def test_gateway_rejects_redirected_browser_urls(self):
+        self.flow.mode='google';self.flow.gateway='https://auth.fabric.ai'
+        for url in ['https://attacker.invalid/signin/'+'x'*43,'https://user@auth.fabric.ai/signin/'+'x'*43,'https://auth.fabric.ai/signin/'+'x'*43+'?leak=1']:
+            with patch.object(self.flow,'gateway_request',return_value={'url':url}),patch.object(browser.webbrowser,'open') as opened:
+                with self.assertRaises(ValueError):self.flow.open()
+                opened.assert_not_called()
     def test_callback_exchanges_code_and_links_guest_only_in_native_code(self):
         with patch.object(self.flow,'identity_request',return_value={'access_token':'identity-secret'}) as identity:
             with urlopen(self.flow.callback+'?code=fixture-code') as response:text=response.read().decode()

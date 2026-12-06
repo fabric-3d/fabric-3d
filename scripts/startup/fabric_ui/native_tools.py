@@ -38,9 +38,7 @@ def context(scene, args=None):
 
 def snapshot(scene):
     from . import view_host
-    import fabric_ui
-    native_only=fabric_ui.settings().view_mode!='SIMPLE' or bpy.context.scene!=scene
-    with context(scene):return view_host.snapshot(native_only=native_only)
+    with context(scene):return view_host.snapshot(native_only=True)
 
 
 def focus(scene, args):

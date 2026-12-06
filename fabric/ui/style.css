@@ -440,6 +440,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
 #fabric-review .window-controls{display:flex;align-items:center;justify-content:end;gap:3px}
 #fabric-review .file-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10px}
 #fabric-review .composer [data-work-status]:empty,#fabric-review .composer [data-context]:empty{display:none}
+#fabric-review .scene-error>div{display:flex;align-items:center;gap:8px}
+#fabric-review [data-scene-error-message]{flex:1}
+#fabric-review .scene-error details{margin-top:8px}
+#fabric-review .scene-error pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto;font-size:11px}
 #fabric-review [data-cloud-status]{margin-top:8px}
 #fabric-review .wordmark{display:flex;align-items:center;justify-content:center;gap:5px}
 #fabric-review .wordmark img{width:15px;height:15px}

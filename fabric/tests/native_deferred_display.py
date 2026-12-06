@@ -1,4 +1,4 @@
-"""Native handoffs keep undo files and defer display exports until Simple needs them."""
+"""Native-only handoffs keep exact undo without web display exports or baking."""
 import json,os
 from unittest.mock import patch
 import bpy
@@ -18,10 +18,20 @@ obj.location.x=4;bpy.context.view_layer.update()
 view_host.restore_scene({'scene_id':identity,'native':deferred['native']})
 scene=bpy.context.scene
 assert tuple(scene.objects['Cube'].location)==original
-fabric_ui.settings().view_mode='SIMPLE'
-assert cloud_sessions.wk_preview_needed(scene)
-with patch.object(scene_transfer,'export_gltf',wraps=scene_transfer.export_gltf) as exported:
- full=native_tools.snapshot(scene)
- assert exported.call_count==1 and full['glb'] and not full.get('deferredDisplay')
-assert full['meshes'][0]['faces'] and full['native']
-print('NATIVE_DEFERRED_DISPLAY_PASS: native metadata/bounds and exact undo; Simple material/display handoff remains complete',flush=True)
+with patch.object(scene_transfer,'export_gltf',side_effect=AssertionError('Web export requested')):
+ preview=view_host.snapshot(preview=True)
+ assert preview['nativeViewport'] and preview['meshes']==[] and preview['bones']==[]
+ assert view_host.native_scene_state({'sceneId':identity})=={'sceneId':identity,'nativeViewport':True}
+ again=native_tools.snapshot(scene)
+ assert again['glb'] is None and again['native']
+assert [item.identifier for item in fabric_ui.FabricSettings.bl_rna.properties['view_mode'].enum_items]==['BLENDER']
+assert not hasattr(bpy.types,'FABRIC_PT_viewer')
+scene_id=scene.as_pointer();objects=[obj.as_pointer() for obj in scene.objects]
+screen=bpy.context.window.screen;name=screen.name
+screen.name='.Fabric Simple legacy'
+fabric_ui.ensure_native_workspace()
+assert not screen.name.startswith('.Fabric Simple')
+assert any(area.type=='VIEW_3D' for area in bpy.context.window.screen.areas)
+assert bpy.context.scene.as_pointer()==scene_id and [obj.as_pointer() for obj in scene.objects]==objects
+screen.name=name
+print('NATIVE_DEFERRED_DISPLAY_PASS: sole native viewport, exact undo, no web exports, legacy layout migration',flush=True)

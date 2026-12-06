@@ -7618,75 +7618,6 @@ static void SCREEN_OT_info_log_show(wmOperatorType *ot)
 /** \name New Screen Operator
  * \{ */
 
-/* A second native screen in the same workspace preserves the complete Blender
- * editor arrangement, including all user sizing, when entering Simple view. */
-static wmOperatorStatus fabric_simple_layout_exec(bContext *C, wmOperator *op)
-{
-  Main *bmain = CTX_data_main(C);
-  wmWindow *win = CTX_wm_window(C);
-  WorkSpace *workspace = WM_window_get_active_workspace(win);
-  const Scene *scene = CTX_data_scene(C);
-  bScreen *original = CTX_wm_screen(C);
-  char name[MAX_ID_NAME - 2];
-  RNA_string_get(op->ptr, "name", name);
-  rcti rect;
-  WM_window_screen_rect_calc(win, &rect);
-  if (G.background && (BLI_rcti_size_x(&rect) < 100 || BLI_rcti_size_y(&rect) < 100)) {
-    BLI_rcti_init(&rect, 0, 1280, 0, 800);
-  }
-  bScreen *simple = screen_add(bmain, name, &rect);
-  ScrArea *view = static_cast<ScrArea *>(simple->areabase.first());
-  ScrArea *source_view = BKE_screen_find_big_area(original, SPACE_VIEW3D, 0);
-  if (source_view) {
-    ED_area_data_copy(view, source_view, false);
-  }
-  else {
-    view->spacetype = SPACE_VIEW3D;
-    screen_area_spacelink_add(scene, view, SPACE_VIEW3D);
-  }
-  const float width = BLI_rcti_size_x(&rect);
-  const float sidebar_width = 50 * UI_SCALE_FAC + std::clamp(width * .19f,
-                                                    151 * UI_SCALE_FAC, 218 * UI_SCALE_FAC);
-  ScrArea *browser = area_split(win, simple, view, SCREEN_AXIS_V, sidebar_width / width);
-  if (!browser) {
-    BKE_id_free(bmain, simple);
-    return OPERATOR_CANCELLED;
-  }
-  ED_area_newspace(C, browser, SPACE_FABRIC, true);
-  const float header_factor = 1.0f - 41 * UI_SCALE_FAC / BLI_rcti_size_y(&rect);
-  ScrArea *header = area_split(win, simple, view, SCREEN_AXIS_H, header_factor);
-  if (!header) {
-    BKE_id_free(bmain, simple);
-    return OPERATOR_CANCELLED;
-  }
-  ED_area_newspace(C, header, SPACE_FABRIC, true);
-  reinterpret_cast<SpaceFabric *>(header->spacedata.first())->role = 2;
-  const float workspace_width = width - sidebar_width;
-  const float chat_width = std::max(220 * UI_SCALE_FAC, workspace_width * .36f);
-  ScrArea *chat = area_split(win, simple, view, SCREEN_AXIS_V,
-                             1.0f - chat_width / workspace_width);
-  if (!chat) {
-    BKE_id_free(bmain, simple);
-    return OPERATOR_CANCELLED;
-  }
-  ED_area_newspace(C, chat, SPACE_PROPERTIES, true);
-  /* No switch occurs inside area handlers. Python assigns Window.screen via
-   * its normal queued RNA notifier after configuring these native editors. */
-  BKE_workspace_layout_add(bmain, *workspace, *simple, "Fabric Simple");
-  return OPERATOR_FINISHED;
-}
-
-static void SCREEN_OT_fabric_simple_layout(wmOperatorType *ot)
-{
-  ot->name = "Create Fabric Simple layout";
-  ot->idname = "SCREEN_OT_fabric_simple_layout";
-  ot->description = "Create a minimal native screen without changing the Blender layout or scene";
-  ot->exec = fabric_simple_layout_exec;
-  ot->poll = WM_operator_winactive;
-  ot->flag = OPTYPE_INTERNAL;
-  RNA_def_string(ot->srna, "name", ".Fabric Simple", MAX_ID_NAME - 2, "Name", "Internal native screen name");
-}
-
 /* A fresh native Blender layout, without inheriting any of the old patched
  * regions or viewport settings. Only the requested right column is added. */
 static wmOperatorStatus fabric_blender_layout_exec(bContext *C, wmOperator *op)
@@ -8386,7 +8317,6 @@ void ED_operatortypes_screen()
   WM_operatortype_append(SCREEN_OT_animation_cancel);
 
   /* New/delete. */
-  WM_operatortype_append(SCREEN_OT_fabric_simple_layout);
   WM_operatortype_append(SCREEN_OT_fabric_blender_layout);
   WM_operatortype_append(SCREEN_OT_fabric_playback_bottom);
   WM_operatortype_append(SCREEN_OT_fabric_playback_size);

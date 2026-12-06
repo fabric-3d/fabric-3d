@@ -665,11 +665,9 @@ class FABRIC_PT_simple_storyboard(Panel):
             card.separator(factor=1)
 
 
-SIMPLE_CLASSES = (FABRIC_OT_simple_palette, FABRIC_MT_simple_palette, FABRIC_OT_simple_paper,
-                  FABRIC_PT_simple_scene_header, FABRIC_OT_simple_shading, FABRIC_MT_simple_shading,
-                  FABRIC_OT_simple_render, FABRIC_OT_project, FABRIC_OT_conversation_manage, FABRIC_MT_conversation_actions,
-                  FABRIC_MT_conversation_trash, FABRIC_MT_project_actions, FABRIC_OT_simple_preferences,
-                  FABRIC_OT_simple_conversations, FABRIC_PT_simple_navigation, FABRIC_PT_simple_conversations,
-                  FABRIC_PT_simple_usage, FABRIC_OT_simple_viewer, FABRIC_OT_simple_display,
-                  FABRIC_MT_simple_display, FABRIC_HT_simple_storyboard, FABRIC_HT_simple_animation,
-                  FABRIC_OT_board_import, FABRIC_OT_board_use, FABRIC_OT_board_edit, FABRIC_PT_simple_storyboard)
+# Retain project, conversation and appearance controls in the native workspace.
+# Retired Simple editor panels and viewer operators are deliberately unregistered.
+WORKSPACE_CLASSES = (FABRIC_OT_simple_palette, FABRIC_MT_simple_palette, FABRIC_OT_simple_paper,
+                     FABRIC_OT_project, FABRIC_OT_conversation_manage, FABRIC_MT_conversation_actions,
+                     FABRIC_MT_conversation_trash, FABRIC_MT_project_actions, FABRIC_OT_simple_preferences,
+                     FABRIC_OT_board_import, FABRIC_OT_board_use, FABRIC_OT_board_edit)

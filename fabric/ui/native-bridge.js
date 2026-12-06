@@ -2,6 +2,7 @@
 (()=>{
  if(!window.webkit?.messageHandlers?.fabricInvoke)return;
  window.__fabricEmbedded=true;
+ window.__fabricNativeOnly=true;
  window.__fabricUIOnly=false;
  const pending=new Map(),channels=new Map();
  const identity=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
@@ -24,8 +25,10 @@
  });
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
+  if(message.sceneError){window.__fabricSceneError?.(message.sceneError);return;}
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
   if(message.accountRequested){window.FabricAccount?.open();return;}
+  if(message.storyboardRequested){window.__fabricOpenStoryboard?.();return;}
   if(message.retryAllowance){window.FabricAccount?.retry();return;}
   if(message.channel){
    channels.get(message.channel)?.onmessage?.(message.event);
@@ -171,10 +174,13 @@
   new MutationObserver(reportRegions).observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','aria-expanded']});
   document.addEventListener('click',reportRegions);
  });
+ let nativeModeInitialized=false;
  window.__fabricSetMode=(simple,height)=>{
+  simple=false;
   const apply=()=>{
    const root=document.getElementById('fabric-review');if(!root)return;
-   const mode=simple?'simple':'blender',changed=root.dataset.hostView!==mode;
+   const mode='blender',changed=!nativeModeInitialized||root.dataset.hostView!==mode;
+   nativeModeInitialized=true;
    root.style.height=height+'px';root.dataset.hostView=mode;
    if(changed)sharedSurface(root,simple);
    clipNativePopups();

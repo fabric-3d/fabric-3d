@@ -33,9 +33,11 @@
     root.addEventListener('pointerdown',hide,true);
   }
   const all=selector=>root.querySelectorAll(selector);
+  const nativeOnly=true;
+  root.dataset.hostView='blender';
   const canvas=find('.viewport-overlay');
-  const surface=window.fabricViewport(find('.viewport-surface'));
-  const ctx=canvas.getContext('2d');
+  const surface=null;
+  const ctx=null;
   const composer=find('.composer');
   const input=find('.composer textarea');
   const suggestions=find('#agent-suggestions');
@@ -405,7 +407,7 @@
     const save=workspaceSave.then(()=>new Promise(resolve=>setTimeout(resolve,0))).then(()=>{
       // The new, still empty conversation stays out of the saved list.
       const {list,selected:index}=FabricStart.stored(chats,selected);
-      return FabricWorkspace.save(list,index,{clearModels,groups:projects,summarize:conversationSummary});
+      return FabricWorkspace.save(list,index,{clearModels,groups:projects,summarize:conversationSummary,nativeOnly});
     });
     workspaceSave=save.then(()=>{
       saveAttempts=0;
@@ -613,12 +615,30 @@
     return null;
   }
 
+  let sceneError=null;
+  function showSceneError(target,error){
+    const message=error?.code==='scene_unavailable'?error.message:'Could not open this scene. Your saved work has been kept.';
+    sceneError={target,message,details:String(error?.stack??error?.message??error).slice(0,8000)};
+    if(target&&(target.status===sceneLoadFailure||target.status===target.sceneFailure||String(target.status).startsWith('Error:')))target.status='';
+    const notice=find('[data-scene-error]');notice.hidden=false;
+    find('[data-scene-error-message]').textContent=message;
+    find('[data-scene-error-details]').textContent=sceneError.details;
+    notice.querySelector('details').open=false;
+  }
+  find('[data-scene-error-dismiss]').onclick=()=>{sceneError=null;find('[data-scene-error]').hidden=true};
+  find('[data-scene-error-retry]').onclick=()=>{
+    const target=sceneError?.target;sceneError=null;find('[data-scene-error]').hidden=true;
+    if(target&&chats.includes(target))openConversation(target);
+  };
+  window.__fabricSceneError=error=>showSceneError(chats.find(target=>target.sceneId===error.sceneId)??chat(),error);
+
   function sceneOpenFailed(target,error){
     console.error('Could not open conversation',error);
     // A missing or unreadable scene file says exactly that. Nothing is
     // deleted or overwritten: the scene stays unloaded and unsaved.
     target.sceneFailure=error?.sceneFile?error.message:undefined;
-    target.status=target.sceneFailure??sceneLoadFailure;
+    target.status='';
+    showSceneError(target,error);
     if(chat()===target)renderChat();
   }
 
@@ -629,6 +649,7 @@
   }
 
   const conversationNavigation=FabricConversationNavigation.create();
+  const deferredInactiveScenes=new Set();
   const nativeHistoryLoads=new WeakMap();
   function ensureNativeHistory(target){
     if(!nativeHistoryLoads.has(target))nativeHistoryLoads.set(target,FabricWorkspace.loadHistory(target).then(history=>{
@@ -639,7 +660,9 @@
   }
   function openConversation(target, focusInput=false, {fromNative=false}={}){
     if(!chats.includes(target))return;
+    target.view='main';
     const previous=chat();
+    if(previous!==target&&storyboardDialog.open)storyboardDialog.close();
     if(!fromNative&&previous===target&&target.sceneLoaded&&page==='scene'&&transcriptRows.target===target){
       if(focusInput)input.focus();
       return;
@@ -660,7 +683,8 @@
       // Its unsaved gizmo moves go to Blender now, for that conversation only; it unloads after.
       if(previous){
         void moveQueue.flush(previous);
-        if(previous.sceneLoaded)saveAndUnloadInactive(previous);
+        if(window.__fabricEmbedded)deferredInactiveScenes.add(previous);
+        else if(previous.sceneLoaded)saveAndUnloadInactive(previous);
         else previous.asset=null;
       }
     }
@@ -690,12 +714,21 @@
           }
         }
         if(chat()!==target)return;
+        if(sceneError?.target===target){sceneError=null;find('[data-scene-error]').hidden=true;}
         target.sceneLoaded=true;
+        for(const inactive of deferredInactiveScenes){
+          deferredInactiveScenes.delete(inactive);
+          if(inactive!==target&&chats.includes(inactive))void saveAndUnloadInactive(inactive);
+        }
         if(request||!target.asset?.glb)target.nativeRevision=null;
         nativeSync.wake();
         setTimeout(()=>{if(chat()===target)void ensureNativeHistory(target)},200);
       };
-      void activate().catch(error=>sceneOpenFailed(target,error));
+      void activate().catch(error=>{
+        if(request&&!conversationNavigation.current(request))return;
+        sceneOpenFailed(target,error);
+        if(chat()===target&&previous&&previous!==target&&chats.includes(previous))openConversation(previous,false,{fromNative:true});
+      });
     }else void loadConversationScene(target).catch(error=>sceneOpenFailed(target,error));
   }
 
@@ -1837,6 +1870,7 @@
   }
 
   function draw(){
+    if(nativeOnly)return;
     if(!rigLayer.hidden){drawRigPointer();return}
     const width=canvas.clientWidth,height=canvas.clientHeight;
     if(canvas.hidden||!width||!height)return;
@@ -1983,10 +2017,7 @@
     all('[data-panel]').forEach(panel=>{panel.hidden=panel.dataset.panel!==page});
     find('[data-title]').textContent={scene:FabricChatTimeline.shownTitle(chat(),FabricWorkspace.titleFromPrompt),agents:'Agents',config:'Configuration',diagnostics:'Diagnostics'}[page];
     find('[data-file-actions]').hidden=page!=='scene';
-    find('[data-scene-tabs]').hidden=page!=='scene';
-    // File menu items stay listed and are greyed out where they don't apply (owner, Nov 25).
-    find('[data-open]').disabled=page!=='scene';
-    find('[data-open]').title=page==='scene'?'Import a model or picture into this scene':'Open a conversation\'s scene to import into it';
+    find('[data-scene-tabs]').hidden=true;
     syncExportButton(chat());
     if(page==='config'){renderUsageTable();loadConfig();void refreshFeedbackConfig();void hardware.load()}
     if(page==='agents')renderTools();
@@ -3050,6 +3081,7 @@
   // pin on the surface and a chip in the composer, and rides with the next
   // message (render_view.user_points, pointing.rs). Esc stops pointing.
   const pointButton=find('button[data-point-mode]');
+  pointButton.hidden=true;
   let pointMode=false,pointPress=null;
   function setPointMode(active){
     pointMode=!!active&&page==='scene'&&chat().view==='main';
@@ -3992,105 +4024,7 @@
     if(!asset?.native&&!asset?.glb)return Promise.reject(new Error('There is no scene to describe.'));
     return invoke('mesh_polygons',{data:asset.native?null:asset.glb,native:asset.native??null,names,conversation:chat()?.sceneId??null});
   }});
-  const rigEditor=new window.FabricRigEditor(rigLayer,{
-    polygonStore,
-    // Fetched polygons arrived: Edit Mode's counts and the status line change with them.
-    onPolygons(){
-      const target=chat();
-      if(rigEditor.editMode?.active){target.status=rigEditor.editMode.status();renderChat();}
-      else syncActivity(target);
-    },
-    onPose(id,transform){
-      const target=chat();
-      if(!target.sceneLoaded||target.busy)return;
-      remember(target);
-      target.pose={...target.pose,[id]:transform};
-      renderChat();
-    },
-    // While pointing, a click places a pin instead of selecting.
-    onMesh:(name,extend)=>{if(!pointMode)selectMesh(name,extend)},
-    // Orbiting out of an X/Y/Z view: the buttons follow; the viewer already moved.
-    onLeaveAxis(){
-      const target=chat();
-      target.axis=null;
-      all('[data-axis]').forEach(button=>button.setAttribute('aria-pressed','false'));
-      canvas.setAttribute('aria-label',(displayedAsset(target)?'3D scene':'Empty 3D scene')+', Perspective');
-    },
-    // A gizmo drag on the scene on screen: shown now, saved with the next batch of moves.
-    // A typed value or a confirmed G/R/S key transform (now) is saved at once, so it is its own undo step
-    // unless a save is already running; a drag waits for the pause and joins the other moves of it.
-    onTransform(name,edit,transforms,{now=false}={}){
-      const target=chat();
-      // The scene a saved batch replaced stays drawn (with the moves on it) until the returned one loads.
-      // While an agent works, the move waits in its run and is applied before its next edit (user_ops.rs).
-      const during=liveEditing(target)&&rigEditor.asset===shadedAsset(target);
-      const shown=during||rigEditor.asset===target.asset||rigEditor.target===target.asset&&rigEditor.asset===movedFrom.get(target);
-      if(!shown||(!during&&(target.job||target.busy))||!target.sceneLoaded)return 'The scene changed. Try again.';
-      if(target.status&&!target.job)target.status='';
-      // A new edit after an undo: what was undone stays in the history as a branch.
-      FabricSceneActions.branchOff(target);
-      // Every object one drag moved reports in the same task: one stroke, one undo step.
-      if(gizmoStroke===null){gizmoStroke=++gizmoStrokes;queueMicrotask(()=>{gizmoStroke=null})}
-      moveQueue.add(target,name,edit,{...transforms,stroke:gizmoStroke});
-      if(now)void moveQueue.flush(target);
-      return '';
-    },
-    onReady(asset){
-      if(rigLayer.hidden&&page==='scene'&&displayedAsset(chat())===asset)syncViewport();
-    },
-    // Edit Mode: the status line says the mode, the selection and proportional editing.
-    onEditMode(on,name,reason){
-      const target=chat();
-      // The agent's tool results say which mesh the user is editing (user_ops.rs); leaving a
-      // conversation in Edit Mode (another one opened) clears it for that one too.
-      const editing=on&&target.sceneId?{conversation:target.sceneId,mesh:name}:null;
-      if(editingFor?.conversation!==editing?.conversation||editingFor?.mesh!==editing?.mesh){
-        if(editingFor&&editingFor.conversation!==editing?.conversation)
-          void invoke('scene_user_editing',{conversation:editingFor.conversation,mesh:null}).catch(()=>{});
-        if(editing)void invoke('scene_user_editing',editing).catch(()=>{});
-        editingFor=editing;
-      }
-      target.status=reason??(on?rigEditor.editMode.status():'');
-      markMentions(find('[data-work-status]'),target.status);
-      syncEditTools();
-      renderObjects();
-    },
-    // Edit Mode's box or circle (edit-mode.js), drawn like Object mode's.
-    onSelectShape:shape=>showShape(shape),
-    onXray:on=>syncXray(on),
-    // The Mesh display draws these meshes as triangles: their polygons are not known yet.
-    onTopology(names){
-      unknownTopology=names;
-      syncActivity(chat());
-    },
-    // A confirmed vertex move (edit-mode.js): one versioned vertex edit and one undo step.
-    onVertexEdit(name,edit,info){
-      const target=chat();
-      void saveVertexEdit(target,edit,{rebased:!!info?.rebased});
-    },
-    onEditHold(held){showEditHold(held)},
-    onEditConflict(entries){showEditConflict(chat(),entries)},
-    onView:()=>{
-      scheduleLiveCamera();
-      // Keep the agent pointer on its mesh while the shaded view orbits or loads a new scene.
-      if(chat().job)drawRigPointer();
-    },
-    onAnimation(asset,clips,cameras){
-      if(page==='scene'&&chat().view==='animation'&&chat().asset===asset){
-        timeline.open(asset,clips,cameras,chat().busy,chat().animationClip);
-        syncSimulations(chat(),true);
-        refreshDropdown(timeline.picker);
-        refreshDropdown(timeline.camera);
-        syncRenderedView(chat(),true);
-      }
-    },
-    onError(error,asset){
-      if(chat().asset!==asset&&displayedAsset(chat())!==asset)return;
-      unavailableRig=asset;
-      chat().status='Could not open the 3D preview. '+(error.message||error);
-      renderChat();
-    }
-  });
+  const rigEditor=new window.FabricNativeViewport(rigLayer);
   // The UI preview harness (tools/ui-preview) drives the viewer in its checks; the app has no such page.
   if(window.__preview)window.__preview.viewer=rigEditor;
 
@@ -4256,7 +4190,7 @@
 
   function syncViewport(){
     const target=chat();
-    if(window.__fabricEmbedded&&root.dataset.hostView==='blender'){
+    if(nativeOnly){
       cancelBox();stopLive();loadVideo(null);
       if(rigEditor.asset||rigEditor.target||rigEditor.model||rigEditor.loading||rigEditor.busy)rigEditor.unload();
       rigLayer.hidden=true;canvas.hidden=true;find('.viewport-surface').hidden=true;
@@ -4540,6 +4474,26 @@
       input.focus();
     },syncBoardNotes,showContextMenu);
 
+  // Reference boards stay available without a second 3D workspace.
+  const storyboardDialog=document.createElement('dialog');
+  storyboardDialog.className='native-storyboard';
+  storyboardDialog.setAttribute('aria-label','Storyboard');
+  const storyboardHeader=document.createElement('header');
+  const storyboardTitle=document.createElement('strong');storyboardTitle.textContent='Storyboard';
+  const storyboardClose=document.createElement('button');
+  storyboardClose.type='button';storyboardClose.textContent='Close';
+  storyboardClose.onclick=()=>storyboardDialog.close();
+  storyboardHeader.append(storyboardTitle,storyboardClose);
+  storyboardDialog.append(storyboardHeader,find('[data-view-storyboard]'));
+  root.append(storyboardDialog);
+  function openNativeStoryboard(){
+    find('[data-view-storyboard]').hidden=false;board.render();
+    if(!storyboardDialog.open)storyboardDialog.showModal();
+  }
+  storyboardDialog.addEventListener('close',()=>{find('[data-view-storyboard]').hidden=true;saveWorkspace()});
+  storyboardDialog.addEventListener('click',event=>{if(event.target===storyboardDialog)storyboardDialog.close()});
+  window.__fabricOpenStoryboard=openNativeStoryboard;
+
   async function addBoardFiles(files,target){
     const images=files.filter(file=>file.type.startsWith('image/')||isImage(file));
     const converted=await Promise.allSettled(images.map(imageAttachment));
@@ -4561,6 +4515,7 @@
   function useStoryboardInEditor(target){
     if(target.busy)return;
     syncBoardNotes();
+    if(storyboardDialog.open)storyboardDialog.close();
     setView('main');
     input.focus();
   }
@@ -4836,6 +4791,11 @@
   }
 
   function setView(view){
+    if(nativeOnly){
+      chat().view='main';
+      if(view==='storyboard')openNativeStoryboard();
+      renderComposerActions();return;
+    }
     const target=chat();
     target.view=view;
     saveWorkspace();
@@ -5668,6 +5628,7 @@
     // camera moves to it.
     focus(name){
       const target=chat();
+      if(nativeOnly){void rigEditor.frameNamed([name]);return;}
       if(!displayedAsset(target)?.meshes?.some(mesh=>mesh.name===name))return;
       target.selection=[name];
       if(target.view!=='main')target.view='main';
@@ -8151,15 +8112,6 @@
     const text=input.value.trim();
     if(text&&!target.busy&&target.view==='storyboard')buildScene(target,text,[...target.attachments]);
   };
-  const openInput=find('[data-open-input]');
-  find('[data-open]').onclick=()=>openInput.click();
-  openInput.onchange=()=>{
-    const files=[...openInput.files];
-    openInput.value='';
-    if(files.length&&files.every(isModelFile))buildScene(chat(),'',files);
-    else if(files.length){chat().status='Select only supported 3D model files.';renderChat()}
-  };
-  const exportButton=find('[data-export]');
   const exportDialog=find('.export-dialog');
   const exportForm=exportDialog.querySelector('form');
   if(window.__fabricEmbedded){exportForm.querySelector('.export-optimize').hidden=true;exportForm.querySelector('.export-topology').hidden=true;}
@@ -8388,21 +8340,8 @@
 
   function syncExportButton(target){
     syncBlenderButton(target);
-    const button=find('[data-export]');
-    const ready=!!exportAsset(target);
-    const scene=page==='scene';
-    button.disabled=!scene||!!target.exporting||!ready;
-    button.title=!scene?'Open a conversation\'s scene to export it'
-      :!ready&&target.job?'The visible draft is waiting for a full mesh checkpoint.'
-      :!ready?'Nothing to export yet':'Export the visible scene';
   }
 
-  exportButton.onclick=()=>{
-    if(!exportAsset(chat())||chat().exporting)return;
-    exportForm.elements.optimize.checked=false;
-    exportForm.elements.topology.value=topologySelect.value;
-    exportDialog.showModal();
-  };
   find('[data-cancel-export]').onclick=()=>exportDialog.close();
   exportForm.onsubmit=async event=>{
     event.preventDefault();
@@ -8411,12 +8350,18 @@
     exportDialog.close();
     if(!target.busy)await moveQueue.settle(target);
     let asset=exportAsset(target);
-    if(!format||!asset||target.exporting)return;
+    if(!format||(!nativeOnly&&!asset)||target.exporting)return;
     if(!await diskAllows())return;
     target.exporting=true;
     syncExportButton(target);
     let status='';
     try{
+      if(nativeOnly){
+        const optimize=exportForm.elements.optimize.checked?{...deliveryOptions(),topology:exportForm.elements.topology.value}:null;
+        const saved=await invoke('export_scene',{format,optimize,sceneId:target.sceneId,title:target.title,fromNativeView:true});
+        if(saved){status='Export saved.';window.FabricAccount?.event(target.sceneId,'exported');}
+        return;
+      }
       let exportPose=asset===target.asset||asset.native===target.asset?.native?target.pose:{};
       if(target.deletedObjects?.length){
         const previous=asset;
@@ -9052,10 +8997,10 @@
   };
   find('[data-open-config]').onclick=()=>{closeAppMenus();showPage('config')};
 
-  // Title bar menus (File, Settings): open below their button, close on a press outside, on
+  // Title bar settings menus: open below their button, close on a press outside, on
   // Escape (focus back to the button), on Tab out, or once an item is chosen. Arrow keys,
   // Home and End move through a menu's items.
-  const appMenuButtons=[...all('[data-file-menu],[data-settings],[data-paper-menu]')];
+  const appMenuButtons=[...all('[data-settings],[data-paper-menu]')];
   function closeAppMenus(except,restoreFocus=false){
     for(const button of appMenuButtons){
       const popup=document.getElementById(button.getAttribute('aria-controls'));
@@ -9105,8 +9050,7 @@
   },true);
   window.addEventListener('blur',()=>closeAppMenus());
 
-  // Keep the original workspace alive while the native Blender view is in front.
-  // A rejected handoff leaves this conversation, its draft and its active job untouched.
+  // Native scene activation preserves this conversation, its draft and active job.
   function showMaterialBake(status){
     const notice=find('[data-material-bake]');
     if(!notice)return;
@@ -9145,6 +9089,7 @@
       const count=result.originalMessageCount??0;
       FabricWorkspace.mergeNativeMessages(target,result.messages??[],count);
       target.title=result.title||target.title;
+      target.view='main';
       target.status=result.status??'';
       if(!window.__fabricEmbedded||created)target.draft=result.draft??target.draft;
       if(!result.metadataOnly)target.asset=result.asset?centerAsset(result.asset):null;
@@ -9178,17 +9123,6 @@
           if(target&&target.title!==item.title){target.title=item.title;target.customTitle=true;renamed=true;}
         }
         if(renamed){renderChat();await saveWorkspace(true);}
-        const shown=chat();
-        if(root.dataset.hostView==='simple'&&shown&&!shown.busy&&moveQueue.idle(shown)&&!vertexSaving(shown)&&!committingDeletions.has(shown)&&!shown.deletedObjects?.length){
-          const scene=await invoke('workspace_native_scene',{sceneId:shown.sceneId,revision:shown.nativeRevision??null});
-          if(scene)showMaterialBake(scene.materialBake);
-          if(scene&&chat()===shown&&Object.hasOwn(scene,'asset')){
-            shown.sceneLoaded=true;
-            shown.asset=scene.asset?centerAsset(scene.asset):null;
-            shown.nativeRevision=scene.revision;
-            pruneSelection(shown);syncViewport();renderChat();
-          }
-        }
         const removed=chats.filter(item=>changes.deleted.includes(item.sceneId));
         if(removed.length){
           const active=chat();
@@ -9257,34 +9191,11 @@
     }catch(error){console.warn('Native activity update failed',error)}
     finally{nativeStatusPending=false}
   }
-  const nativeSync=FabricNativeSync.start({run:syncNativeStatus,simple:()=>root.dataset.hostView==='simple',active:()=>chats.some(item=>item.busy)});
+  const nativeSync=FabricNativeSync.start({run:syncNativeStatus,simple:()=>false,active:()=>chats.some(item=>item.busy)});
   window.__fabricConversationsChanged=()=>nativeSync.wake();
   document.addEventListener('visibilitychange',()=>nativeSync.wake());
   window.addEventListener('focus',()=>nativeSync.wake());
-  window.__fabricModeChanged=simple=>{reviewGallery.collapse();if(!simple)showPage('scene');else{showMaterialBake(chat()?.asset?.materialBake);syncViewport()}nativeSync.wake()};
-  const viewButtons=[...all('[data-workspace-view]')];
-  viewButtons.forEach(button=>button.onclick=async()=>{
-    if(button.getAttribute('aria-pressed')==='true')return;
-    viewButtons.forEach(item=>item.disabled=true);
-    try{
-      const target=chat();
-      const settled=await moveQueue.settle(target);
-      if(!settled)throw new Error('Finish the active edit before switching views.');
-      await finishDeletions(target);
-      void saveWorkspace(true);
-      const asset=window.__fabricEmbedded&&(button.dataset.workspaceView==='simple'||window.__fabricSceneId===target.sceneId)?null:exportAsset(target);
-      await invoke('workspace_view',{
-        mode:button.dataset.workspaceView,
-        sceneId:target.sceneId,title:target.title,draft:input.value,
-        messages:target.messages.map(([role,text,time])=>({role:role.startsWith('You')?'You':'Fabric',text:String(text??''),time:time/1000})),
-        native:asset?.native??null,glb:asset?.glb??null
-      });
-    }catch(error){
-      chat().status=String(error);
-      renderChat();
-    }finally{viewButtons.forEach(item=>item.disabled=false)}
-  });
-
+  window.__fabricModeChanged=()=>{reviewGallery.collapse();showPage('scene');nativeSync.wake()};
   window.__fabricCloseFailed=error=>{window.__fabricClosing=false;find('.shell').inert=false;chat().status='Could not save before closing · '+error;renderChat()};
   window.__fabricPrepareClose=async()=>{
     window.__fabricClosing=true;find('.shell').inert=true;
@@ -9973,7 +9884,7 @@
     for(const run of startup.queue.splice(0))setTimeout(run,0);
     void loadSummaryPictures();
     const opened=chat();
-    Promise.allSettled([ensureDetail(opened),loadConversationScene(opened)])
+    Promise.allSettled([ensureDetail(opened)])
       .then(()=>{
         // Its scroll position, once its messages are on screen.
         const back=startup.scroll;

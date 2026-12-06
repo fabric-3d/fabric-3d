@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Host the unchanged Fabric Simple renderer beside the open native Blender view.
+"""Host Fabric chat beside the native Blender viewport.
 
 Only view transitions transfer display snapshots. Native tools always edit the
 currently open Blender scene; switching views never starts a second Blender.
@@ -58,7 +58,7 @@ def scene_api():
 
 
 
-def snapshot(preview=False, bake=None, native_only=False):
+def snapshot(preview=False, bake=None, native_only=True):
     module = ui()
     if bpy.context.scene.get('fabric_simple_id'):
         saved_generations({})
@@ -66,11 +66,8 @@ def snapshot(preview=False, bake=None, native_only=False):
     functions = scene_api()
     folder = functions['folder']
     if preview:
-        # Progress carries display geometry. The durable native workspace is
-        # autosaved separately; full GLB/.blend exports belong to completion.
-        with bpy.context.temp_override(**module.view_context()):
-            return {'meshes': functions['viewport_meshes'](objects, 14000),
-                    'bones': functions['scene_bones']()}
+        return {'meshes': [], 'bones': [], 'nativeViewport': True,
+                'sceneId': bpy.context.scene.get('fabric_simple_id')}
     glb, blend = folder / 'view.glb', folder / 'view.blend'
     context = module.view_context()
     with bpy.context.temp_override(**context):
@@ -102,17 +99,8 @@ def snapshot(preview=False, bake=None, native_only=False):
         fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
         animation = [{'name': clip.get('name') or 'Scene animation', 'fps': fps, 'imported': True}
                      for clip in document.get('animations', [])]
-    from . import material_bake
     bake_status = {'state': 'idle'}
     bake_key = None
-    if bake is True or (bake is None and module.settings().view_mode == 'SIMPLE'):
-        revision = scene_signature(bpy.context.scene)
-        bake_key, bake_status = material_bake.request(bpy.context.scene, blend, revision, module.STORE)
-        if len(BAKE_KEYS) > 32:
-            BAKE_KEYS.clear()
-        BAKE_KEYS[(bpy.context.scene.get('fabric_simple_id'), revision)] = bake_key
-        if bake_status['state'] == 'ready':
-            glb = material_bake.result_path(bake_key, module.STORE)
     from .native_snapshots import put_file
     return {'glb': base64.b64encode(glb.read_bytes()).decode(),
             'materialBake': bake_status, 'materialBakeKey': bake_key,
@@ -121,45 +109,27 @@ def snapshot(preview=False, bake=None, native_only=False):
             'title': module.active_text().name[8:] if module.active_text() else bpy.context.scene.name}
 
 
+def focus_objects(arguments):
+    if arguments.get('sceneId') != bpy.context.scene.get('fabric_simple_id'):
+        raise ValueError('The conversation is no longer active.')
+    names=arguments.get('names')
+    if not isinstance(names,list) or not names or not all(isinstance(name,str) for name in names):
+        raise ValueError('Object names are required.')
+    objects=[obj for obj in bpy.context.view_layer.objects if obj.name in names and obj.visible_get()]
+    if not objects:return {'focused':False}
+    context=ui().view_context()
+    if not context.get('area') or context['area'].type!='VIEW_3D':return {'focused':False}
+    with bpy.context.temp_override(**context):
+        for obj in bpy.context.selected_objects:obj.select_set(False)
+        for obj in objects:obj.select_set(True)
+        bpy.context.view_layer.objects.active=objects[0]
+        bpy.ops.view3d.view_selected(use_all_regions=False)
+    return {'focused':True}
+
+
 def focus_native():
     from . import wk_bridge
     return wk_bridge.show(False)
-
-
-def show_simple():
-    global TRANSFER
-    transition_time=time.time()
-    if not available():
-        return False
-    module = ui()
-    if module.simple_view():
-        bpy.ops.fabric.view_mode(mode='BLENDER')
-        def finish_restore():
-            if module.VIEW_SWITCH_PENDING:
-                return .1
-            show_simple()
-            return None
-        bpy.app.timers.register(finish_restore, first_interval=.1)
-        return True
-    if bpy.context.screen.is_animation_playing:
-        # Simple owns playback while visible; a hidden native player must not
-        # invalidate and export the scene on every synchronization poll.
-        bpy.ops.screen.animation_cancel(restore_frame=False)
-    scene = bpy.context.scene
-    identity = scene.get('fabric_simple_id') or uuid.uuid4().hex
-    scene['fabric_simple_id'] = identity
-    text = module.active_text()
-    from . import simple_preview
-    revision=scene_signature(scene)
-    key,status=simple_preview.request(scene,revision,module.STORE)
-    payload = {'sceneId': identity, 'title': text.name[8:] if text else scene.name,
-               'createdAt':transition_time,'metadataOnly':True,'draft':module.settings().prompt,
-               'messages':module.MESSAGES,'originalMessageCount':0,'nonce':uuid.uuid4().hex}
-    write_json(module.STORE / 'view-result.json', payload)
-    module.settings().view_mode = 'SIMPLE'
-    module.save_preferences()
-    from . import wk_bridge
-    return wk_bridge.show(True)
 
 
 CONVERSATION_NONCE = None
@@ -229,9 +199,9 @@ def activate_conversation(request):
     module.persist()
     scene = next((scene for scene in bpy.data.scenes if scene.get('fabric_simple_id') == identity), None)
     if scene and scene.get('fabric_chat'):
-        if 'FINISHED' not in bpy.ops.fabric.conversation_open(conversation=scene['fabric_chat']):
+        if 'FINISHED' not in module.open_conversation(bpy.context,scene['fabric_chat']):
             raise RuntimeError('Could not open the native conversation.')
-        return scene
+        return bpy.context.scene
     module.park_waiting_conversation()
     return prepare_scene(request)
 
@@ -822,10 +792,7 @@ def native_scene_state(arguments):
     identity = bpy.context.scene.get('fabric_simple_id')
     if arguments.get('sceneId') != identity:
         return None
-    from . import simple_preview
-    revision=scene_signature(bpy.context.scene)
-    key,status=simple_preview.request(bpy.context.scene,revision,ui().STORE)
-    return {'sceneId':identity,**simple_preview.result(key,ui().STORE,arguments.get('revision'))}
+    return {'sceneId':identity,'nativeViewport':True}
 
 
 def rename_conversation(arguments):

@@ -1317,7 +1317,7 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view, const 
 }
 
 #ifdef __APPLE__
-extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count);
+extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count, bool modal);
 extern "C" bool GHOST_FabricWebOwnsPointer(void *handle);
 extern "C" void GHOST_FabricNativeChatLayout(void *handle, const float *rect, const float *activity);
 #endif
@@ -1349,17 +1349,19 @@ static void wm_draw_window(bContext *C, wmWindow *win)
   wm_draw_window_offscreen(C, win, stereo);
 #ifdef __APPLE__
   Vector<float> popup_rects;
+  bool native_modal = false;
   for (ARegion &region : screen->regionbase) {
     if (screen->tool_tip && screen->tool_tip->region == &region &&
         GHOST_FabricWebOwnsPointer(win->runtime->ghostwin)) continue;
     if (region.runtime->visible) {
+      native_modal |= !screen->tool_tip || screen->tool_tip->region != &region;
       rcti content = region.winrct;
       ui::popup_region_content_bounds(&region, &content);
       popup_rects.extend({float(content.xmin), float(content.ymin),
                          float(content.xmax + 1), float(content.ymax + 1)});
     }
   }
-  GHOST_FabricNativePopups(win->runtime->ghostwin, popup_rects.data(), popup_rects.size() / 4);
+  GHOST_FabricNativePopups(win->runtime->ghostwin, popup_rects.data(), popup_rects.size() / 4, native_modal);
   const ARegion *chat = nullptr;
   for (ScrArea &area : screen->areabase) {
     if (area.spacetype != SPACE_PROPERTIES) continue;

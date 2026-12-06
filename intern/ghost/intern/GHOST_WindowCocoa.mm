@@ -224,6 +224,8 @@ static void fabric_startup_finish(NSWindow *window)
   CGFloat fabricTitlebarHeight_;
   WKWebView *fabricWebView_;
   std::vector<NSRect> fabricNativePopups_;
+  BOOL fabricPopupHadWebFocus_;
+  BOOL fabricNativeModal_;
   BOOL fabricSimple_;
   id fabricWebBridge_;
   NSInteger fabricWebPort_;
@@ -1438,6 +1440,8 @@ extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans
 }
 - (NSView *)hitTest:(NSPoint)point
 {
+  // Native menus own outside clicks too, so Blender can dismiss them.
+  if (((BlenderWindow *)self.window)->fabricNativeModal_) return nil;
   NSPoint local = [self convertPoint:point fromView:self.superview];
   const NSPoint css = NSMakePoint(local.x, self.isFlipped ? local.y : self.bounds.size.height-local.y);
   for (const NSRect &rect : ((BlenderWindow *)self.window)->fabricNativePopups_)
@@ -1459,9 +1463,10 @@ extern "C" bool GHOST_FabricWebOwnsPointer(void *handle)
   FabricEmbeddedWebView *web = (FabricEmbeddedWebView *)window->fabricWebView_;
   NSPoint local = [web convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
   NSPoint css = NSMakePoint(local.x, web.isFlipped ? local.y : web.bounds.size.height-local.y);
-  if (window->fabricSimple_) return true;
+  if (window->fabricNativeModal_) return false;
   for (const NSRect &rect : window->fabricNativePopups_)
     if (NSPointInRect(css, rect)) return false;
+  if (window->fabricSimple_) return true;
   for (const NSRect &rect : web->fabricRegions_)
     if (NSPointInRect(css, rect)) return true;
   return false;
@@ -1652,6 +1657,7 @@ static NSDictionary *fabric_clipboard_contents()
 
 extern "C" bool GHOST_FabricEmbeddedView(const char *url, bool simple)
 {
+  simple = false;  // Blender is the sole 3D viewport; WebKit hosts Fabric controls.
   if (!fabric_web_window) {
     for (NSWindow *candidate in NSApp.windows) {
       if ([candidate isKindOfClass:[BlenderWindow class]] &&
@@ -1740,7 +1746,7 @@ extern "C" void GHOST_FabricWebLayout(const char *payload)
 
 // Blender popups share its Metal surface, beneath WebKit. Cut their rectangles
 // out of both WebKit drawing and hit testing, in logical top-left CSS points.
-extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count)
+extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count, bool modal)
 {
   auto *ghost = static_cast<GHOST_WindowCocoa *>(handle);
   BlenderWindow *window = ghost ? ghost->getViewWindow() : nil;
@@ -1758,11 +1764,24 @@ extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int c
       [values addObject:@[@(css.origin.x), @(css.origin.y), @(css.size.width), @(css.size.height)]];
     }
   }
-  bool changed = next.size() != window->fabricNativePopups_.size();
+  bool changed = next.size() != window->fabricNativePopups_.size() || modal != bool(window->fabricNativeModal_);
   if (!changed) for (size_t i = 0; i < next.size(); i++)
     if (!NSEqualRects(next[i], window->fabricNativePopups_[i])) { changed = true; break; }
   if (!changed) return;
+  const bool opening = !window->fabricNativeModal_ && modal;
+  const bool closing = window->fabricNativeModal_ && !modal;
+  if (opening) {
+    NSResponder *responder = window.firstResponder;
+    window->fabricPopupHadWebFocus_ = [responder isKindOfClass:[NSView class]] &&
+        [(NSView *)responder isDescendantOf:web];
+    if (window->fabricPopupHadWebFocus_) [window makeFirstResponder:window.contentView];
+  }
   window->fabricNativePopups_ = std::move(next);
+  window->fabricNativeModal_ = modal;
+  if (closing && window->fabricPopupHadWebFocus_) {
+    window->fabricPopupHadWebFocus_ = NO;
+    [window makeFirstResponder:web];
+  }
   NSData *encoded = [NSJSONSerialization dataWithJSONObject:values options:0 error:nil];
   NSString *json = [[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding] autorelease];
   NSString *script = [NSString stringWithFormat:@"window.__fabricSetNativePopups && window.__fabricSetNativePopups(%@)", json];
