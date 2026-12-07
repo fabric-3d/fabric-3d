@@ -100,16 +100,19 @@ def persist():
                'project': text.get('fabric_project', ''),
                'activity': {'agent': FOCUS.get('agent', 'Fabric'), 'status': STATUS, 'running': BUSY,
                             'steps': STEPS[-40:]}}
-    text.clear()
-    text.write(json.dumps(payload, ensure_ascii=False))
+    serialized=json.dumps(payload, ensure_ascii=False)
+    changed=text.as_string()!=serialized
+    if changed:
+        text.clear()
+        text.write(serialized)
     STORE.mkdir(parents=True, exist_ok=True)
     target = STORE / (text['fabric_id'] + '.json')
     pending = target.with_suffix('.partial')
-    pending.write_text(json.dumps(payload, ensure_ascii=False))
+    pending.write_text(serialized)
     os.chmod(pending, 0o600)
     pending.replace(target)
     from . import autosave
-    autosave.mark_scene(bpy.context.scene)
+    if changed:autosave.mark_scene(bpy.context.scene)
 
 
 def redraw():
@@ -561,9 +564,9 @@ class FabricSettings(PropertyGroup):
     account_training: BoolProperty(name='Conversation training',get=account_preferences.training_get,set=account_preferences.training_set,options={'SKIP_SAVE'})
     account_email: StringProperty(name='Email',get=account_preferences.email_get,set=account_preferences.email_set,options={'SKIP_SAVE'},maxlen=320)
     account_password: StringProperty(name='Password',subtype='PASSWORD',get=account_preferences.password_get,set=account_preferences.password_set,options={'SKIP_SAVE'},maxlen=1024)
-    cloud_url: StringProperty(name='Cloud URL', default='https://akatary.com/fabric3d')
+    cloud_url: StringProperty(name='Cloud URL', default=cloud_connection.DEFAULT_URL)
     show_properties_tabs: BoolProperty(name='Show Properties controls', default=False)
-    embedded_renderer: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
+    embedded_renderer: BoolProperty(default=True, options={'HIDDEN', 'SKIP_SAVE'})
     right_panel_width: FloatProperty(default=0, min=0, max=2000)
     panel_defaults_version: IntProperty(default=0)
     view_mode: EnumProperty(name='View', items=[('BLENDER', 'Blender', '')], default='BLENDER')
@@ -828,89 +831,8 @@ def draw_chat_header(layout, context):
     row.label(text='Working' if BUSY and not QUESTION else STATUS)
 
 
-class FABRIC_PT_transcript(Panel):
-    bl_label = 'Chat'
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'WINDOW'
-    bl_context = 'fabric'
-    bl_options = {'HIDE_HEADER'}
-
-    @classmethod
-    def poll(cls, context):
-        return not settings().embedded_renderer
-
-    def draw(self, context):
-        col = self.layout.column()
-        col.use_property_split = False
-        width = context.region.width - 30
-        if simple_view():
-            col.label(text='CONVERSATION')
-            col.separator(type='LINE')
-        if not MESSAGES:
-            col.separator(factor=.8 if simple_view() else 1.5)
-            wrap(col, 'Describe what you want to make, or attach an image or 3D file.', width)
-        for index, message in enumerate(MESSAGES):
-            row = col.row(align=True)
-            row.label(text=message['role'])
-            row.separator_spacer()
-            copy = row.row(align=True)
-            copy.alignment = 'RIGHT'
-            copy.ui_units_x = 1.4
-            copy.scale_y = 1.2
-            copy.operator('fabric.copy_message', text='', icon='COPYDOWN', emboss=False).index = str(index)
-            wrap(col, message['text'], width)
-            for image in images_for_message(message):
-                col.template_icon(icon_value=image['icon'], scale=max(4, width / (20*context.preferences.system.ui_scale)))
-                row = col.row()
-                row.label(text=image['name'])
-                row.operator('fabric.reference_open', text='', icon='FULLSCREEN_ENTER', emboss=False).filepath = image['path']
-            col.separator(factor=1.4)
 
 
-class FABRIC_HT_composer(Header):
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'FOOTER'
-
-    @classmethod
-    def poll(cls, context):
-        return context.space_data.context == 'FABRIC'
-
-    def draw(self, context):
-        col = self.layout.column(align=False)
-        cfg = settings()
-        if QUESTION:
-            row = col.row()
-            row.label(text='Reference ready' if IMAGES else 'Your answer is needed', icon='QUESTION')
-            options = QUESTION.get('options') or ['Continue', 'Stop']
-            row = col.row(align=False)
-            for index, option in enumerate(options[:4]):
-                if index == 2:
-                    row = col.row(align=False)
-                row.operator('fabric.reply' if IMAGES else 'fabric.choose_answer', text=option,
-                             icon='CHECKMARK' if IMAGES and index == 0 else 'NONE',
-                             depress=cfg.answer == option).value = option
-        elif ATTACHMENTS:
-            col.label(text=', '.join(item['name'] for item in ATTACHMENTS), icon='IMAGE_DATA')
-        elif BUSY:
-            col.label(text='Add a note while Fabric works')
-        row = col.row()
-        row.textbox(cfg, 'prompt', initial_visible_lines=3 if simple_view() else 2, placeholder='Or write your own answer…' if QUESTION else ('Describe a scene or paste an image…' if simple_view() else 'Describe a scene, or ask for a change…'))
-        row = col.row(align=True)
-        row.scale_y = 1.35
-        left = row.row(align=True)
-        left.alignment = 'LEFT'
-        left.ui_units_x = 8 if simple_view() else 5.2
-        left.emboss = 'NONE'
-        left.operator('fabric.attach', text='Attach' if simple_view() else '', icon='FABRIC_ATTACH', emboss=False)
-        left.menu('FABRIC_MT_coding_agent', text='Codex' if cfg.coding_agent == 'codex' else 'Claude Code')
-        row.separator_spacer()
-        actions = row.row(align=True)
-        actions.ui_units_x = 4.5 if QUESTION else (2.7 if BUSY else 1.35)
-        if BUSY:
-            actions.operator('fabric.stop', text='', icon='FABRIC_STOP', emboss=False)
-        send = actions.row(align=True)
-        send.enabled = bool(cfg.prompt.strip() or QUESTION)
-        send.operator('fabric.send', text='Continue' if QUESTION else '', icon='TRIA_UP')
 
 
 def simple_view(screen=None):
@@ -996,48 +918,6 @@ class FABRIC_MT_simple_config(Menu):
         self.layout.menu('TOPBAR_MT_render', text='Render')
 
 
-class FABRIC_HT_titlebar(Header):
-    bl_space_type = 'TOPBAR'
-    bl_region_type = 'FOOTER'
-
-    @classmethod
-    def poll(cls, context):
-        from . import wk_bridge
-        return not wk_bridge.available()
-
-    def draw(self, context):
-        # Header classes have no Python poll hook (unlike Panels). Guard draw
-        # itself so the obsolete native titlebar cannot show beneath WebKit.
-        from . import wk_bridge
-        if wk_bridge.available():
-            return
-        layout = self.layout
-        row = layout.row(align=False)
-        row.scale_y = 1.35
-        row.emboss = 'NONE'
-        document = row.row(align=True)
-        document.alignment = 'LEFT'
-        document.ui_units_x = 10
-        filename = Path(bpy.data.filepath).name if bpy.data.filepath else 'Untitled'
-        if len(filename) > 26:
-            filename = filename[:23] + '…'
-        document.label(text=('• ' if bpy.data.is_dirty else '') + filename, icon_value=logo_icon())
-        row.separator(factor=1.5)
-        row.separator_spacer()
-        if not simple_view():
-            scene = row.row(align=True)
-            scene.ui_units_x = 10
-            scene.emboss = 'NORMAL'
-            scene.template_ID(context.window, 'scene', new='scene.new', unlink='scene.delete')
-            row.separator(factor=1.5)
-            layers = row.row(align=True)
-            layers.ui_units_x = 10
-            layers.emboss = 'NORMAL'
-            layers.template_search(context.window, 'view_layer', context.scene, 'view_layers',
-                                   new='scene.view_layer_add', unlink='scene.view_layer_remove')
-        row.separator(factor=1.5)
-        draw_header_actions(row, context)
-        row.separator(factor=1.5)
         # The native titlebar layout reserves AppKit's window buttons outside this row.
 
 
@@ -1191,6 +1071,8 @@ class FABRIC_OT_theme_toggle(Operator):
 def save_preferences():
     STORE.mkdir(parents=True, exist_ok=True)
     cfg = settings()
+    if cloud_connection.normalize_url(cfg.cloud_url)==cloud_connection.DEFAULT_URL:
+        cfg.cloud_url=cloud_connection.DEFAULT_URL
     values = {key: getattr(cfg, key) for key in ('dark', 'dev_mode', 'coding_agent', 'model', 'effort', 'reference_policy', 'thoughts_open', 'view_mode', 'simple_viewer', 'paper_palette', 'right_panel_width', 'panel_defaults_version', 'cloud_url')}
     path = STORE / 'preferences.json'
     path.write_text(json.dumps(values))
@@ -1594,39 +1476,8 @@ def activity_label():
     return '@' + name, status if len(status) <= 46 else status[:43] + '…'
 
 
-class FABRIC_HT_thoughts(Header):
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'FOOTER'
-
-    def draw(self, context):
-        row = self.layout.row(align=True)
-        row.emboss = 'NONE'
-        agent, status = activity_label()
-        row.operator('fabric.thoughts_toggle', text=agent)
-        row.operator('fabric.thoughts_toggle', text=status)
-        row.operator('fabric.thoughts_toggle', text='⌄' if settings().thoughts_open else '⌃')
 
 
-class FABRIC_PT_thoughts(Panel):
-    bl_label = 'Activity'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'EXECUTE'
-    bl_options = {'HIDE_HEADER'}
-
-    def draw(self, context):
-        col = self.layout.column()
-        row = col.row(align=True)
-        row.label(text=activity_label()[0])
-        row.separator_spacer()
-        row.operator('fabric.copy_activity', text='', icon='COPYDOWN', emboss=False)
-        row.operator('fabric.thoughts_toggle', text='', icon='X', emboss=False)
-        col.separator(factor=.5)
-        lines = sum(max(1, math.ceil(len(step['text']) / 39)) + 1 for step in STEPS[-40:])
-        visible = min(14, max(1, lines - 1))
-        settings().activity_panel_height = min(360, 51 + visible*18)
-        text = col.column()
-        text.emboss = 'NONE'
-        text.textbox(settings(), 'activity_text', initial_visible_lines=visible)
 
 
 @persistent
@@ -1721,7 +1572,7 @@ def draw_viewport():
     if bpy.context.area.type != 'VIEW_3D':
         return
     from . import wk_bridge
-    if settings().embedded_renderer and wk_bridge.READY:return
+    if wk_bridge.available():return
     if not settings().embedded_renderer:
         draw_face_count(bpy.context)
     import blf
@@ -1875,6 +1726,8 @@ def initialize():
     path = STORE / 'preferences.json'
     if path.exists():
         try:
+            from .cloud_origin import migrate_preferences
+            migrate_preferences(path)
             for key, value in json.loads(path.read_text()).items():
                 if key not in {'view_mode','simple_viewer'} and hasattr(settings(), key):
                     setattr(settings(), key, value)
@@ -2004,15 +1857,15 @@ def draw_window_actions(self, context):
 from .simple import WORKSPACE_CLASSES
 
 
-CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config, FABRIC_HT_titlebar,
+CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, FABRIC_MT_conversations, FABRIC_MT_simple_config,
            FABRIC_OT_workspace_open, FABRIC_MT_workspaces, FABRIC_PT_scene_controls,
            FABRIC_PT_view_controls, FABRIC_PT_layer_search, FABRIC_OT_sculpt, FABRIC_MT_view_tools,
            FabricSettings, FABRIC_OT_close, FABRIC_OT_mention, FABRIC_OT_send, FABRIC_OT_choose_answer, FABRIC_OT_reply, FABRIC_OT_stop,
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
-           FABRIC_OT_attach, FABRIC_OT_reference_open, FABRIC_PT_transcript, FABRIC_HT_composer,
+           FABRIC_OT_attach, FABRIC_OT_reference_open,
            FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_OT_storyboard, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_HT_thoughts, FABRIC_PT_thoughts, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES
 
 
 def register():

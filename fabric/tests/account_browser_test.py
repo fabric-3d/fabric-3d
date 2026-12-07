@@ -1,5 +1,6 @@
 """Browser PKCE and email/recovery forms use loopback state and native tokens."""
 import importlib
+import io
 from pathlib import Path
 import sys
 import types
@@ -17,6 +18,28 @@ class AccountBrowser(unittest.TestCase):
     def setUp(self):
         self.session=Mock();self.flow=browser.Flow(self.session,{'url':'https://identity.example.test','publishable_key':'public-fixture'},'email')
     def tearDown(self):self.flow.server.shutdown();self.flow.server.server_close()
+    def test_discovered_identity_origin_is_used_for_every_auth_request(self):
+        flow=browser.Flow(self.session,{'url':'https://auth.fabric3d.ai','publishable_key':'public-fixture'},'google',embedded=True)
+        requests=[]
+        def identity_response(request,timeout=20):
+            requests.append(request)
+            body={} if '/recover?' in request.full_url else {'access_token':'identity-fixture'}
+            return io.BytesIO(__import__('json').dumps(body).encode())
+        flow.network.open=identity_response
+        try:
+            with patch.object(browser.webbrowser,'open') as opened:flow.open()
+            self.assertEqual(urlsplit(opened.call_args.args[0]).netloc,'auth.fabric3d.ai')
+            flow.submit_email('signin','member@example.test','fixture-password')
+            flow.submit_email('recover','member@example.test')
+            with urlopen(flow.callback+'?code=recovery-fixture') as response:response.read()
+            self.assertEqual(flow.status,'reset_required')
+            flow.submit_email('reset',password='new-fixture-password')
+            self.assertEqual(flow.status,'complete')
+            self.assertEqual([urlsplit(r.full_url).path for r in requests],
+                ['/auth/v1/token','/auth/v1/recover','/auth/v1/token','/auth/v1/user'])
+            self.assertTrue(all(urlsplit(r.full_url).netloc=='auth.fabric3d.ai' for r in requests))
+        finally:flow.server.shutdown();flow.server.server_close()
+
     def test_google_uses_pkce_and_does_not_expose_backend_credentials(self):
         self.flow.mode='google'
         with patch.object(browser.webbrowser,'open') as open_browser:self.flow.open()

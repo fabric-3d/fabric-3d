@@ -1,5 +1,7 @@
 """Cloud discovery never starts a paid job and never blocks the UI thread."""
-import importlib.util
+import importlib
+import sys
+import types
 from pathlib import Path
 import tempfile
 import threading
@@ -8,9 +10,8 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
-spec = importlib.util.spec_from_file_location('cloud', Path(__file__).parents[2] / 'scripts/startup/fabric_ui/cloud_connection.py')
-cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cloud)
+pkg=types.ModuleType('fabric_ui');pkg.__path__=[str(Path(__file__).parents[2]/'scripts/startup/fabric_ui')];sys.modules['fabric_ui']=pkg
+cloud=importlib.import_module('fabric_ui.cloud_connection')
 
 
 class CloudConnectionTests(unittest.TestCase):

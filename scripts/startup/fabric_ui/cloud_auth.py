@@ -15,6 +15,7 @@ import uuid
 from urllib.error import HTTPError
 from urllib.request import Request,HTTPRedirectHandler,HTTPSHandler,build_opener
 from .credential_store import Store
+from .cloud_origin import normalize_url
 
 
 class CloudError(RuntimeError):
@@ -52,7 +53,7 @@ def response_error(error):
 
 class Session:
     def __init__(self,url,store=None,network=None):
-        self.url=url.rstrip('/');self.store=store or Store(self.url);self.network=network or opener()
+        self.url=normalize_url(url);self.store=store or Store(self.url);self.network=network or opener()
 
     def public_request(self,route,body=None,method=None,token=None,timeout=15):
         request=Request(self.url+route,data=json.dumps(body).encode() if body is not None else None,method=method,
@@ -166,6 +167,7 @@ _SESSIONS={};_LOCK=threading.Lock()
 
 
 def session(url):
+    url=normalize_url(url)
     with _LOCK:
         if url not in _SESSIONS:_SESSIONS[url]=Session(url)
         return _SESSIONS[url]

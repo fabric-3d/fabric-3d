@@ -89,6 +89,15 @@ class CloudAccounts(unittest.TestCase):
         self.assertEqual(self.server.enrollments,0)
         self.assertIn('Sign-in is unavailable',value['signin_error'])
 
+    def test_current_plan_cannot_start_another_checkout(self):
+        self.session.link('verified-identity-token-fixture-long-enough')
+        args={'kind':'subscription','product':'starter','purpose':'personal','request_id':str(uuid.uuid4())}
+        me={**self.session.me(),'usage':{'plan':'starter'}}
+        with patch.object(self.session,'me',return_value=me),patch.object(services.webbrowser,'open') as browser:
+            with self.assertRaisesRegex(ValueError,'already your current plan'):services.checkout(args)
+            browser.assert_not_called()
+        self.assertEqual(self.server.checkout,[])
+
     def test_config_failure_keeps_an_existing_member_and_independent_catalog(self):
         self.session.link('verified-identity-token-fixture-long-enough')
         self.server.reject_config=True

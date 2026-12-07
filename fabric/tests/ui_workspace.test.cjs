@@ -88,7 +88,7 @@ test('UI detects local clients, separates cloud connectivity from execution, and
   assert.equal(status.cloud_sessions, true);
   assert.equal(status.local_runtime, true);
   assert.equal(typeof status.codex, 'boolean');
-  assert.equal(status.server_url, 'https://akatary.com/fabric3d');
+  assert.equal(status.server_url, 'https://cloud.fabric3d.ai');
   assert.equal(status.cloud.agents, false);
   await assert.rejects(invoke('generate_scene', {prompt: 'Make a cube'}), /asynchronous native session bridge/);
   await assert.rejects(invoke('save_dev_settings', {key: 'test-secret'}), /UI-only build/);

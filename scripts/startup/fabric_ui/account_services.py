@@ -104,6 +104,8 @@ def checkout(args):
     if me.get('guest',True):raise cloud_auth.CloudError(403,'signin_required','Sign in before purchasing a plan or credits.')
     kind=args.get('kind');product=args.get('product');purpose=args.get('purpose');identity=str(uuid.UUID(str(args.get('request_id'))))
     if kind not in {'subscription','topup'}:raise ValueError('Choose a plan or credit pack.')
+    if kind=='subscription' and product==me.get('usage',{}).get('plan'):
+        raise ValueError('This is already your current plan.')
     if purpose not in {'personal','business'}:raise ValueError('Choose personal or business use.')
     catalog=auth.public_request('/v1/billing/plans')
     allowed=[item for item in catalog.get('plans' if kind=='subscription' else 'topups',[]) if item.get('id')==product and item.get('available') is True]

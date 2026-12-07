@@ -11,6 +11,8 @@ import subprocess
 import sys
 import threading
 
+from .cloud_origin import credential_origin
+
 SERVICE='com.fabric3d.account'
 LOCK=threading.RLock()
 
@@ -20,7 +22,7 @@ class CredentialError(RuntimeError):pass
 
 class Store:
     def __init__(self,origin,service=SERVICE):
-        self.key=hashlib.sha256(origin.encode()).hexdigest()
+        self.key=hashlib.sha256(credential_origin(origin).encode()).hexdigest()
         self.service=service
 
     def _mac(self,value=None,write=False):

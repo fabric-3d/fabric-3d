@@ -1454,6 +1454,36 @@ extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans
 
 static std::deque<std::string> fabric_web_requests;
 static BlenderWindow *fabric_web_window = nil;
+static bool fabric_close_pending = false;
+static NSMutableArray<NSWindow *> *fabric_close_windows = nil;
+
+extern "C" void GHOST_FabricClosePending(bool pending)
+{
+  if (pending) {
+    if (fabric_close_pending) return;
+    fabric_close_pending = true;
+    /* Keep the application/event loop alive for the final atomic save, while
+     * removing all its windows from the user's workspace immediately. */
+    fabric_close_windows = [[NSMutableArray alloc] init];
+    for (NSWindow *window in NSApp.windows) {
+      if (window.visible) {
+        [fabric_close_windows addObject:window];
+        [window orderOut:nil];
+      }
+    }
+    [NSApp hide:nil];
+  }
+  else {
+    fabric_close_pending = false;
+    [NSApp unhide:nil];
+    for (NSWindow *window in fabric_close_windows) {
+      if ([NSApp.windows containsObject:window]) [window orderFront:nil];
+    }
+    [fabric_close_windows release];
+    fabric_close_windows = nil;
+    if (fabric_web_window) [fabric_web_window makeKeyAndOrderFront:nil];
+  }
+}
 
 extern "C" bool GHOST_FabricWebOwnsPointer(void *handle)
 {
@@ -1657,6 +1687,7 @@ static NSDictionary *fabric_clipboard_contents()
 
 extern "C" bool GHOST_FabricEmbeddedView(const char *url, bool simple)
 {
+  if (fabric_close_pending) return fabric_web_window != nil;
   simple = false;  // Blender is the sole 3D viewport; WebKit hosts Fabric controls.
   if (!fabric_web_window) {
     for (NSWindow *candidate in NSApp.windows) {
@@ -1727,6 +1758,7 @@ extern "C" const char *GHOST_FabricWindowState()
     @"width": @(bounds.size.width), @"height": @(bounds.size.height),
     @"pixel_scale": @(fabric_web_window.windowCocoa->getNativePixelSize()),
     @"simple": @(fabric_web_window->fabricSimple_), @"visible_windows": @(visible),
+    @"hidden": @(NSApp.hidden), @"close_pending": @(fabric_close_pending),
     @"title": fabric_web_window.title,
     @"native_titlebar": @((fabric_web_window.styleMask & NSWindowStyleMaskTitled) != 0),
     @"minimized": @(fabric_web_window.miniaturized),

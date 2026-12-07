@@ -142,6 +142,18 @@ def tick():
    checks.append('Browser sign-in links the guest and preserves the active native scene, transcript and allowance')
    assert account_preferences.FABRIC_PT_account_privacy.poll(None)
    assert account_preferences.FABRIC_PT_account_usage.poll(None)
+   account=account_services.status()
+   assert account_preferences.current_tier(account)=='Free'
+   assert account_preferences.can_upgrade(account,'starter')
+   paid={**account,'me':{**account['me'],'usage':{**account['me']['usage'],'plan':'starter'}}}
+   assert account_preferences.current_tier(paid)=='Starter · $50/month'
+   assert not account_preferences.can_upgrade(paid,'starter')
+   assert account_preferences.can_upgrade(paid,'pro')
+   assert not account_preferences.can_upgrade(account,'unavailable')
+   assert account_preferences.current_tier({'me':{'guest':False,'usage':{}}})=='Unavailable'
+   checks.append('Current tier comes from the server independently of Upgrade to; the current plan cannot be purchased again')
+   preferences=next(window for window in bpy.context.window_manager.windows if any(area.type=='PREFERENCES' for area in window.screen.areas))
+   capture_preferences(result.with_name(result.stem+'-current-tier.png'))
    fabric_ui.settings().account_training=True;phase=5
   elif phase==5:
    if not server.training or account_preferences.BUSY:return .2

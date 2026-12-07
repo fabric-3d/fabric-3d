@@ -99,6 +99,13 @@ def library():
     return LIBRARY
 
 
+def close_visibility(pending):
+    if not available():return
+    native=library().GHOST_FabricClosePending
+    native.argtypes=[ctypes.c_bool];native.restype=None
+    native(pending)
+
+
 def static_server():
     global SERVER,PORT
     root=ui_root()

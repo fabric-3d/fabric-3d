@@ -358,24 +358,41 @@ def begin_close():
     if CLOSING:return
     import bpy,fabric_ui
     from . import cloud_sessions,wk_bridge
-    for job in cloud_sessions.JOBS.values():job.stopped.set()
-    if fabric_ui.BUSY:
-        bpy.ops.fabric.stop()
-    fabric_ui.persist()
     CLOSING=True;CLOSE_READY=not wk_bridge.READY;CLOSE_STARTED=time.monotonic()
-    STATE.update(state='pending',error=None);RETRY_AT=0
+    STATE.update(state='saved' if STATE.get('saved_at') else 'pending',error=None);RETRY_AT=0
+    try:
+        wk_bridge.close_visibility(True)
+        for job in cloud_sessions.JOBS.values():job.stopped.set()
+        if fabric_ui.BUSY:bpy.ops.fabric.stop()
+        for window in bpy.context.window_manager.windows:
+            if window.screen.is_animation_playing:
+                with bpy.context.temp_override(window=window):bpy.ops.screen.animation_cancel(restore_frame=False)
+        fabric_ui.persist()
+        if wk_bridge.READY:
+            wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'closeRequested':True}).encode())
+        else:close_ready()
+    except Exception as error:close_failed(error)
+
+
+def close_failed(error):
+    global CLOSING
+    CLOSING=False
+    STATE.update(state='error',error=str(error))
+    from . import wk_bridge
+    wk_bridge.close_visibility(False)
     if wk_bridge.READY:
-        wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'closeRequested':True}).encode())
-    else:close_ready()
+        wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'closeFailed':str(error)}).encode())
 
 
 def close_ready(error=None):
-    global CLOSE_READY,CLOSING
+    global CLOSE_READY
     if not CLOSING:return
     if error:
-        CLOSING=False;STATE.update(state='error',error=str(error));return
+        close_failed(error);return
     import bpy
-    for scene in bpy.data.scenes:mark_scene(scene)
+    # Dependency updates already track edits. Closing must not rewrite every
+    # unchanged conversation, including large scenes in the same workspace.
+    if read_manifest().get('active')!=identity(bpy.context.scene):mark_scene(bpy.context.scene)
     CLOSE_READY=True
 
 
@@ -383,12 +400,16 @@ def close_tick():
     global CLOSING
     if not CLOSING:return False
     if STATE['state']=='error':
-        CLOSING=False;return True
+        close_failed(STATE['error']);return True
     if not CLOSE_READY:
         if time.monotonic()-CLOSE_STARTED>30:
-            CLOSING=False;STATE.update(state='error',error='The interface did not finish saving. Close again to retry.')
+            close_failed('The interface did not finish saving. Close again to retry.')
         return True
-    tick(force=True)
+    try:tick(force=True)
+    except Exception as error:
+        close_failed(error);return True
+    if STATE['state']=='error':
+        close_failed(STATE['error']);return True
     if FUTURE is None and not DIRTY and STATE['state']=='saved':
         CLOSING=False
         import bpy,ctypes

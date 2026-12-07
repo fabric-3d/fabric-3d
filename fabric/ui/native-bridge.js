@@ -27,6 +27,7 @@
   message=FabricIPC.decode(message);
   if(message.sceneError){window.__fabricSceneError?.(message.sceneError);return;}
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
+  if(message.closeFailed){window.__fabricCloseFailed?.(message.closeFailed);return;}
   if(message.accountRequested){window.FabricAccount?.open();return;}
   if(message.storyboardRequested){window.__fabricOpenStoryboard?.();return;}
   if(message.retryAllowance){window.FabricAccount?.retry();return;}

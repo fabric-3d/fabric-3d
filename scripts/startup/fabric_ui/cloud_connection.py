@@ -11,7 +11,9 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-URL = 'https://akatary.com/fabric3d'
+from .cloud_origin import DEFAULT_URL,normalize_url
+
+URL = DEFAULT_URL
 # Optional explicit local/test connection override; the GUI never sets a token.
 _TOKEN_OVERRIDE = None
 _LOCK = threading.Lock()
@@ -38,11 +40,7 @@ def find_cli(name):
 def configure(url=None, token=None):
     """Called on the UI thread; workers retain an immutable connection tuple."""
     global URL, _TOKEN_OVERRIDE, _CHECKED, _STATE
-    from urllib.parse import urlsplit
-    url = (url or 'https://akatary.com/fabric3d').strip().rstrip('/')
-    parsed = urlsplit(url)
-    if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError('Enter an HTTP(S) cloud URL without credentials or a query.')
+    url = normalize_url(url)
     token = token.strip() if token else (_TOKEN_OVERRIDE if url==URL else None)
     if token and ('\n' in token or '\r' in token):
         raise ValueError('Invalid cloud access token.')

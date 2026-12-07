@@ -168,6 +168,21 @@ def number(value):return f'{value:,.1f}'.rstrip('0').rstrip('.') if isinstance(v
 def signed_in(state):return (state.get('me') or {}).get('guest') is False
 
 
+def current_tier(state):
+    identity=(state.get('me') or {}).get('usage',{}).get('plan')
+    plan=next((item for item in state.get('catalog',{}).get('plans',[]) if item.get('id')==identity),None)
+    if identity=='free':return 'Free'
+    if not identity:return 'Unavailable'
+    name=identity.replace('_',' ').capitalize()
+    return name+' · $'+number(plan['monthly_usd'])+'/month' if plan else name
+
+
+def can_upgrade(state,identity):
+    current=(state.get('me') or {}).get('usage',{}).get('plan')
+    return signed_in(state) and bool(current) and identity!=current and identity!='free' and any(
+        item.get('id')==identity and item.get('available') is True for item in state.get('catalog',{}).get('plans',[]))
+
+
 class FABRIC_PT_account(Panel):
     bl_label='Account'
     bl_space_type='PREFERENCES'
@@ -223,6 +238,7 @@ class FABRIC_PT_account(Panel):
         EMAIL_FIELDS['password']=''
         button(col,'Manage billing','portal')
         col.separator()
+        col.label(text='Current tier · '+current_tier(state))
         col.label(text=number(usage.get('included_hours'))+' Fabric hours remaining')
         if usage.get('free_weekly_hours_remaining') is not None:
             col.label(text=number(usage['free_weekly_hours_remaining'])+' hours left this week')
@@ -235,10 +251,10 @@ class FABRIC_PT_account(Panel):
             col.label(text=state['catalog_error']);return
         purchase=col.split(factor=.73,align=True)
         choices=purchase.column(align=True)
-        choices.prop(cfg,'account_plan',text='Plan')
+        choices.prop(cfg,'account_plan',text='Upgrade to')
         choices.prop(cfg,'account_pack',text='Credits')
         actions=purchase.column(align=True)
-        buy=actions.row();buy.enabled=not me.get('guest',True) and any(item.get('available') and item['id']==cfg.account_plan for item in products('plans'))
+        buy=actions.row();buy.enabled=can_upgrade(state,cfg.account_plan)
         button(buy,'Upgrade','upgrade')
         buy=actions.row();buy.enabled=not me.get('guest',True) and any(item.get('available') and item['id']==cfg.account_pack for item in products('topups'))
         button(buy,'Buy credits','credits')

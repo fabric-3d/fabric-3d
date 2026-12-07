@@ -6119,6 +6119,28 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
     state.has_hold_action = true;
   }
 
+  /* Emphasize the account purchase action without changing other buttons or
+   * bypassing native hover, pressed and disabled color handling. */
+  const uiWidgetColors *original_widget_colors = wt->wcol_theme;
+  uiWidgetColors upgrade_colors;
+  if (but->optype && but->opptr &&
+      STREQ(but->optype->idname, "FABRIC_OT_account_action") &&
+      RNA_string_get(but->opptr, "command") == "upgrade")
+  {
+    upgrade_colors = *wt->wcol_theme;
+    copy_v4_v4_uchar(upgrade_colors.inner, tui->icon_modifier);
+    copy_v4_v4_uchar(upgrade_colors.inner_sel, tui->icon_modifier);
+    copy_v4_v4_uchar(upgrade_colors.outline, tui->icon_modifier);
+    copy_v4_v4_uchar(upgrade_colors.outline_sel, tui->icon_modifier);
+    const uchar ink = (int(tui->icon_modifier[0]) * 299 + int(tui->icon_modifier[1]) * 587 +
+                       int(tui->icon_modifier[2]) * 114 > 140000) ? 20 : 255;
+    upgrade_colors.text[0] = upgrade_colors.text[1] = upgrade_colors.text[2] = ink;
+    upgrade_colors.text[3] = 255;
+    copy_v4_v4_uchar(upgrade_colors.text_sel, upgrade_colors.text);
+    upgrade_colors.shaded = 0;
+    wt->wcol_theme = &upgrade_colors;
+  }
+
   bool use_alpha_blend = false;
   if (but->emboss != EmbossType::Pulldown) {
     if (but->flag & (BUT_DISABLED | BUT_INACTIVE | UI_SEARCH_FILTER_NO_MATCH)) {
@@ -6144,6 +6166,7 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
 
   const float zoom = 1.0f / but->block->aspect;
   wt->state(wt, &state, but->emboss);
+  wt->wcol_theme = original_widget_colors;
   if (area && ELEM(area->spacetype, SPACE_TOPBAR, SPACE_VIEW3D, SPACE_OUTLINER,
                    SPACE_PROPERTIES, SPACE_ACTION) &&
       ELEM(region->regiontype, RGN_TYPE_HEADER, RGN_TYPE_TOOL_HEADER) &&
