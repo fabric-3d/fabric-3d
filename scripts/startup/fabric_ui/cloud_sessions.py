@@ -133,10 +133,15 @@ def registry(local=True):
     return value
 
 
-def on_main(callback):
+def on_main(callback,ready=None):
     future = Future()
-    MAIN.put((callback, future))
+    MAIN.put((callback, future, ready))
     return future
+
+
+def native_ready():
+    from . import native_render
+    return not native_render.busy()
 
 
 def emit(channel, event):
@@ -267,9 +272,12 @@ class Job:
                 result,changed=executor(name,args,self.scene)
                 self.changed|=changed
                 if changed:
+                    from . import workspace_state
+                    workspace_state.tick()
+                    if isinstance(result,dict):result['editing_context']=workspace_state.describe(self.scene)
                     from .account_services import event
                     event(self.args.get('sceneId'),'native_action')
-                focus=native_tools.focus(self.scene,args) if hasattr(native_tools,'focus') else None
+                focus=native_tools.focus(self.scene,args) if hasattr(native_tools,'focus') and name not in {'render_scene','get_render_status','cancel_render'} else None
                 if focus:
                     self.visual.update(focus)
                     emit(self.channel,{'kind':'focus','agent':self.visual['agent'],'name':focus['object'],'point':focus['point'],'message':'Working on'})
@@ -284,7 +292,7 @@ class Job:
                 # A local script/operator can fail after changing the scene.
                 self.changed|=name in {'execute_blender_code','blender_operator','blender_ui','import_asset'}
                 return {'error':str(error)}
-        return self.native_result(on_main(execute))
+        return self.native_result(on_main(execute,ready=None if name in {'get_render_status','cancel_render'} else native_ready))
 
     def question(self,value):
         with self.question_lock:self.pending_questions.add(value['id'])
@@ -447,8 +455,11 @@ def handle(request):
 def pump():
     # A bpy tool can be slow, but network waits and idle polls never block draw.
     for _ in range(24):
-        try:callback, future = MAIN.get_nowait()
+        try:callback, future, ready = MAIN.get_nowait()
         except queue.Empty:break
+        if future.cancelled():continue
+        if ready and not ready():
+            MAIN.put((callback,future,ready));continue
         if not future.set_running_or_notify_cancel():continue
         try:future.set_result(callback())
         except Exception as error:future.set_exception(error)

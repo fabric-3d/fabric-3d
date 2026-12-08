@@ -498,8 +498,12 @@ def pump():
     try:
         from . import wk_bridge
         wk_bridge.pump()
-        ensure_chat_workspace()
-        sync_sidebar_width()
+        if not bpy.context.window_manager.is_interface_locked:
+            ensure_chat_workspace()
+            sync_sidebar_width()
+        from . import workspace_state,native_render
+        native_render.tick()
+        workspace_state.tick()
         from . import autosave
         if AUTOSAVE_AT:
             AUTOSAVE_AT = 0
@@ -1327,7 +1331,7 @@ def ensure_chat_workspace(force=False):
     if key == WORKSPACE and not force and WORKSPACE_PENDING is None:
         return
     screen = window.screen
-    apply_viewport_defaults(screen)
+    if window.workspace.name in {'Layout','Modeling'}:apply_viewport_defaults(screen)
     if not screen.get('fabric_grid_defaults_v1'):
         for area in screen.areas:
             if area.type=='VIEW_3D':
@@ -1335,6 +1339,29 @@ def ensure_chat_workspace(force=False):
                 area.spaces.active.overlay.show_ortho_grid=False
         screen['fabric_grid_defaults_v1']=True
     screen.show_statusbar = False
+    if window.workspace.name=='Rendering' and not screen.get('fabric_render_setup_v1'):
+        # Keep the render result, and expose the real camera/light setup beside
+        # its native controls. Only initialize this workspace layout once.
+        if not any(area.type=='VIEW_3D' for area in screen.areas):
+            image=max((a for a in screen.areas if a.type=='IMAGE_EDITOR'),key=lambda a:a.width*a.height,default=None)
+            if image:
+                before={a.as_pointer() for a in screen.areas}
+                with bpy.context.temp_override(window=window,area=image):bpy.ops.screen.area_split(direction='HORIZONTAL',factor=.5)
+                added=next(a for a in screen.areas if a.as_pointer() not in before)
+                view=min((image,added),key=lambda a:a.y);view.type='VIEW_3D'
+                view.spaces.active.overlay.show_overlays=True
+                view.spaces.active.overlay.show_floor=False
+                view.spaces.active.shading.type='SOLID'
+                WORKSPACE_PENDING=key;return
+        if not any(area.type=='OUTLINER' for area in screen.areas):
+            props=next((a for a in screen.areas if a.type=='PROPERTIES'),None)
+            if props:
+                before={a.as_pointer() for a in screen.areas}
+                with bpy.context.temp_override(window=window,area=props):bpy.ops.screen.area_split(direction='HORIZONTAL',factor=.72)
+                added=next(a for a in screen.areas if a.as_pointer() not in before)
+                outliner=max((props,added),key=lambda a:a.y);outliner.type='OUTLINER'
+                WORKSPACE_PENDING=key;return
+        screen['fabric_render_setup_v1']=True
     if window.workspace.name == 'Layout' and not simple_view(screen) and not screen.get('fabric_native_layout_v1'):
         # One clean replacement, not an incremental split/resize repair. The
         # previous screen remains in the workspace, and no scene data changes.
@@ -1419,12 +1446,7 @@ def ensure_chat_workspace(force=False):
         WORKSPACE_PENDING = key
         return
     props.spaces.active.show_properties_fabric = True
-    try:
-        props.spaces.active.context = 'FABRIC'
-    except TypeError:
-        WORKSPACE_PENDING = key
-        return
-    props.spaces.active.show_region_header = not simple_view(screen) and not settings().embedded_renderer
+    props.spaces.active.show_region_header = props.spaces.active.context != 'FABRIC'
     WORKSPACE = key
     WORKSPACE_PENDING = None
     redraw()
@@ -1490,6 +1512,8 @@ def invalidate_face_stats(_scene, graph):
 @persistent
 def autosave_changed(scene,graph):
     from . import autosave
+    from . import workspace_state
+    workspace_state.updates(scene,graph)
     if any(update.is_updated_geometry or update.is_updated_transform or update.is_updated_shading or
            isinstance(update.id,(bpy.types.Material,bpy.types.Image,bpy.types.NodeTree,bpy.types.Action,bpy.types.Collection,bpy.types.Scene))
            for update in graph.updates):autosave.mark_scene(scene)
@@ -1673,6 +1697,10 @@ def publish_loaded_document():
 @persistent
 def load_post(_):
     FACE_STATS_CACHE.clear()
+    from . import workspace_state
+    workspace_state.reset()
+    from . import native_render
+    native_render.reset();native_render.register()
     from . import autosave
     if not autosave.RESTORING:autosave.reset()
     from . import view_host
@@ -1742,11 +1770,7 @@ def initialize():
     for area in bpy.context.window.screen.areas:
         if area.type == 'PROPERTIES':
             area.spaces.active.show_properties_fabric = True
-            try:
-                area.spaces.active.context = 'FABRIC'
-            except TypeError:
-                return .3
-            area.spaces.active.show_region_header = True
+            area.spaces.active.show_region_header = area.spaces.active.context != 'FABRIC'
     bpy.context.preferences.view.show_splash = False
     load_post(None)
     if not bpy.app.timers.is_registered(pump):
@@ -1903,6 +1927,10 @@ def register():
 
 
 def unregister():
+    from . import native_render
+    native_render.unregister()
+    from . import workspace_state
+    workspace_state.reset()
     account_preferences.shutdown()
     from . import autosave
     autosave.shutdown()

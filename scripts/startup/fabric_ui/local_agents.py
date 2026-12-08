@@ -26,7 +26,7 @@ from . import cloud_connection, cloud_sessions
 
 INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
 Use the fabric MCP tools to inspect and edit that scene. Native tool calls apply
-immediately, including while Simple view is visible. Use ordinary bpy, bmesh and
+immediately. Use ordinary bpy, bmesh and
 mathutils through execute_blender_code. Inspect actual results and report failures
 honestly. No private Fabric helper functions are injected. Cloud model services
 are separate and can be reached through fabric_cloud_request. Never claim a
@@ -44,6 +44,14 @@ The user authorizes the requested scene work only. Never push Git branches or
 tags, publish, send messages to other people, or change unrelated files/accounts.
 No Git push is authorized by a scene request. Use the native MCP tools for scene
 work instead of writing an unexecuted plan or editing a different Blender file.
+After material/image edits, use set_editing_context to identify the intended
+object, material and texture when several targets are possible. Verify the active
+paint image/material or animation target, not only that the datablocks exist.
+Use render_scene for scene rendering. It runs the native background render job
+and waits without blocking the GUI. Do not call bpy.ops.render.render from a
+Python edit; first finish the camera, lights and render setup in the live scene,
+then call render_scene. Its completed output is connected to Rendering and can
+be displayed in chat with show_image. A cancelled/failed render is not success.
 '''
 
 
@@ -53,6 +61,11 @@ def tool(name, description, properties=None, required=None):
 
 
 TOOLS = [
+    tool('get_editing_context','Verify native editor targets, active object/material/paint image, visibility and pinned image editors for this conversation.'),
+    tool('set_editing_context','Bind the owning scene object, assigned material and material image to its editing workspaces. Existing pinned editors are respected.',{'object':{'type':'string'},'material':{'type':'string'},'image':{'type':'string'}},['object']),
+    tool('render_scene','Render the owning live scene with its camera and lighting. Waits for verified output while the GUI stays responsive. Returns the image path and native job status.',{'filepath':{'type':'string'},'width':{'type':'integer'},'height':{'type':'integer'},'samples':{'type':'integer'}}),
+    tool('get_render_status','Inspect a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
+    tool('cancel_render','Cancel a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
     tool('get_scene_info', 'Inspect objects, transforms, materials, frame and render dimensions in the owning live scene.', {'object': {'type': 'string'}}),
     tool('execute_blender_code', 'Run actual bpy Python in the owning live scene. Print measurements or set result to a JSON value. Only standard bpy, bmesh and mathutils are provided; private Fabric helper functions are not installed.', {'code': {'type': 'string'}, 'mode': {'type': 'string', 'enum': ['edit']}}, ['code']),
     tool('blender_ui_info', 'Inspect the real native workspace, areas and mode.'),
@@ -175,6 +188,7 @@ class LocalJob(cloud_sessions.Job):
         self.answers = {}
         self.note_lock = threading.Lock()
         self.artifacts = {}
+        self.render_outputs=set()
         self.summary = ''
         self.usage = {}
         self.session_file = self.folder / ('session-' + hashlib.sha256(str(self.model).encode()).hexdigest()[:12] + '.json')
@@ -209,7 +223,25 @@ class LocalJob(cloud_sessions.Job):
 
     def native(self, name, args):
         from . import native_tools
-        return self.execute_native(name,args,self.args.get('agent'),native_tools.execute_local)
+        if name=='render_scene' and not args.get('filepath'):
+            args={**args,'filepath':str(self.folder/('render-'+secrets.token_hex(16)+'.png'))}
+        result=self.execute_native(name,args,self.args.get('agent'),native_tools.execute_local)
+        if name!='render_scene' or result.get('error'):return result
+        value=result.get('result',{});identity=value.get('id');last=0
+        while value.get('state') in {'running','finishing','cancelling'}:
+            command='cancel_render' if self.stopped.is_set() else 'get_render_status'
+            # Status/cancellation must still reach the main thread after Stop.
+            from . import cloud_sessions,native_render
+            future=cloud_sessions.on_main(lambda command=command:native_render.command(command,{'id':identity},self.scene))
+            value=future.result(timeout=30)
+            if time.monotonic()-last>2:
+                cloud_sessions.emit(self.channel,{'kind':'activity','agent':self.args.get('agent'),
+                    'message':value.get('message','Rendering')+' · '+str(round(value.get('progress',0)*100))+'%'})
+                last=time.monotonic()
+            if value.get('state') in {'running','finishing','cancelling'}:self.stopped.wait(.25) if not self.stopped.is_set() else time.sleep(.25)
+        if value.get('state')!='complete':return {'error':value.get('message','Render failed.')}
+        self.render_outputs.add(Path(value['path']).resolve())
+        return {'result':value}
 
     def attachment(self, name):
         return next((item for item in self.args.get('attachments', []) + self.args.get('imageLibrary', [])
@@ -245,6 +277,8 @@ class LocalJob(cloud_sessions.Job):
             from .image_sources import read_runtime_file, session_folder
             roots = [self.folder]
             if self.session:roots.append(session_folder(self.session))
+            rendered=Path(args['path']).expanduser().resolve()
+            if rendered in self.render_outputs:roots.append(rendered.parent)
             item = read_runtime_file(args['path'], roots)
             value = self.images.register(base64.b64decode(item['base64']), item['mime'], args.get('name') or item['name'],
                 'reference' if args.get('reference') else 'generated', createdAt=item['createdAt'])

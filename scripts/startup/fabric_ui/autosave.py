@@ -180,6 +180,8 @@ def tick(force=False):
     if FUTURE is not None or not DIRTY or now<RETRY_AT or not _safe_to_stage():return
     if not force and not (now-min(value['since'] for value in DIRTY.values())>=MAX_SECONDS or
                           now-max(value['changed'] for value in DIRTY.values())>=QUIET_SECONDS):return
+    from . import workspace_state
+    workspace_state.capture_visible()
     folder=root();captured=dict(DIRTY);staged=[];manifest=read_manifest(folder)
     manifest['scenes']={key:value for key,value in manifest.get('scenes',{}).items() if key in live}
     # A workspace can contain unloaded scene stubs. Its referenced files remain
@@ -362,6 +364,10 @@ def begin_close():
     STATE.update(state='saved' if STATE.get('saved_at') else 'pending',error=None);RETRY_AT=0
     try:
         wk_bridge.close_visibility(True)
+        from . import workspace_state
+        workspace_state.capture_visible()
+        from . import native_render
+        native_render.cancel_all()
         for job in cloud_sessions.JOBS.values():job.stopped.set()
         if fabric_ui.BUSY:bpy.ops.fabric.stop()
         for window in bpy.context.window_manager.windows:

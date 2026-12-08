@@ -25,6 +25,8 @@ class LocalAgents(unittest.TestCase):
         self.fixture = self.root / 'agent';self.fixture.write_bytes(FIXTURE.read_bytes());self.fixture.chmod(0o755)
     def tearDown(self):self.temp.cleanup()
     def run_job(self, backend, stop=False):
+        ready=patch.object(sessions,'native_ready',return_value=True)
+        ready.start();self.addCleanup(ready.stop)
         events, calls, result = [], [], {}
         main = threading.get_ident()
         native = types.ModuleType('fabric_ui.native_tools')
@@ -108,6 +110,60 @@ class LocalAgents(unittest.TestCase):
         self.assertTrue(view['agents'][0]['enabled'])
         self.assertEqual(view['source'], 'local')
         self.assertNotIn('error', view)
+
+    def test_native_render_waits_and_only_its_verified_export_can_be_displayed(self):
+        from concurrent.futures import Future
+        from cloud_fake_server import IMAGE
+        output=self.root/'rendered-export.png';output.write_bytes(IMAGE)
+        neighbor=self.root/'unrelated.png';neighbor.write_bytes(IMAGE)
+        fake_render=types.ModuleType('fabric_ui.native_render')
+        fake_native=types.ModuleType('fabric_ui.native_tools');fake_native.execute_local=lambda *args:None
+        fake_render.command=lambda *args:{'id':'render-fixture','state':'complete','path':str(output),'progress':1}
+        def on_main(callback):
+            future=Future();future.set_result(callback());return future
+        with patch.object(cloud,'find_cli',return_value=str(self.fixture)),\
+             patch.dict(sys.modules,{'fabric_ui.native_render':fake_render,'fabric_ui.native_tools':fake_native}),\
+             patch.object(pkg,'native_render',fake_render,create=True),\
+             patch.object(pkg,'native_tools',fake_native,create=True),\
+             patch.object(sessions,'on_main',side_effect=on_main),patch.object(sessions,'emit'):
+            job=local.LocalJob({'jobId':'render','sceneId':'same-scene','agentBackend':'codex','agent':'all'},None,self.root)
+            job.execute_native=lambda *args:{'result':{'id':'render-fixture','state':'running'}}
+            value=job.native('render_scene',{})
+            self.assertEqual(value['result']['state'],'complete')
+            self.assertEqual(job.render_outputs,{output.resolve()})
+            self.assertTrue(job.call('show_image',{'path':str(output)})['displayed'])
+            with self.assertRaises(ValueError):job.call('show_image',{'path':str(neighbor)})
+
+    def test_main_queue_defers_scene_work_without_blocking_status_or_cancel(self):
+        calls=[];allowed=False
+        delayed=sessions.on_main(lambda:calls.append('scene'),ready=lambda:allowed)
+        cancelled=sessions.on_main(lambda:calls.append('must not run'),ready=lambda:allowed)
+        cancelled.cancel()
+        immediate=sessions.on_main(lambda:calls.append('status'))
+        sessions.pump()
+        self.assertEqual(calls,['status']);self.assertTrue(immediate.done());self.assertFalse(delayed.done())
+        allowed=True;sessions.pump()
+        self.assertEqual(calls,['status','scene']);self.assertTrue(delayed.done())
+
+    def test_cancelled_native_render_never_becomes_a_displayable_success(self):
+        from concurrent.futures import Future
+        fake_render=types.ModuleType('fabric_ui.native_render')
+        fake_native=types.ModuleType('fabric_ui.native_tools');fake_native.execute_local=lambda *args:None
+        calls=[]
+        def cancel(name,*args):
+            calls.append(name);return {'id':'render-fixture','state':'cancelled','message':'Render cancelled'}
+        fake_render.command=cancel
+        def on_main(callback):
+            future=Future();future.set_result(callback());return future
+        with patch.object(cloud,'find_cli',return_value=str(self.fixture)),\
+             patch.dict(sys.modules,{'fabric_ui.native_render':fake_render,'fabric_ui.native_tools':fake_native}),\
+             patch.object(pkg,'native_render',fake_render,create=True),\
+             patch.object(pkg,'native_tools',fake_native,create=True),\
+             patch.object(sessions,'on_main',side_effect=on_main),patch.object(sessions,'emit'):
+            job=local.LocalJob({'jobId':'render','sceneId':'same-scene','agentBackend':'codex'},None,self.root)
+            job.stopped.set();job.execute_native=lambda *args:{'result':{'id':'render-fixture','state':'running'}}
+            self.assertIn('error',job.native('render_scene',{}))
+            self.assertEqual(calls,['cancel_render']);self.assertEqual(job.render_outputs,set())
 
 
 if __name__ == '__main__':unittest.main()

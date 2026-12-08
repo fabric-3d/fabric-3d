@@ -74,7 +74,7 @@ class DesktopContract(unittest.TestCase):
         # Resolve queue callbacks synchronously in this unit fixture; production
         # schedules them in Blender's main-thread pump.
         from concurrent.futures import Future
-        def on_main(callback):
+        def on_main(callback,ready=None):
             future=Future();future.set_result(callback());return future
         with patch.object(job,'message',side_effect=replies.append),patch.object(sessions,'on_main',side_effect=on_main) as schedule,patch.object(pkg,'native_tools',native,create=True),patch.dict(sys.modules,{'fabric_ui.native_tools':native}):
             job.event(self.request('execute_blender_code',{'code':'bad'}))

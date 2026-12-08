@@ -1027,6 +1027,22 @@ static std::string screen_render_get_description(bContext * /*C*/,
   return TIP_("Render active scene");
 }
 
+extern "C" void ED_fabric_render_cancel(void *scene)
+{
+  for (wmWindowManager &wm : G_MAIN->wm) {
+    WM_jobs_stop_type(&wm, scene, WM_JOB_TYPE_RENDER);
+  }
+}
+
+extern "C" float ED_fabric_render_progress(void *scene)
+{
+  float progress = 0.0f;
+  for (wmWindowManager &wm : G_MAIN->wm) {
+    progress = std::max(progress, WM_jobs_progress(&wm, scene));
+  }
+  return progress;
+}
+
 void RENDER_OT_render(wmOperatorType *ot)
 {
   PropertyRNA *prop;

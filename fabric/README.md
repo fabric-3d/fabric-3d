@@ -7,7 +7,19 @@ Fabric3D uses one native 3D viewport with its own chat, conversations, reference
 activity bar, account settings, and light/dark Paper themes. Layout and Modeling
 keep playback controls visible while the timeline starts collapsed. The native
 sidebar starts closed. Modeling starts in Object Mode with Select Box; overlays
-start off and Material Preview starts on.
+start off and Material Preview starts on in Layout and Modeling. Specialized
+workspaces keep their native display settings and selected Properties context.
+
+Native edits retain small per-scene object, material, image and action references.
+Texture Paint, Shading and Animation follow those targets on workspace entry,
+while respecting pinned editors and saved manual choices. The bindings are part
+of scene checkpoints; idle checks do not copy or scan mesh/texture contents.
+Rendering includes a setup viewport, Outliner and native settings alongside its
+image editor. Local agents use `render_scene` for native background rendering,
+verified output, progress and cancellation. Render files reopen with their owning
+conversation. Native rendering locks scene edits; queued native calls and web
+conversation changes resume afterward while chat, progress and Stop stay live.
+The cloud dispatcher retains its reviewed operation allowlist.
 
 The macOS chat shell uses WKWebView inside the application window. Legacy native
 chat and activity controls have been removed; Windows/Linux must host the same

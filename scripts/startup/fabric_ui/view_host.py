@@ -149,8 +149,7 @@ def publish_conversation():
     for area in bpy.context.screen.areas:
         if area.type == 'PROPERTIES':
             area.spaces.active.show_properties_fabric = True
-            try:area.spaces.active.context = 'FABRIC'
-            except TypeError:area.tag_redraw() # The next native draw refreshes context availability.
+            area.spaces.active.show_region_header=area.spaces.active.context!='FABRIC'
     write_json(module.STORE / 'view-result.json', {
         'sceneId': identity, 'title': text.name[8:] if text else scene.name,
         'draft': module.settings().prompt, 'asset': None, 'metadataOnly': True, 'selectionToken':HANDOFF_SELECTION, 'createdAt':time.time(), 'messages': module.MESSAGES,

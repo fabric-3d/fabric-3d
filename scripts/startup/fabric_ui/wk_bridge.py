@@ -392,6 +392,18 @@ def pump():
         try:
             if account_services.handle(request):continue
             if cloud_sessions.handle(request):continue
+            # A render thread reads native IDs. Keep chat/account/Stop alive,
+            # but do not switch or mutate its scene from a web callback.
+            from . import native_render
+            if native_render.busy() and request['command'] not in {'stop_scene','workspace_close_ready'}:
+                def deferred(request=request):
+                    try:
+                        if not meta(request):
+                            from . import ui_commands
+                            deliver(request['id'],ui_commands.dispatch(request))
+                    except Exception as error:deliver(request['id'],error=error)
+                cloud_sessions.on_main(deferred,ready=cloud_sessions.native_ready)
+                continue
             if meta(request):continue
             from . import ui_commands
             deliver(identity, ui_commands.dispatch(request))

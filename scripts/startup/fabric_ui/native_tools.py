@@ -17,6 +17,8 @@ import bpy
 @contextmanager
 def context(scene, args=None):
     import fabric_ui
+    from . import native_render
+    if native_render.busy():raise RuntimeError('The native render is using scene data. Wait for completion or cancel it before editing.')
     if scene is None or scene.name not in bpy.data.scenes:
         raise ValueError('The conversation scene is no longer open.')
     window = bpy.context.window
@@ -88,6 +90,24 @@ def operator(name):
 
 
 def execute_local(name, args, scene):
+    from . import workspace_state
+    if name=='set_editing_context':
+        workspace_state.set_targets(scene,args)
+        return workspace_state.describe(scene),False
+    if name=='get_editing_context':return workspace_state.describe(scene),False
+    if name in {'render_scene','get_render_status','cancel_render'}:
+        from . import native_render
+        if name!='render_scene':return native_render.command(name,args,scene),False
+        if bpy.context.window.scene!=scene:
+            raise ValueError('Open this conversation before starting its native render.')
+        return native_render.command(name,args,scene),False
+    if name not in {'execute_blender_code','blender_operator','blender_ui','import_asset'}:
+        return _execute_local(name,args,scene)
+    with context(scene,args),workspace_state.edit(scene,args):
+        return _execute_local(name,args,scene)
+
+
+def _execute_local(name, args, scene):
     """User/local CLI scripting. Cloud requests never enter this function."""
     if name != 'execute_blender_code':return _execute_primitive(name,args,scene)
     with context(scene,args):
@@ -117,6 +137,14 @@ def scene_revision(scene):
 
 
 def execute_cloud(name,args,scene,expected_revision=None):
+    from . import desktop_contract as contract,workspace_state
+    args=contract.validate_command(name,args)
+    if name not in contract.MUTATING:return _execute_cloud(name,args,scene,expected_revision)
+    with context(scene,args),workspace_state.edit(scene,args):
+        return _execute_cloud(name,args,scene,expected_revision)
+
+
+def _execute_cloud(name,args,scene,expected_revision=None):
     from . import desktop_contract as contract
     args=contract.validate_command(name,args)
     with context(scene,args):
