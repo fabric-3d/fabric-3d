@@ -79,11 +79,13 @@ class FakeCloud:
                     job = owner.sessions[identity]
                     after = int(self.path.split('after=')[1])
                     done = job['done']
-                    events = [e for e in job['events'] if e['sequence'] > after]
+                    snapshot = tuple(job['events'])
+                    acknowledged = snapshot[-1]['sequence'] if snapshot else 0
+                    events = [e for e in snapshot if e['sequence'] > after]
                     # Deliberate replay of the last event tests the client cursor.
-                    if after:events.insert(0, job['events'][after - 1])
+                    if after:events.insert(0, snapshot[after - 1])
                     if len(events) <= 1:time.sleep(.025)
-                    return self.respond({'events': events, 'after': len(job['events']), 'done': done})
+                    return self.respond({'events': events, 'after': acknowledged, 'done': done})
                 self.respond({}, 404)
             def do_POST(self):
                 if not self.allowed():return
