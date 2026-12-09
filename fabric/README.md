@@ -3,6 +3,10 @@
 Fabric3D combines direct 3D editing with Fabric Cloud and installed local agents.
 `PROVENANCE.json` records the source revisions.
 
+Upstream updates follow [the Blender maintenance process](UPSTREAM.md): a weekly
+read-only comparison and merge simulation, reviewed integrations, portable PR
+checks, and a native macOS validation gate before release.
+
 Fabric3D uses one native 3D viewport with its own chat, conversations, references,
 activity bar, account settings, and light/dark Paper themes. Layout and Modeling
 keep playback controls visible while the timeline starts collapsed. The native

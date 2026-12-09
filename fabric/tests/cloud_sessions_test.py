@@ -74,7 +74,7 @@ class CloudSessions(unittest.TestCase):
             try:result['value'] = job.run()
             except Exception as error:result['error'] = error
         self.server.drop_poll = reconnect
-        with patch.dict(sys.modules, {'fabric_ui.native_tools': fake}), patch.object(pkg, 'native_tools', fake, create=True), patch.object(sessions, 'emit', side_effect=lambda channel, event: seen.append(event)):
+        with patch.dict(sys.modules, {'fabric_ui.native_tools': fake}), patch.object(pkg, 'native_tools', fake, create=True), patch.object(sessions, 'native_ready', return_value=True), patch.object(sessions, 'emit', side_effect=lambda channel, event: seen.append(event)):
             worker = threading.Thread(target=worker);worker.start()
             answered = False
             start = time.monotonic()

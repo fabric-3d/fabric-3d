@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import {webcrypto} from 'node:crypto';
 
-test('mode changes request layout after the shared DOM is ready', () => {
+test('native layout initializes once and ignores legacy Simple-view requests', () => {
   const sent = [], properties = new Map();
   class Element {
     constructor() {
@@ -78,13 +78,14 @@ test('mode changes request layout after the shared DOM is ready', () => {
   window.__fabricSetLayout({chat:{x:0,y:0,w:10,h:10}});
   assert.equal(chat.values.get('width'),'350px','a stale timer update cannot override native draw bounds');
   window.__fabricSetMode(true, 1042);
-  assert.equal(root.dataset.hostView, 'simple');
-  assert.equal(chat.parentNode,scene);
-  assert.equal(status.parentNode,stage);
-  assert.equal(drawer.parentNode,scene);
-  assert.equal(host.hidden,true);
-  assert.equal(chat.values.has('width'),false);
+  assert.equal(root.dataset.hostView, 'blender');
+  assert.equal(chat.parentNode,host);
+  assert.equal(status.parentNode,tools);
+  assert.equal(drawer.parentNode,host);
+  assert.equal(host.hidden,false);
+  assert.equal(chat.values.get('width'),'350px');
   window.__fabricSetNativePopups([[10,20,30,40]]);
-  assert(root.style.clipPath.includes('M10 20'),'native save dialogs remain visible in Simple view');
-  assert.equal(sent.filter(message => message.command === 'fabric_renderer_ready').length, 2);
+  assert(root.style.clipPath.includes('M10 20'),'native save dialogs remain visible through the shared surface');
+  assert.equal(sent.filter(message => message.command === 'fabric_renderer_ready').length, readyBefore,
+    'a legacy mode request must not restart the native view');
 });

@@ -1,6 +1,7 @@
 # generic files to ignore
 .*
 !.lfsconfig
+!/.github/
 
 # python temp paths
 __pycache__/
