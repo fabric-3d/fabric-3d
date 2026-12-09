@@ -43,7 +43,9 @@ class CheckClient:
     def timeout(self,value):
         remaining=self.deadline-time.monotonic()
         if remaining<=0:raise TimeoutError('Setup check time limit reached.')
-        return min(value,20,remaining)
+        # Desktop event polling may hold the response for 25 seconds. Keep
+        # network margin while the independent diagnostic deadline bounds work.
+        return min(value,28,remaining)
     def open(self,route,data=None,method=None,headers=None,timeout=28):
         return self.client.open(route,data,method,headers,self.timeout(timeout))
     def request(self,route,body=None,timeout=28,method=None):

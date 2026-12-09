@@ -80,7 +80,7 @@ class SetupChecks(unittest.TestCase):
         self.assertFalse(state['complete']);self.assertEqual(state['checks']['image']['state'],'skipped');self.assertTrue(self.manager.job.stopped.is_set())
     def test_diagnostic_http_timeout_is_bounded(self):
         calls=[];client=setup.CheckClient(types.SimpleNamespace(open=lambda *a:calls.append(a)),time.monotonic()+30)
-        client.open('/v1/jobs',timeout=1800);self.assertLessEqual(calls[0][-1],20)
+        client.open('/v1/jobs',timeout=1800);self.assertEqual(calls[0][-1],28)
         client.deadline=time.monotonic()-1
         with self.assertRaises(TimeoutError):client.open('/v1/jobs')
 
