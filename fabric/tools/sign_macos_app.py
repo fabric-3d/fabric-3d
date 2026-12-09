@@ -3,11 +3,33 @@
 """Sign a staged macOS app inside-out, including Sparkle's apps/XPC services."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 MACHO = {b'\xcf\xfa\xed\xfe',b'\xce\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xfe\xed\xfa\xce',b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca'}
+
+
+def executable_header(path):
+    """Read thin or universal Mach-O headers without loading the executable."""
+    with Path(path).open('rb') as stream:
+        header=stream.read(32)
+        magic=header[:4]
+        if magic in {b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca'}:
+            endian='big' if magic in {b'\xca\xfe\xba\xbe',b'\xca\xfe\xba\xbf'} else 'little'
+            width=8 if magic in {b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca'} else 4
+            offset=int.from_bytes(header[16:16+width],endian)
+            stream.seek(offset);header=stream.read(16);magic=header[:4]
+        if magic not in MACHO:return False
+        endian='little' if magic in {b'\xcf\xfa\xed\xfe',b'\xce\xfa\xed\xfe'} else 'big'
+        return int.from_bytes(header[12:16],endian)==2
+
+
+def check_executable_permissions(paths):
+    for path in paths:
+        if executable_header(path) and not os.access(path,os.X_OK):
+            raise PermissionError('Executable permission is missing: '+str(path))
 
 
 def sign(app, identity, source):
@@ -26,6 +48,8 @@ def sign(app, identity, source):
         with path.open('rb') as stream:header=stream.read(16)
         if header[:4] not in MACHO:continue
         native.append(path)
+    # Catch broken packaging before signing an otherwise-valid but unusable app.
+    check_executable_permissions(native)
     for index,path in enumerate(native,1):
         relative=str(path.relative_to(app))
         if relative=='Contents/MacOS/Fabric3D':continue
