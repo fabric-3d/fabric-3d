@@ -1822,6 +1822,7 @@ elseif(APPLE)
     set_property(TARGET blender APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
     install(DIRECTORY "${FABRIC_SPARKLE_ROOT}/Sparkle.framework"
       DESTINATION "Fabric3D.app/Contents/Frameworks"
+      USE_SOURCE_PERMISSIONS
       PATTERN "Headers" EXCLUDE PATTERN "Modules" EXCLUDE
     )
   endif()
