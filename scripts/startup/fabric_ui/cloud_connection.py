@@ -19,6 +19,7 @@ _TOKEN_OVERRIDE = None
 _LOCK = threading.Lock()
 _RUNNING = False
 _CHECKED = 0
+_GENERATION=0
 _STATE = {'state': 'checking', 'reachable': False, 'authenticated': False,
           'label': 'Cloud · connecting…', 'detail': 'Checking Fabric Cloud.', 'agents': False}
 
@@ -71,7 +72,7 @@ def probe():
         if connected:
             try:
                 bootstrap = get_json('/v1/ui/bootstrap')
-                agents = isinstance(bootstrap, dict) and bool(bootstrap.get('endpoints', {}).get('http_sessions'))
+                agents = isinstance(bootstrap, dict) and bool(bootstrap.get('endpoints', {}).get('http_sessions')) and bootstrap.get('execution',{}).get('agent_runs_available',True) is True
             except HTTPError as error:
                 agent_error = ('Sign in again to connect cloud agents.' if error.code in {401, 403}
                                else 'Cloud agent API is not available on this server.')
@@ -105,14 +106,30 @@ def _refresh():
     global _STATE, _CHECKED, _RUNNING
     try:
         origin = connection()
+        with _LOCK:generation=_GENERATION
         result = probe()
         with _LOCK:
-            if origin == (URL, _TOKEN_OVERRIDE):
+            if origin == (URL, _TOKEN_OVERRIDE) and generation==_GENERATION:
                 _STATE = result
                 _CHECKED = time.monotonic()
     finally:
         with _LOCK:
             _RUNNING = False
+
+
+def invalidate():
+    global _GENERATION,_CHECKED,_STATE
+    with _LOCK:
+        _GENERATION+=1;_CHECKED=0
+        _STATE={**_STATE,'state':'checking','authenticated':False,'agents':False,'label':'Cloud · connecting…'}
+    from .cloud_sessions import invalidate_registry
+    invalidate_registry()
+
+
+def publish(value,origin):
+    global _STATE,_CHECKED
+    with _LOCK:
+        if origin==URL:_STATE=dict(value);_CHECKED=time.monotonic()
 
 
 def status(recheck=False):

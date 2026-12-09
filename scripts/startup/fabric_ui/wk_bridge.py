@@ -379,7 +379,7 @@ def pump():
     if not STARTED:return
     update_layout()
     module=ui()
-    from . import cloud_connection, cloud_sessions,account_services
+    from . import cloud_connection, cloud_sessions,account_services,setup_checks
     try:cloud_connection.configure(module.settings().cloud_url)
     except ValueError:pass  # An incomplete Preferences edit must not disable the UI bridge.
     cloud_sessions.pump()
@@ -394,11 +394,12 @@ def pump():
         if len(identity)!=32 or any(c not in '0123456789abcdef' for c in identity):continue
         try:
             if account_services.handle(request):continue
+            if setup_checks.handle(request):continue
             if cloud_sessions.handle(request):continue
             # A render thread reads native IDs. Keep chat/account/Stop alive,
             # but do not switch or mutate its scene from a web callback.
             from . import native_render
-            if native_render.busy() and request['command'] not in {'stop_scene','workspace_close_ready'}:
+            if native_render.busy() and request['command'] not in {'stop_scene','workspace_close_ready','clipboard_write_text'}:
                 def deferred(request=request):
                     try:
                         if not meta(request):
@@ -415,6 +416,8 @@ def pump():
 
 
 def shutdown():
+    from . import setup_checks
+    setup_checks.shutdown()
     from . import local_profiles
     local_profiles.shutdown()
     global SERVER, STARTED, READY, IMAGE_EXECUTOR

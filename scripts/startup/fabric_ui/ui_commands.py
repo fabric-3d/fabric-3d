@@ -124,6 +124,12 @@ def dispatch(request, root=None):
     command = request['command']
     args = decode(request.get('args') or {})
     options = decode(request.get('options') or {})
+    if command=='clipboard_write_text':
+        text=args.get('text')
+        if not isinstance(text,str) or len(text)>2_000_000:raise ValueError('Choose up to 2 MB of text to copy.')
+        import bpy
+        bpy.context.window_manager.clipboard=text
+        return None
     if command.startswith('workspace_'):
         return store.workspace(command, args, options)
     if command in {'local_agents_list','local_agent_save','local_agent_remove'}:
@@ -167,8 +173,8 @@ def dispatch(request, root=None):
         return None
     if command == 'open_preferences':
         import bpy
-        section=args.get('section','SYSTEM')
-        if section not in {'SYSTEM','ACCOUNT','LOCAL_AGENTS'}:raise ValueError('Unknown settings tab.')
+        section=args.get('section','FABRIC')
+        if section not in {'FABRIC','SYSTEM','ACCOUNT','LOCAL_AGENTS'}:raise ValueError('Unknown settings tab.')
         bpy.context.preferences.active_section = section
         if section=='LOCAL_AGENTS' and args.get('add') is True:bpy.ops.fabric.local_agent_setup(action='begin')
         if section=='ACCOUNT':

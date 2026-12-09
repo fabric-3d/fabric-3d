@@ -16,6 +16,7 @@ KINDS={'foreground','native_action','accepted','regenerated','undo','deleted','e
 PRIVACY={};LOCK=threading.Lock();LAST_FOREGROUND=0;FOREGROUND_ID=None
 PRESENTATION={'loading':True};CHECKED=0;FETCHING=False
 REFRESH_AGAIN=False
+IDENTITIES={}
 RETRY_AVAILABLE=False
 COMMANDS={'account_snapshot','account_usage','account_guest','account_browser','account_email','account_retry_link','account_logout','account_checkout',
           'account_portal','account_consent','account_export','account_delete_data','account_events','account_share_message','account_retry_state'}
@@ -50,6 +51,11 @@ def snapshot():
     except (RuntimeError,OSError,ValueError) as error:
         errors['auth']=error.public() if isinstance(error,cloud_auth.CloudError) else {'message':str(error)}
     if me and config:privacy_state(auth,me,config)
+    identity=(me or {}).get('id')
+    with LOCK:
+        changed=IDENTITIES.get(auth.url)!=identity
+        IDENTITIES[auth.url]=identity
+    if changed:cloud_connection.invalidate()
     from . import account_browser
     return {'me':me,'catalog':plans,'training':config.get('training',{}),
             'signin_available':config.get('account_signin_available') is True,

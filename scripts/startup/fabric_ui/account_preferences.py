@@ -113,7 +113,11 @@ class FABRIC_OT_account_action(Operator):
     def execute(self,context):
         global PURCHASE,EMAIL_MODE,MESSAGE
         cfg=context.window_manager.fabric
-        if self.command=='google':action('account_browser',{'mode':'google'})
+        if self.command=='setup':
+            from . import wk_bridge
+            wk_bridge.library().GHOST_FabricWebDeliver(b'{"setupRequested":true}')
+            if context.area and context.area.type=='PREFERENCES':bpy.ops.wm.window_close()
+        elif self.command=='google':action('account_browser',{'mode':'google'})
         elif self.command=='email':open_email()
         elif self.command in {'email_signin','email_signup','email_recover','email_reset'}:
             operation=self.command.removeprefix('email_')

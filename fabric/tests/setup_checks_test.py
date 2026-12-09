@@ -1,0 +1,88 @@
+"""Setup diagnostics: real tool contract, no duplicate submission, bounded wait."""
+import base64
+import importlib
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest.mock import patch
+
+pkg=types.ModuleType('fabric_ui');pkg.__path__=[str(Path(__file__).parents[2]/'scripts/startup/fabric_ui')];sys.modules['fabric_ui']=pkg
+setup=importlib.import_module('fabric_ui.setup_checks')
+agents=importlib.import_module('fabric_ui.local_agents')
+from cloud_fake_server import IMAGE
+
+
+class FakeJob:
+    instances=[]
+    mode='image'
+    def __init__(self,args,*a,**kw):
+        self.args=args;self.stopped=threading.Event();self.images=types.SimpleNamespace(items={});self.calls=[]
+        self.instances.append(self)
+    def message(self,value):self.stopped.set()
+    def call(self,name,args):self.calls.append((name,args));return {'ok':True}
+    def run(self):
+        if self.mode=='hang':self.stopped.wait(2);return {'stopped':True}
+        if self.mode=='claim':return {'summary':'Image generated!'}
+        if self.mode=='tool_error':
+            try:self.call('fabric_cloud_request',{'method':'POST','route':'/v1/jobs','payload':{'tool':setup.IMAGE_TOOL,'arguments':{'prompt':'circle'}}})
+            except RuntimeError:pass
+            return {'summary':'The cloud rejected this request.'}
+        self.call('fabric_cloud_request',{'method':'POST','route':'/v1/jobs','payload':{'tool':setup.IMAGE_TOOL,'arguments':{'prompt':'circle','size':'512x512'}}})
+        self.images.items={'test':{'base64':base64.b64encode(IMAGE).decode(),'mime':'image/png','role':'image'}}
+        return {'summary':'done'}
+
+
+class SetupChecks(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.manager=setup.Manager(self.temp.name);self.manager.run_id='setup-test';self.manager.agent='generalist'
+        self.manager.still_owned=lambda:None
+        self.manager.choices={'codex':{'choice':{'backend':'codex'}}}
+        self.manager.client=types.SimpleNamespace(request=lambda *a,**kw:{'name':setup.IMAGE_TOOL,'input_schema':{'properties':{'prompt':{'type':'string'}}}})
+        FakeJob.instances=[];FakeJob.mode='image'
+    def test_current_server_tool_is_allowed_once_and_other_writes_are_rejected(self):
+        self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'model.modal.generate_image','arguments':{'prompt':'circle'}}))
+        for phase,submitted,route,payload in [('text',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',True,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',False,'/v1/jobs',{'tool':'execute_blender_code'}),('image',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL,'input':{'prompt':'circle'}}),('image',False,'/v1/images',{}),('image',False,'/v1/jobs?retry=true',{'tool':setup.IMAGE_TOOL})]:
+            with self.subTest(route=route,phase=phase,submitted=submitted),self.assertRaises(ValueError):setup.approve_image_request(phase,submitted,route,'POST',payload)
+    def test_codex_image_probe_accepts_actual_artifact_and_supplies_schema(self):
+        with patch.object(agents,'LocalJob',FakeJob):self.manager.probe('codex','image','test-nonce',Path(self.temp.name))
+        job=FakeJob.instances[-1]
+        self.assertEqual(len(job.calls),1);self.assertEqual(job.calls[0][1]['payload']['tool'],setup.IMAGE_TOOL)
+        self.assertIn('\"arguments\":',job.args['prompt']);self.assertNotIn('and input containing',job.args['prompt']);self.assertIn('Tool schema:',job.args['prompt']);self.assertEqual(job.args['turnTimeS'],180)
+        self.assertIn('\"route\": \"/v1/jobs\"',job.args['prompt'])
+        self.assertIn('\"payload\":',job.args['prompt'])
+    def test_rejected_cloud_request_keeps_its_real_error(self):
+        FakeJob.mode='tool_error'
+        with patch.object(agents,'LocalJob',FakeJob),patch.object(FakeJob,'call',side_effect=RuntimeError('Cloud rejected arguments: HTTP 422')):
+            with self.assertRaisesRegex(ValueError,'Cloud rejected arguments: HTTP 422'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
+    def test_text_claim_cannot_pass_as_generated_image(self):
+        FakeJob.mode='claim'
+        with patch.object(agents,'LocalJob',FakeJob),self.assertRaisesRegex(ValueError,'no image bytes'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
+    def test_watchdog_stops_hung_image_check_without_resubmitting(self):
+        FakeJob.mode='hang';start=time.monotonic()
+        with patch.object(agents,'LocalJob',FakeJob),patch.object(setup,'IMAGE_TIMEOUT',.03),self.assertRaisesRegex(TimeoutError,'three minutes'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
+        self.assertLess(time.monotonic()-start,1);self.assertTrue(FakeJob.instances[-1].stopped.is_set());self.assertEqual(FakeJob.instances[-1].calls,[])
+    def test_skip_cannot_hide_failed_connection_and_is_not_marked_passed(self):
+        with self.assertRaisesRegex(ValueError,'connection'):self.manager.skip()
+        for key in setup.KEYS:self.manager.check(key,'passed')
+        self.manager.check('image','failed');self.manager.update(selected='codex');self.manager.signature=lambda key:'fixture'
+        state=self.manager.skip();self.assertTrue(state['complete']);self.assertEqual(state['checks']['image']['state'],'skipped')
+        self.assertEqual(self.manager.finish(),{'backend':'codex'})
+        self.manager.check('text','failed');self.assertFalse(setup.ready(self.manager.snapshot()['checks']))
+    def test_skipping_active_image_stops_it_and_does_not_finish_early(self):
+        for key in setup.KEYS:self.manager.check(key,'passed')
+        self.manager.check('image','running');self.manager.update(busy=True,selected='codex')
+        self.manager.job=FakeJob({});state=self.manager.skip()
+        self.assertFalse(state['complete']);self.assertEqual(state['checks']['image']['state'],'skipped');self.assertTrue(self.manager.job.stopped.is_set())
+    def test_diagnostic_http_timeout_is_bounded(self):
+        calls=[];client=setup.CheckClient(types.SimpleNamespace(open=lambda *a:calls.append(a)),time.monotonic()+30)
+        client.open('/v1/jobs',timeout=1800);self.assertLessEqual(calls[0][-1],20)
+        client.deadline=time.monotonic()-1
+        with self.assertRaises(TimeoutError):client.open('/v1/jobs')
+
+
+if __name__=='__main__':unittest.main()

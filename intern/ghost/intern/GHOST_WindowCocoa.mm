@@ -1428,6 +1428,20 @@ extern "C" void GHOST_FabricTitlebarSetControls(void *handle, const float *spans
   NSResponder *responder = self.window.firstResponder;
   const BOOL focused = [responder isKindOfClass:[NSView class]] &&
       [(NSView *)responder isDescendantOf:self];
+  NSString *key = [event charactersIgnoringModifiers].lowercaseString;
+  const NSEventModifierFlags editingModifiers = modifiers &
+      (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+       NSEventModifierFlagOption | NSEventModifierFlagShift);
+  if (focused && (editingModifiers == NSEventModifierFlagCommand ||
+                  editingModifiers == NSEventModifierFlagControl) && [key isEqual:@"c"]) {
+    return [NSApp sendAction:@selector(copy:) to:nil from:self];
+  }
+  if (focused && editingModifiers == NSEventModifierFlagCommand && [key isEqual:@"a"]) {
+    return [NSApp sendAction:@selector(selectAll:) to:nil from:self];
+  }
+  if (focused && editingModifiers == NSEventModifierFlagCommand && [key isEqual:@"x"]) {
+    return [NSApp sendAction:@selector(cut:) to:nil from:self];
+  }
   if (focused && modifiers == NSEventModifierFlagCommand &&
       [[event charactersIgnoringModifiers].lowercaseString isEqual:@"v"]) {
     [self evaluateJavaScript:@"!!(window.__fabricPasteClipboard && window.__fabricPasteClipboard())"

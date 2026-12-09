@@ -1094,7 +1094,7 @@
       disabled:option.disabled,
       checked:select.selectedIndex===index,
       run(){
-        if(select.selectedIndex===index)return;
+        if(select.selectedIndex===index&&!select.hasAttribute('data-allow-reselect'))return;
         select.selectedIndex=index;
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
@@ -2292,16 +2292,37 @@
   // The server URL is built into the app; drop the URL older versions stored.
   localStorage.removeItem('fabric-server-url');
   localStorage.removeItem('fabric-server-token');
+  if(window.__fabricEmbedded)FabricClipboard.install({document,writeText:window.__fabricWriteClipboard});
   const accountStatus=find('[data-fabric-account]');
   const roomHint=find('[data-room-hint]');
   const serverConfig=()=>({id:installId});
   window.FabricAccount=window.__fabricEmbedded?FabricAccountUI.create({invoke,active:()=>chats.some(item=>item.busy),onRefresh:state=>{
+    void window.FabricSetup?.account(state);
     const me=state?.me;accountStatus.textContent=me?'Fabric Cloud · '+(me.guest?'Guest':me.email||'Signed in'):'Sign in from Account.';
     const ring=find('[data-allowance-ring]'),usage=FabricAllowance.describe(state);
     ring.style.setProperty('--allowance',usage.fraction??0);
     ring.toggleAttribute('data-unknown',usage.fraction===null);
     ring.title=usage.label;ring.setAttribute('aria-label',usage.label);
   }}):null;
+  window.FabricSetup=window.__fabricEmbedded?FabricSetupUI.create({invoke,document,
+    mountSelect:select=>{
+      mountDropdown(select);
+      const button=dropdownButtons.get(select);button.id='fabric-setup-agent-button';button.dataset.setupAgentButton='';
+      select.closest('section').querySelector('label').htmlFor=button.id;
+      return()=>refreshDropdown(select);
+    },
+    closeSelect:()=>closeMenu(),
+    currentChoice:()=>agentChoiceReady?FabricAgentChoice.effective(chat(),defaultAgentChoice()):null,
+    signIn:()=>window.FabricAccount?.open(),
+    onConnection:connection=>{if(serviceStatus&&JSON.stringify(serviceStatus.cloud)!==JSON.stringify(connection)){serviceStatus.cloud=connection;renderAgentChoice();}},
+    onChoice:choice=>{
+      agentBackend.value=choice.backend;chosenBackend=choice.backend;savedAgentBackend=choice.backend;
+      localStorage.setItem('fabric-agent-backend',choice.backend);
+      if(choice.provider){localAgentDefault.value=choice.provider;localStorage.setItem('fabric-local-agent',choice.provider);}
+      chooseConversationAgent(choice);syncAgentFields();renderAgentChoice();
+      void refreshCloudAgents();
+    },
+  }):null;
   async function refreshFabricAccount(){
     find('[data-room-create]').disabled=true;find('[data-room-join]').disabled=true;
     roomHint.hidden=false;roomHint.textContent='Collaboration rooms are unavailable with this cloud server.';
@@ -2585,6 +2606,7 @@
   localAgentDefault.onchange=()=>{localStorage.setItem('fabric-local-agent',localAgentDefault.value);renderAgentChoice()};
   window.__fabricLocalAgentsChanged=async identity=>{
     await loadLocalAgents();
+    void window.FabricSetup?.localAgentsChanged(identity);
     if(identity){const profile=localAgents.find(p=>p.id===identity&&p.enabled&&p.available);if(profile)chooseConversationAgent({backend:'custom_local',provider:profile.id,model:profile.model||null})}
   };
 

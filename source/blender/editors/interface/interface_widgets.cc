@@ -5764,6 +5764,15 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
     /* Keep the native click target while reducing the Account refresh glyph to 14px. */
     but->icon_scale = 0.875f;
   }
+  if (area && area->spacetype == SPACE_USERPREF && but->optype &&
+      (ELEM(StringRef(but->optype->idname), "FABRIC_OT_account",
+            "FABRIC_OT_cloud_recheck", "FABRIC_OT_save_preferences") ||
+       (StringRef(but->optype->idname) == "FABRIC_OT_account_action" &&
+        but->icon == ICON_CHECKMARK)))
+  {
+    /* Smaller settings glyphs preserve the normal button and text sizes. */
+    but->icon_scale = 0.875f;
+  }
   if (area && area->spacetype == SPACE_VIEW3D && region->regiontype == RGN_TYPE_TOOLS) {
     but->icon_scale = 1.0f;
   }

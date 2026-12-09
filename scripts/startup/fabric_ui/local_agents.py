@@ -185,14 +185,14 @@ def launch_args(backend, executable, folder, config, model=None, effort=None, re
 
 class LocalJob(cloud_sessions.Job):
     local = True
-    def __init__(self, args, scene, root):
+    def __init__(self, args, scene, root,profile_root=None):
         super().__init__(args, scene)
         self.backend = args.get('agentBackend')
         self.profile = None
         folder_backend = self.backend
         if self.backend == 'custom_local':
             from . import local_profiles
-            self.profile = local_profiles.get(root,args.get('localAgent'))
+            self.profile = local_profiles.get(profile_root or root,args.get('localAgent'))
             self.backend = self.profile['protocol']
             folder_backend = 'custom-' + self.profile['id'] + '-' + local_profiles.fingerprint(self.profile)
             self.executable = local_profiles.executable(self.profile)

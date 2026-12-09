@@ -1154,7 +1154,8 @@ class FABRIC_PT_preferences(Panel):
     bl_label = 'Fabric3D'
     bl_space_type = 'PREFERENCES'
     bl_region_type = 'WINDOW'
-    bl_context = 'system'
+    bl_context = 'fabric'
+    bl_options = {'HIDE_HEADER'}
 
     def draw(self, context):
         col = self.layout.column()
@@ -1179,9 +1180,10 @@ class FABRIC_PT_preferences(Panel):
             col.label(text=(name.title() + ': ' + (path or 'not installed')))
         col.prop(cfg, 'cloud_url')
         col.label(text='Individual guest/account credentials are kept in the OS credential store.')
-        col.operator('fabric.account')
-        col.operator('fabric.cloud_recheck')
-        col.operator('fabric.save_preferences')
+        col.operator('fabric.account',icon='USER')
+        col.operator('fabric.account_action',text='Setup checks',icon='CHECKMARK').command='setup'
+        col.operator('fabric.cloud_recheck',icon='FILE_REFRESH')
+        col.operator('fabric.save_preferences',icon='FILE_TICK')
 
 
 class FABRIC_OT_workspace_open(Operator):

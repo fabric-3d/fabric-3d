@@ -30,6 +30,7 @@
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
   if(message.closeFailed){window.__fabricCloseFailed?.(message.closeFailed);return;}
   if(message.accountRequested){window.FabricAccount?.open();return;}
+  if(message.setupRequested){window.FabricSetup?.open();return;}
   if(message.storyboardRequested){window.__fabricOpenStoryboard?.();return;}
   if(message.retryAllowance){window.FabricAccount?.retry();return;}
   if(message.channel){
@@ -46,6 +47,13 @@
   }else callback.resolve(message.result);
  };
  window.__TAURI__={core:{invoke,Channel}};
+ window.__fabricWriteClipboard=text=>invoke('clipboard_write_text',{text});
+ // WKWebView's asynchronous browser clipboard can reject file-origin writes.
+ // Use the native clipboard for copy buttons while retaining existing read APIs.
+ try{
+  if(navigator.clipboard)Object.defineProperty(navigator.clipboard,'writeText',{value:window.__fabricWriteClipboard,configurable:true});
+  else Object.defineProperty(navigator,'clipboard',{value:{writeText:window.__fabricWriteClipboard},configurable:true});
+ }catch{}
  let geometry=null,scheduled=false,lastState='',conversationNonce=null,conversationNames=null;
  let nativePopups=[],nativeChat=undefined,nativeActivity=undefined;
  function clipNativePopups(){

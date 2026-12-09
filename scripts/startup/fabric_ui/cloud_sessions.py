@@ -133,6 +133,11 @@ def registry(local=True):
     return value
 
 
+def invalidate_registry():
+    global _registry_at,_registry_connection
+    with _lock:_registry_at=0;_registry_connection=None
+
+
 def on_main(callback,ready=None):
     future = Future()
     MAIN.put((callback, future, ready))
@@ -156,9 +161,13 @@ def hello(args):
              'turnTimeS': 'turn_time_s', 'referenceApproval': 'reference_approval',
              'referenceApproved': 'reference_approved', 'referenceDeclined': 'reference_declined',
              'referenceFeedback': 'reference_feedback', 'rejectedReferences': 'rejected_references',
-             'imageLibrary': 'image_library', 'codexModel': 'model'}
+             'imageLibrary': 'image_library', 'codexModel': 'model',
+             'conversationEffort':'conversation_effort','stepTimeS':'step_time_s'}
     fields = {'prompt', 'agent', 'attachments', 'conversation', 'selection', 'tools', 'harness', 'reviewer'}
     result = {names.get(k, k): v for k, v in args.items() if k in names or k in fields}
+    if result.get('reference_approval')=='every':result['reference_approval']='always'
+    result={k:v for k,v in result.items() if v is not None}
+    result['backend']='fabric_cloud'
     efforts = args.get('agentEfforts') or {}
     if efforts.get(args.get('agent')):result['effort'] = efforts[args['agent']]
     from .desktop_contract import VERSION,COMMANDS
@@ -329,15 +338,23 @@ class Job:
                     emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': 'Reconnecting to cloud session…'})
                     if self.stopped.wait(1):break
                     continue
+                acknowledged=batch.get('after')
+                if type(acknowledged) is not int or acknowledged<cursor:
+                    raise RuntimeError('Cloud returned an invalid event cursor.')
+                delivered=cursor
                 for item in batch.get('events', []):
                     sequence = item.get('sequence')
-                    if not isinstance(sequence, int) or sequence <= cursor:continue
-                    if sequence != cursor + 1:raise RuntimeError('Cloud event replay has a gap. Native scene changes are kept.')
+                    if type(sequence) is not int or sequence>acknowledged:raise RuntimeError('Cloud returned an invalid event sequence.')
+                    if sequence<=cursor:continue
+                    if sequence<=delivered:raise RuntimeError('Cloud events arrived out of order.')
+                    delivered=sequence
                     result = self.event(item['event'])
-                    cursor = sequence
-                    self.cursor = cursor
+                    self.cursor=sequence
                     if result:return self.finish(result)
                     if self.stopped.is_set():break
+                # The server filters internal status events. Its acknowledged
+                # cursor covers those invisible positions as well as visible ones.
+                cursor=acknowledged;self.cursor=cursor
                 if batch.get('done') and not self.stopped.is_set():
                     raise RuntimeError('The cloud session ended without a result. Native scene changes are kept.')
             try:self.message({'type': 'stop'})
