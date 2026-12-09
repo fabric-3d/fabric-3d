@@ -155,7 +155,7 @@ def emit(channel, event):
         on_main(lambda: wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'channel': channel, 'event': event}).encode()))
 
 
-def hello(args):
+def hello(args, glb_extensions=()):
     names = {'sceneId': 'scene_id', 'selectedRegions': 'selected_regions', 'renderView': 'render_view',
              'imageSize': 'image_size', 'agentBudgets': 'agent_budgets', 'agentEfforts': 'agent_efforts',
              'turnTimeS': 'turn_time_s', 'referenceApproval': 'reference_approval',
@@ -171,7 +171,7 @@ def hello(args):
     efforts = args.get('agentEfforts') or {}
     if efforts.get(args.get('agent')):result['effort'] = efforts[args['agent']]
     from .desktop_contract import VERSION,COMMANDS
-    result['client_capabilities'] = {'transport':'http-poll-v1','desktop_protocol':VERSION,'native_tools':list(COMMANDS)}
+    result['client_capabilities'] = {'transport':'http-poll-v1','desktop_protocol':VERSION,'native_tools':list(COMMANDS),'glb_extensions':list(glb_extensions)}
     # The backend connection/credentials and local native/GLB snapshots are
     # deliberately not serialized into the agent hello.
     return result
@@ -323,7 +323,9 @@ class Job:
             if self.scene is not None:
                 from . import native_tools
                 self.cloud_revision=on_main(lambda:native_tools.scene_revision(self.scene)).result(timeout=30)
-            created = self.client.request('/v1/sessions', hello(self.args))
+            from .asset_capabilities import glb_extensions
+            extensions=on_main(glb_extensions).result(timeout=30)
+            created = self.client.request('/v1/sessions', hello(self.args,extensions))
             self.session = created.get('id')
             if not isinstance(self.session, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', self.session):
                 raise ValueError('Cloud returned an invalid session ID.')

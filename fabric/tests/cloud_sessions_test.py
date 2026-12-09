@@ -60,6 +60,11 @@ class CloudSessions(unittest.TestCase):
         self.assertEqual(result['effort'], 'high')
         for secret in ['large blend', 'large glb', TOKEN]:self.assertNotIn(secret, str(result))
 
+    def test_hello_advertises_only_native_probed_compression_support(self):
+        args={'prompt':'test','glb_extensions':['untrusted'],'client_capabilities':{'glb_extensions':['untrusted']}}
+        self.assertEqual(sessions.hello(args)['client_capabilities']['glb_extensions'],[])
+        self.assertEqual(sessions.hello(args,('EXT_meshopt_compression',))['client_capabilities']['glb_extensions'],['EXT_meshopt_compression'])
+
     def run_job(self, stop=False, reconnect=False):
         seen, calls, result = [], [], {}
         thread = threading.get_ident()
