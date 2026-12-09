@@ -10,8 +10,8 @@
 // - effort: the reasoning effort for every agent in the conversation's
 //   requests (null: Default, each agent's Config effort, then Fabric's).
 (root => {
-  const BACKENDS = ['claude', 'codex', 'gemini', 'fabric_cloud', 'custom_api'];
-  const NAMES = {claude: 'Claude', codex: 'Codex', gemini: 'Gemini', fabric_cloud: 'Fabric Cloud', custom_api: 'Custom API'};
+  const BACKENDS = ['claude', 'codex', 'gemini', 'custom_local', 'fabric_cloud', 'custom_api'];
+  const NAMES = {claude: 'Claude', codex: 'Codex', gemini: 'Gemini', custom_local: 'Local agent', fabric_cloud: 'Fabric Cloud', custom_api: 'Custom API'};
   // Chat lines from this sender are notes for the user, never sent to agents.
   const SWITCH_SENDER = 'Agent';
   // The model Fabric passes to Codex when none is chosen (codex_backend.rs).
@@ -23,6 +23,7 @@
   const EFFORTS = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     codex: ['low', 'medium', 'high', 'xhigh'],
+    custom_local: [],
     gemini: [], // Gemini CLI uses its configured thinking settings; no effort flag.
     fabric_cloud: ['low', 'medium', 'high', 'xhigh'],
     custom_api: ['low', 'medium', 'high']
@@ -45,8 +46,8 @@
     if (!choice || typeof choice !== 'object' || !BACKENDS.includes(choice.backend)) return null;
     return {
       backend: choice.backend,
-      model: ['claude', 'codex', 'gemini'].includes(choice.backend) ? text(choice.model) : null,
-      provider: choice.backend === 'custom_api' ? text(choice.provider) : null,
+      model: ['claude', 'codex', 'gemini', 'custom_local'].includes(choice.backend) ? text(choice.model) : null,
+      provider: ['custom_api','custom_local'].includes(choice.backend) ? text(choice.provider) : null,
       effort: effortFor(choice.backend, choice.effort)
     };
   }
@@ -103,6 +104,10 @@
   }
 
   function backendLabel(choice, context) {
+    if(choice.backend==='custom_local'){
+      const profile=context.localAgents?.find(p=>p.id===choice.provider);
+      return (profile?.name||'Local agent (removed)')+(choice.model?' · '+choice.model:'');
+    }
     if (choice.backend === 'custom_api') {
       if (choice.provider && !findProvider(context.providers, choice.provider)) return 'Custom API (removed)';
       return providerFor(choice, context)?.name || NAMES.custom_api;
@@ -116,7 +121,7 @@
   function availability(context = {}) {
     const status = context.status;
     if(status?.cloud_sessions&&!status?.local_runtime)return {
-      claude:'local agent runtime is not connected',codex:'local agent runtime is not connected',gemini:'local agent runtime is not connected',
+      claude:'local agent runtime is not connected',codex:'local agent runtime is not connected',gemini:'local agent runtime is not connected',custom_local:'local agent runtime is not connected',
       fabric_cloud:null,custom_api:'use the cloud provider configuration'
     };
     return {
@@ -125,6 +130,7 @@
       gemini: status?.local_runtime && status?.gemini === true ? null : 'Gemini CLI not installed or runtime unavailable',
       fabric_cloud: status?.cloud_sessions&&status?.cloud?.agents!==true ? 'cloud agent API unavailable'
         :status?.cloud_configured||context.token ? null : 'no Fabric Cloud token in Config',
+      custom_local: status?.local_runtime && context.localAgents?.some(p=>p.enabled&&p.available) ? null : 'no available local agent profiles',
       custom_api: context.providers?.length ? null : 'not set up in Config'
     };
   }
@@ -133,6 +139,12 @@
   function unavailableReason(choice, context = {}) {
     choice = normalize(choice);
     if (!choice) return 'Choose an agent for this conversation.';
+    if(choice.backend==='custom_local'){
+      const profile=context.localAgents?.find(p=>p.id===choice.provider);
+      if(!profile)return 'This local agent was removed. Choose another agent.';
+      if(!context.status?.local_runtime||!profile.enabled||!profile.available)return profile.name+' is unavailable. Check its executable in Settings.';
+      return '';
+    }
     const reason = availability(context)[choice.backend];
     if (reason) return NAMES[choice.backend] + ' is not available (' + reason + '). Choose another agent for this conversation.';
     if (choice.backend === 'custom_api' && choice.provider && !findProvider(context.providers, choice.provider)) {
@@ -167,6 +179,13 @@
     else models('codex', context.codexModels ?? [{value: '', label: 'Default model (' + CODEX_DEFAULT + ')'}]);
     if (reasons.gemini) unavailable('gemini');
     else models('gemini', context.geminiModels ?? [{value: '', label: 'CLI configured model'}]);
+    if(!reasons.custom_local)for(const profile of context.localAgents??[]){
+      if(!profile.enabled||!profile.available)continue;
+      const selected=current?.backend==='custom_local'&&current.provider===profile.id;
+      const choice={backend:'custom_local',provider:profile.id,model:selected?current.model:profile.model};
+      add(choice,backendLabel(normalize(choice),context));
+      list.push({other:'custom_local',provider:profile.id,label:profile.name+' · Other model…'});
+    }
     if (reasons.fabric_cloud) unavailable('fabric_cloud');
     else add({backend: 'fabric_cloud'}, NAMES.fabric_cloud);
     if (reasons.custom_api) unavailable('custom_api');
@@ -225,6 +244,8 @@
       codexModel: choice?.backend === 'codex' ? choice.model : null,
       claudeModel: choice?.backend === 'claude' ? choice.model : null,
       geminiModel: choice?.backend === 'gemini' ? choice.model : null,
+      localAgent: choice?.backend === 'custom_local' ? choice.provider : null,
+      localModel: choice?.backend === 'custom_local' ? choice.model : null,
       customProvider: choice?.backend === 'custom_api' ? choice.provider : null,
       conversationEffort: choice?.effort ?? null
     };

@@ -85,7 +85,11 @@ TOOLS = [
 
 
 def registry_fallback(view):
-    if view.get('agents') or not any(cloud_connection.find_cli(name) for name in ('codex', 'claude', 'gemini')):return view
+    import fabric_ui
+    root=getattr(fabric_ui,'STORE',None)
+    from . import local_profiles
+    custom=bool(root and any(p['enabled'] and p['available'] for p in local_profiles.listing(root)))
+    if view.get('agents') or not (custom or any(cloud_connection.find_cli(name) for name in ('codex','claude','gemini'))):return view
     return {'agents': [{'id': 'all', 'name': 'Fabric', 'description': 'Works on the live scene using the selected local agent.',
                         'role': 'coordinator', 'enabled': True, 'hidden': False, 'coordinator': True, 'builtin': True}],
             'source': 'local', 'cloud_error': view.get('error')}
@@ -109,9 +113,9 @@ def signal_process(process, sig=signal.SIGTERM):
             except ProcessLookupError:pass
 
 
-def codex_default_model(executable):
+def codex_default_model(executable, extra_args=()):
     """Ask the installed CLI's own catalog; don't guess a model or edit config."""
-    process = subprocess.Popen([executable, 'app-server', '--stdio'], stdin=subprocess.PIPE,
+    process = subprocess.Popen([executable,*extra_args,'app-server','--stdio'], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
     events = queue.Queue()
     def read():
@@ -186,13 +190,23 @@ class LocalJob(cloud_sessions.Job):
     def __init__(self, args, scene, root):
         super().__init__(args, scene)
         self.backend = args.get('agentBackend')
-        if self.backend not in {'codex', 'claude', 'gemini'}:raise ValueError('Unsupported local agent backend.')
-        self.executable = cloud_connection.find_cli(self.backend)
+        self.profile = None
+        folder_backend = self.backend
+        if self.backend == 'custom_local':
+            from . import local_profiles
+            self.profile = local_profiles.get(root,args.get('localAgent'))
+            self.backend = self.profile['protocol']
+            folder_backend = 'custom-' + self.profile['id'] + '-' + local_profiles.fingerprint(self.profile)
+            self.executable = local_profiles.executable(self.profile)
+        else:
+            if self.backend not in {'codex','claude','gemini'}:raise ValueError('Unsupported local agent backend.')
+            self.executable = cloud_connection.find_cli(self.backend)
+        self.display_name = self.profile['name'] if self.profile else self.backend.title()
         if not self.executable:raise RuntimeError(self.backend.title() + ' CLI is not installed. Install and sign in to use it.')
         identity = hashlib.sha256(str(args.get('sceneId')).encode()).hexdigest()
-        self.folder = Path(root) / 'local-agents' / identity / self.backend
+        self.folder = Path(root) / 'local-agents' / identity / folder_backend
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.model = args.get({'codex': 'codexModel', 'claude': 'claudeModel', 'gemini': 'geminiModel'}[self.backend]) or None
+        self.model = (args.get('localModel') or self.profile['model'] or None) if self.profile else args.get({'codex':'codexModel','claude':'claudeModel','gemini':'geminiModel'}[self.backend]) or None
         self.effort = args.get('conversationEffort') or (args.get('agentEfforts') or {}).get(args.get('agent'))
         self.process = None
         self.notes = []
@@ -208,6 +222,8 @@ class LocalJob(cloud_sessions.Job):
         self.stream_turn = 0
         self.next_stream_turn = False
         self.gemini_complete = False
+        self.adapter_ready = threading.Event()
+        self.adapter_complete = False
         from .image_sources import RuntimeImages
         self.runtime_images = RuntimeImages(self.images)
 
@@ -261,6 +277,7 @@ class LocalJob(cloud_sessions.Job):
                      if item.get('name') == name or item.get('id') == name), None)
 
     def call(self, name, args):
+        if self.backend=='fabric' and not self.adapter_ready.wait(timeout=5):raise RuntimeError('Local adapter handshake is incomplete.')
         if self.stopped.is_set():raise RuntimeError('Request stopped.')
         cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': name.replace('_', ' ')})
         if name == 'get_user_notes':
@@ -409,7 +426,33 @@ class LocalJob(cloud_sessions.Job):
         kind = event.get('type')
         identity = event.get('thread_id') if self.backend == 'codex' else event.get('session_id')
         if isinstance(identity, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identity):self.session = identity
-        if self.backend == 'codex':
+        if self.backend == 'fabric':
+            from .local_profiles import PROTOCOL
+            if kind == 'ready':
+                if event.get('protocol') != PROTOCOL:raise RuntimeError('Unsupported local agent protocol.')
+                self.adapter_ready.set();return
+            if not self.adapter_ready.is_set():raise RuntimeError('The adapter must confirm its protocol before sending events.')
+            if kind == 'session':
+                value=event.get('id')
+                if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',value):raise ValueError('Invalid local agent session ID.')
+                self.session=value
+            elif kind == 'turn':self.summary='';self.stream_turn+=1
+            elif kind == 'text':
+                value=event.get('text')
+                if not isinstance(value,str):raise ValueError('Invalid local agent text event.')
+                self.stream(self.summary+value if event.get('delta',True) else value)
+            elif kind == 'activity':
+                cloud_sessions.emit(self.channel,{'kind':'activity','agent':self.args.get('agent'),'message':str(event.get('message',''))[:300]})
+            elif kind == 'error':raise RuntimeError(str(event.get('message') or 'Local agent failed.'))
+            elif kind == 'result':
+                if event.get('status')!='success':raise RuntimeError(str(event.get('message') or 'Local agent failed.'))
+                if event.get('summary'):self.stream(str(event['summary']))
+                usage=event.get('usage') or {}
+                if not isinstance(usage,dict) or any(not isinstance(usage.get(k,0),int) or not 0<=usage.get(k,0)<=10**12 for k in ['total_tokens','cached_input_tokens']):raise ValueError('Invalid local agent usage.')
+                self.usage={k:usage.get(k,0) for k in ['total_tokens','cached_input_tokens']}
+                self.adapter_complete=True
+            else:raise RuntimeError('Unknown local adapter event.')
+        elif self.backend == 'codex':
             item = event.get('item') or {}
             if kind in {'item.started', 'item.updated', 'item.completed'} and item.get('type') == 'agent_message':self.stream(item.get('text', ''))
             if kind == 'item.completed':
@@ -482,7 +525,7 @@ class LocalJob(cloud_sessions.Job):
                     'skills': {'enabled': False}, 'general': {'enableAutoUpdate': False, 'enableAutoUpdateNotification': False}
                 }).encode())
             resume = None
-            launch_model = self.model or (codex_default_model(self.executable) if self.backend == 'codex' else None)
+            launch_model = self.model or (codex_default_model(self.executable,self.profile['args'] if self.profile else ()) if self.backend == 'codex' else None)
             if self.session_file.is_file():
                 saved = json.loads(self.session_file.read_text())
                 if saved.get('model') == self.model and saved.get('runtime_model') == launch_model:resume = saved.get('id')
@@ -502,8 +545,11 @@ class LocalJob(cloud_sessions.Job):
                 if len(raw) > 50000000:raise ValueError('Image attachment is too large.')
                 image = self.folder / (hashlib.sha256(raw).hexdigest() + suffix)
                 atomic_write(image, raw);images.append(image)
-            command = launch_args(self.backend, self.executable, self.folder, mcp_config if self.backend == 'claude' else config,
-                                  launch_model, self.effort, resume, images)
+            if self.backend=='fabric':command=[self.executable,*self.profile['args']]
+            else:
+                command = launch_args(self.backend,self.executable,self.folder,mcp_config if self.backend=='claude' else config,
+                                      launch_model,self.effort,resume,images)
+                if self.profile:command=[command[0],*self.profile['args'],*command[1:]]
             prompt = INSTRUCTIONS + '\nCurrent request context:\n' + json.dumps({k: self.args.get(k) for k in ['conversation', 'selection', 'renderView', 'referenceApproved', 'referenceDeclined']})
             prompt += '\nAttachments: ' + json.dumps([{'name': a.get('name')} for a in self.args.get('attachments', [])]) + '\nUser request:\n' + self.args.get('prompt', '')
             env = dict(os.environ)
@@ -519,6 +565,13 @@ class LocalJob(cloud_sessions.Job):
                 parts = [{'type': 'image', 'source': {'type': 'base64', 'media_type': mimetypes.guess_type(str(image))[0], 'data': base64.b64encode(image.read_bytes()).decode()}} for image in images]
                 parts.append({'type': 'text', 'text': prompt})
                 prompt = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': parts}}) + '\n'
+            if self.backend=='fabric':
+                from .local_profiles import PROTOCOL
+                prompt=json.dumps({'type':'run','protocol':PROTOCOL,'prompt':self.args.get('prompt',''),
+                    'instructions':INSTRUCTIONS,'model':launch_model,'resume':resume,
+                    'context':{k:self.args.get(k) for k in ['sceneId','conversation','selection','renderView','referenceApproved','referenceDeclined']},
+                    'attachments':[{'name':a.get('name')} for a in self.args.get('attachments',[])],
+                    'mcp':json.loads(mcp_config.read_text())['mcpServers']['fabric']})+'\n'
             self.process.stdin.write(prompt);self.process.stdin.close()
             events = queue.Queue()
             def read_stdout():
@@ -530,7 +583,7 @@ class LocalJob(cloud_sessions.Job):
                     if len(stderr) > 80:del stderr[:40]
             readers = [threading.Thread(target=read_stdout, daemon=True), threading.Thread(target=read_stderr, daemon=True)]
             for reader in readers:reader.start()
-            cloud_sessions.emit(self.channel, {'kind': 'stage', 'agent': self.args.get('agent'), 'canSteer': True, 'message': 'Connected to local ' + self.backend.title()})
+            cloud_sessions.emit(self.channel, {'kind': 'stage', 'agent': self.args.get('agent'), 'canSteer': True, 'message': 'Connected to local ' + self.display_name})
             cloud_sessions.emit(self.channel, {'kind': 'turn-start', 'turn': self.stream_turn, 'agent': self.args.get('agent')})
             started = time.monotonic()
             while True:
@@ -552,6 +605,7 @@ class LocalJob(cloud_sessions.Job):
             if self.stopped.is_set():return self.finish(stopped=True)
             if code:raise RuntimeError(self.backend.title() + ' stopped: ' + ''.join(stderr)[-2000:])
             if self.backend == 'gemini' and not self.gemini_complete:raise RuntimeError('Gemini exited before confirming completion. Check its CLI sign-in.')
+            if self.backend=='fabric' and not self.adapter_complete:raise RuntimeError('Local adapter exited without confirming completion.')
             if not self.summary:raise RuntimeError(self.backend.title() + ' exited without a reply. Check its CLI sign-in.')
             if self.backend == 'codex':self.runtime_images.collect(self.session, force=True)
             if self.usage:cloud_sessions.emit(self.channel, {'kind': 'usage', 'agent': self.args.get('agent'), 'usage': self.usage})

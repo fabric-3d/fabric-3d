@@ -426,11 +426,20 @@
               <option value="codex">Codex (your subscription)</option>
               <option value="claude">Claude (your subscription)</option>
               <option value="gemini">Gemini (your CLI account)</option>
+              <option value="custom_local">Local agent</option>
               <option value="fabric_cloud">Fabric Cloud</option>
               <option value="custom_api">Custom API (OpenAI-compatible)</option>
             </select>
           </label>
           <p class="hint">Each conversation keeps its own agent and model; change it from the menu beside Attach. Image generation, model generation and rigging use Fabric Cloud's public tools with every agent.</p>
+          <div class="config-fields" data-agent-fields="custom_local" hidden>
+            <label>Local agent<select data-local-agent-default aria-label="Default local agent"></select></label>
+          </div>
+          <section class="note-section" data-local-agents-section>
+            <div class="local-agent-heading"><h3>Local agents</h3><button type="button" data-local-agent-add>Add</button></div>
+            <div data-local-agent-list></div>
+            <p class="hint" data-local-agents-status role="status"></p>
+          </section>
           <div class="config-fields" data-agent-fields="codex" hidden>
             <label>Codex model<input data-codex-model placeholder="gpt-6-sol" maxlength="150" spellcheck="false"></label>
             <p class="hint" data-codex-status role="status"></p>
@@ -709,6 +718,28 @@
         <button type="button" data-cancel-confirm autofocus>Cancel</button>
         <button type="submit" class="primary">Confirm</button>
       </div>
+    </form>
+  </dialog>
+  <dialog class="agent-editor local-agent-editor" id="local-agent-editor" aria-labelledby="local-agent-heading">
+    <form>
+      <h2 id="local-agent-heading">Add local agent</h2>
+      <div class="agent-editor-fields">
+        <label class="wide">Name<input name="name" maxlength="64" required autocomplete="off"></label>
+        <label class="wide">Executable<span class="local-agent-program"><input name="executable" required autocomplete="off" spellcheck="false" placeholder="/path/to/agent"><button type="button" data-local-agent-browse>Browse</button></span></label>
+        <label class="wide">Protocol<select name="protocol" aria-label="Local agent protocol">
+          <option value="fabric">Fabric adapter</option><option value="codex">Codex-compatible</option>
+          <option value="claude">Claude Code-compatible</option><option value="gemini">Gemini-compatible</option>
+        </select></label>
+      </div>
+      <details><summary>Advanced</summary>
+        <label>Arguments<textarea name="args" rows="3" spellcheck="false" placeholder='["--option", "value"]'>[]</textarea></label>
+        <label>Default model<input name="model" maxlength="150" spellcheck="false" placeholder="CLI configured model"></label>
+        <p class="hint">Arguments are saved locally. The CLI keeps its existing sign-in.</p>
+      </details>
+      <p class="hint" data-local-agent-protocol-note></p>
+      <p role="status" data-local-agent-test-status></p>
+      <p class="agent-editor-error" role="alert" data-local-agent-error></p>
+      <div class="dialog-actions"><button type="button" data-local-agent-test>Test connection</button><span class="dialog-spacer"></span><button type="button" data-local-agent-cancel>Cancel</button><button type="submit" class="primary">Save</button></div>
     </form>
   </dialog>
   <dialog class="agent-confirm blender-detached" aria-labelledby="blender-detached-heading" aria-describedby="blender-detached-detail">

@@ -784,6 +784,26 @@ class FABRIC_OT_conversation_open(Operator):
             return {'CANCELLED'}
 
 
+class FABRIC_OT_local_agent_program(Operator):
+    bl_idname = 'fabric.local_agent_program'
+    bl_label = 'Choose local agent executable'
+    filepath: StringProperty(subtype='FILE_PATH')
+    request_id: StringProperty(options={'SKIP_SAVE'})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        from . import wk_bridge
+        wk_bridge.deliver(self.request_id,self.filepath)
+        return {'FINISHED'}
+
+    def cancel(self, context):
+        from . import wk_bridge
+        wk_bridge.deliver(self.request_id,None)
+
+
 class FABRIC_OT_attach(Operator):
     bl_idname = 'fabric.attach'
     bl_label = 'Attach image or 3D reference'
@@ -1125,6 +1145,9 @@ class FABRIC_OT_account(Operator):
         return {'FINISHED'}
 
 
+from . import local_agent_preferences
+
+
 class FABRIC_PT_preferences(Panel):
     bl_label = 'Fabric3D'
     bl_space_type = 'PREFERENCES'
@@ -1137,6 +1160,9 @@ class FABRIC_PT_preferences(Panel):
         col.prop(cfg, 'coding_agent')
         col.prop(cfg, 'model')
         col.prop(cfg, 'effort')
+        col.separator()
+        local_agent_preferences.draw(col)
+        col.separator()
         col.prop(cfg, 'reference_policy')
         col.prop(cfg, 'dark')
         col.label(text='Paper color')
@@ -1890,9 +1916,9 @@ CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, 
            FabricSettings, FABRIC_OT_close, FABRIC_OT_mention, FABRIC_OT_send, FABRIC_OT_choose_answer, FABRIC_OT_reply, FABRIC_OT_stop,
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
-           FABRIC_OT_attach, FABRIC_OT_reference_open,
+           FABRIC_OT_local_agent_program, FABRIC_OT_attach, FABRIC_OT_reference_open,
            FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_OT_storyboard, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES + local_agent_preferences.CLASSES
 
 
 def register():

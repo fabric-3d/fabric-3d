@@ -136,6 +136,44 @@ class LocalAgents(unittest.TestCase):
             status = dispatch({'command': 'service_status'}, self.root)
         self.assertTrue(status['gemini']);self.assertFalse(status['claude']);self.assertFalse(status['codex'])
 
+    def test_custom_adapter_tools_images_resume_and_separate_sessions(self):
+        from fabric_ui import local_profiles
+        from cloud_fake_server import IMAGE
+        import base64
+        profile=local_profiles.save(self.root,{'name':'My agent','protocol':'fabric','executable':str(self.fixture),'args':[]})
+        log=self.root/'custom.jsonl'
+        with patch.dict(os.environ,{'FABRIC_FIXTURE_ARGS':str(log),'FABRIC_ATTACHMENT_FIXTURE':'1'}):
+            first=self.run_job('custom_local',localAgent=profile['id'],localModel='custom-model',attachments=[{'name':'reference.png','data':base64.b64encode(IMAGE).decode()}])
+            second=self.run_job('custom_local',localAgent=profile['id'],localModel='custom-model',attachments=[{'name':'reference.png','data':base64.b64encode(IMAGE).decode()}])
+        records=[json.loads(line) for line in log.read_text().splitlines()]
+        self.assertIsNone(records[0]['request']['resume']);self.assertEqual(records[1]['request']['resume'],'fixture-thread')
+        self.assertEqual(records[0]['request']['model'],'custom-model')
+        self.assertEqual(first.display_name,'My agent');self.assertTrue(first.adapter_complete)
+        changed=local_profiles.save(self.root,{**{k:v for k,v in profile.items() if k!='available'},'args':['--wrapper-setting']})
+        with patch.object(cloud,'find_cli',return_value=str(self.fixture)):
+            different=local.LocalJob({'jobId':'changed','sceneId':'same-scene','agentBackend':'custom_local','localAgent':changed['id']},None,self.root)
+        self.assertNotEqual(second.folder,different.folder)
+        stopped=self.run_job('custom_local',stop=True,localAgent=profile['id'])
+        self.assertIsNotNone(stopped.process.poll())
+
+    def test_custom_compatible_profiles_reuse_each_builtin_protocol(self):
+        from fabric_ui import local_profiles
+        for protocol in ['codex','claude','gemini']:
+            profile=local_profiles.save(self.root,{'name':'Custom '+protocol,'protocol':protocol,'executable':str(self.fixture),'args':[]})
+            with self.subTest(protocol=protocol):self.run_job('custom_local',localAgent=profile['id'])
+
+    def test_custom_adapter_requires_matching_protocol_and_success(self):
+        from fabric_ui import local_profiles
+        profile=local_profiles.save(self.root,{'name':'Custom','protocol':'fabric','executable':str(self.fixture)})
+        job=local.LocalJob({'jobId':'custom','sceneId':'same-scene','agentBackend':'custom_local','localAgent':profile['id']},None,self.root)
+        with self.assertRaisesRegex(RuntimeError,'confirm'):job.parse({'type':'text','text':'premature'})
+        with self.assertRaisesRegex(RuntimeError,'protocol'):job.parse({'type':'ready','protocol':'other'})
+        job.parse({'type':'ready','protocol':local_profiles.PROTOCOL})
+        with self.assertRaisesRegex(RuntimeError,'failed'):job.parse({'type':'result','status':'failed'})
+        with self.assertRaisesRegex(ValueError,'session'):job.parse({'type':'session','id':'../../outside'})
+        with self.assertRaisesRegex(RuntimeError,'Unknown'):job.parse({'type':'execute_python','code':'bad'})
+        self.assertFalse(job.adapter_complete)
+
     def test_stop_terminates_all_local_agents(self):
         for backend in ['codex', 'claude', 'gemini']:
             with self.subTest(backend=backend):

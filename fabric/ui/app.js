@@ -748,7 +748,7 @@
     target.messages.push([sender,message,Date.now(),image,skills,target.job?.efforts]);
     const turn=target.messages.at(-1);
     const backend=FabricAgentChoice.effective(target,defaultAgentChoice())?.backend;
-    if(['codex','claude','gemini'].includes(backend)&&(sender==='You'||sender==='Fabric'||String(sender).startsWith('@')))
+    if(['codex','claude','gemini','custom_local'].includes(backend)&&(sender==='You'||sender==='Fabric'||String(sender).startsWith('@')))
       window.FabricAccount?.message(target.sceneId,sender==='You'?'user':'assistant',String(message??''),turn[2],target.messages.length);
     // A vague first message ("can you make her?") is titled once @all's
     // first reply says what is being made.
@@ -2507,6 +2507,87 @@
   find('[data-room-create]').onclick=()=>connectRoom(true);
   find('[data-room-join]').onclick=()=>connectRoom(false);
   find('[data-room-leave]').onclick=()=>collaboration?.socket.close();
+  let localAgents=[];
+  const localAgentDefault=find('[data-local-agent-default]');
+  const localDialog=find('#local-agent-editor');
+  const localForm=localDialog.querySelector('form');
+  const localError=find('[data-local-agent-error]');
+  const localTestStatus=find('[data-local-agent-test-status]');
+  const localStatus=find('[data-local-agents-status]');
+  let editingLocal=null,localDialogGeneration=0;
+  function localAgentFields(){
+    return {...(editingLocal?{id:editingLocal.id}:{}),name:localForm.elements.name.value.trim(),
+      executable:localForm.elements.executable.value.trim(),protocol:localForm.elements.protocol.value,
+      args:JSON.parse(localForm.elements.args.value.trim()||'[]'),model:localForm.elements.model.value.trim(),
+      enabled:editingLocal?.enabled??true};
+  }
+  function renderLocalAgents(){
+    const selected=localAgentDefault.value||localStorage.getItem('fabric-local-agent');
+    localAgentDefault.replaceChildren();
+    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose local agent';localAgentDefault.append(placeholder);
+    const list=find('[data-local-agent-list]');list.replaceChildren();
+    for(const profile of localAgents){
+      if(profile.enabled&&profile.available){const option=document.createElement('option');option.value=profile.id;option.textContent=profile.name;localAgentDefault.append(option)}
+      const row=document.createElement('div');row.className='local-agent-row';
+      const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=profile.enabled;enabled.setAttribute('aria-label','Enable '+profile.name);
+      enabled.onchange=async()=>{enabled.disabled=true;try{await invoke('local_agent_save',{profile:cleanLocalProfile({...profile,enabled:enabled.checked})});await loadLocalAgents()}catch(error){localStatus.textContent=String(error);enabled.checked=profile.enabled}finally{enabled.disabled=false}};
+      const name=document.createElement('span');name.className='local-agent-name';name.textContent=profile.name;
+      const status=document.createElement('span');status.className='hint';status.textContent=!profile.enabled?'Disabled':profile.available?'Available':'Executable not found';
+      const edit=document.createElement('button');edit.type='button';edit.textContent='Edit';edit.onclick=()=>openLocalAgent(profile);
+      const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';
+      remove.onclick=()=>confirmAgent('Remove '+profile.name+'?','Existing chats and scene changes are kept.','Remove',async()=>{
+        try{await invoke('local_agent_remove',{id:profile.id});await loadLocalAgents()}catch(error){localStatus.textContent=String(error)}
+      });
+      row.append(enabled,name,status,edit,remove);list.append(row);
+    }
+    localAgentDefault.value=[...localAgentDefault.options].some(o=>o.value===selected)?selected:'';
+    refreshDropdown(localAgentDefault);
+    const option=[...agentBackend.options].find(o=>o.value==='custom_local');
+    if(option){option.hidden=!localAgents.some(p=>p.enabled&&p.available)||!!serviceStatus&&!serviceStatus.local_runtime;option.disabled=option.hidden}
+    refreshDropdown(agentBackend);renderAgentChoice();
+  }
+  function cleanLocalProfile(profile){const {available,...saved}=profile;return saved}
+  async function loadLocalAgents(){localAgents=await invoke('local_agents_list');renderLocalAgents();return localAgents}
+  const localAgentsReady=loadLocalAgents().catch(error=>{find('[data-local-agents-section]').hidden=true;localStatus.textContent=String(error);return []});
+  function openLocalAgent(profile=null){
+    editingLocal=profile;localDialogGeneration++;localError.textContent='';localTestStatus.textContent='';
+    localForm.reset();find('#local-agent-heading').textContent=profile?'Edit local agent':'Add local agent';
+    for(const key of ['name','executable','protocol','model'])localForm.elements[key].value=profile?.[key]??(key==='protocol'?'fabric':'');
+    localForm.elements.args.value=JSON.stringify(profile?.args??[]);
+    updateLocalProtocolNote();refreshDropdown(localForm.elements.protocol);localDialog.showModal();localForm.elements.name.focus();
+  }
+  function updateLocalProtocolNote(){find('[data-local-agent-protocol-note]').textContent=localForm.elements.protocol.value==='fabric'
+    ?'Requires a fabric-local-agent-v1 adapter with Fabric MCP support.'
+    :'The executable must accept the selected CLI’s arguments and streaming format.'}
+  localForm.elements.protocol.onchange=()=>{updateLocalProtocolNote();localTestStatus.textContent=''};
+  find('[data-local-agent-add]').onclick=()=>openLocalAgent();
+  find('[data-local-agent-cancel]').onclick=()=>{localDialogGeneration++;localDialog.close()};
+  localDialog.addEventListener('cancel',()=>localDialogGeneration++);
+  find('[data-local-agent-browse]').onclick=async()=>{
+    localError.textContent='';try{const path=await invoke('local_agent_browse');if(path){localForm.elements.executable.value=path;localTestStatus.textContent=''}}catch(error){localError.textContent=String(error)}
+  };
+  find('[data-local-agent-test]').onclick=async event=>{
+    localError.textContent='';localTestStatus.textContent='';let profile;
+    try{if(!localForm.reportValidity())return;profile=localAgentFields()}catch{localError.textContent='Arguments must be a JSON array of strings.';return}
+    const button=event.currentTarget;button.disabled=true;const generation=localDialogGeneration;
+    localTestStatus.textContent='Testing…';
+    try{const result=await invoke('local_agent_test',{profile});if(generation===localDialogGeneration&&localDialog.open){localTestStatus.textContent=JSON.stringify(profile)===JSON.stringify(localAgentFields())?result.message:'Settings changed. Test again.'}}
+    catch(error){if(generation===localDialogGeneration){localTestStatus.textContent='';localError.textContent=String(error)}}
+    finally{button.disabled=false}
+  };
+  localForm.onsubmit=async event=>{
+    event.preventDefault();localError.textContent='';let profile;
+    try{profile=localAgentFields()}catch{localError.textContent='Arguments must be a JSON array of strings.';return}
+    const button=localForm.querySelector('button[type="submit"]');button.disabled=true;
+    try{const saved=await invoke('local_agent_save',{profile});localAgentDefault.value=saved.id;localStorage.setItem('fabric-local-agent',saved.id);await loadLocalAgents();localDialogGeneration++;localDialog.close();localStatus.textContent=''}
+    catch(error){localError.textContent=String(error)}finally{button.disabled=false}
+  };
+  localAgentDefault.onchange=()=>{localStorage.setItem('fabric-local-agent',localAgentDefault.value);renderAgentChoice()};
+  window.__fabricLocalAgentsChanged=async identity=>{
+    await loadLocalAgents();
+    if(identity){const profile=localAgents.find(p=>p.id===identity&&p.enabled&&p.available);if(profile)chooseConversationAgent({backend:'custom_local',provider:profile.id,model:profile.model||null})}
+  };
+
   const codexModel=find('[data-codex-model]');
   codexModel.value=localStorage.getItem('fabric-codex-model')??'';
   codexModel.onchange=()=>localStorage.setItem('fabric-codex-model',codexModel.value.trim());
@@ -2528,7 +2609,7 @@
   const syncAgentFields=()=>{
     for(const fields of all('[data-agent-fields]'))fields.hidden=fields.dataset.agentFields!==agentBackend.value;
     find('[data-claude-model-custom]').hidden=claudeModel.value!=='custom';
-    find('[data-turn-limit-fields]').hidden=!['claude','codex','gemini'].includes(agentBackend.value);
+    find('[data-turn-limit-fields]').hidden=!['claude','codex','gemini','custom_local'].includes(agentBackend.value);
   };
   claudeModel.addEventListener('change',()=>{
     saveClaudeModel();
@@ -2601,9 +2682,10 @@
     if(savedAgentBackend==='claude'&&status.claude)return 'claude';
     if(savedAgentBackend==='codex'&&status.codex)return 'codex';
     if(savedAgentBackend==='gemini'&&status.gemini)return 'gemini';
+    if(savedAgentBackend==='custom_local'&&localAgents.some(p=>p.id===localAgentDefault.value&&p.enabled&&p.available))return 'custom_local';
     return status.codex?'codex':status.claude?'claude':status.gemini?'gemini':status.cloud_configured||serverToken.value.trim()?'fabric_cloud':'custom_api';
   }
-  const backendReady=service.then(status=>{
+  const backendReady=Promise.all([service,localAgentsReady]).then(([status])=>{
     if(status.startup_server_token){
       // A local development server; its token is not saved for later sessions.
       serverToken.value='';
@@ -2641,6 +2723,8 @@
       ?status.gemini?'Uses your installed Gemini CLI and existing sign-in. Native tools edit the open scene.':'Gemini CLI not found. Install it and run gemini to sign in.'
       :'Local agent runtimes are not connected in this build.';
     serviceStatus=status;
+    find('[data-local-agents-section]').hidden=!status.local_runtime;
+    renderLocalAgents();
     renderAgentChoice();
   }).catch(error=>{find('[data-codex-status]').textContent=String(error)});
   // Config sets the default for new conversations; each conversation keeps its own.
@@ -2828,12 +2912,12 @@
   const conversationAgent=find('[data-conversation-agent]');
   const modelDialog=find('#conversation-model');
   const modelForm=modelDialog.querySelector('form');
-  let modelBackend=null;
+  let modelBackend=null,modelProvider=null;
   function defaultAgentChoice(){
     const backend=agentBackend.value;
     return FabricAgentChoice.normalize({backend,
-      model:backend==='codex'?codexModel.value.trim():backend==='claude'?chosenClaudeModel():backend==='gemini'?geminiModel.value.trim():null,
-      provider:backend==='custom_api'?defaultCustomProvider:null});
+      model:backend==='codex'?codexModel.value.trim():backend==='claude'?chosenClaudeModel():backend==='gemini'?geminiModel.value.trim():backend==='custom_local'?localAgents.find(p=>p.id===localAgentDefault.value)?.model:null,
+      provider:backend==='custom_api'?defaultCustomProvider:backend==='custom_local'?localAgentDefault.value:null});
   }
   function agentContext(){
     const configured=chosenClaudeModel();
@@ -2845,7 +2929,7 @@
     const geminiModels=[{value:'',label:'CLI configured model'}];
     const configuredGemini=geminiModel.value.trim();
     if(configuredGemini)geminiModels.push({value:configuredGemini,label:configuredGemini});
-    return {geminiModels,status:serviceStatus,token:serverToken.value.trim()||(serviceStatus?.cloud_configured?'configured':''),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
+    return {localAgents,geminiModels,status:serviceStatus,token:serverToken.value.trim()||(serviceStatus?.cloud_configured?'configured':''),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
   }
   function renderAgentChoice(){
     if(!agentChoiceReady)return;
@@ -2877,19 +2961,20 @@
       label:entry.label,disabled:entry.disabled,checked:entry.other||entry.disabled&&!entry.checked?undefined:!!entry.checked,
       title:entry.reason,
       run(){
-        if(entry.other)openModelDialog(entry.other,current);
+        if(entry.other)openModelDialog(entry.other,current,entry.provider);
         else if(entry.choice)chooseConversationAgent(entry.choice);
       }
     })),{anchor:true,label:'Agent for this conversation'});
   };
-  function openModelDialog(backend,current){
-    modelBackend=backend;
-    find('[data-conversation-model-label]').textContent=FabricAgentChoice.NAMES[backend]+' model ID';
+  function openModelDialog(backend,current,provider=null){
+    modelBackend=backend;modelProvider=provider;
+    find('[data-conversation-model-label]').textContent=(backend==='custom_local'?localAgents.find(p=>p.id===provider)?.name??'Local agent':FabricAgentChoice.NAMES[backend])+' model ID';
     find('[data-conversation-model-hint]').textContent=backend==='claude'
       ?'An alias such as opus or sonnet, or a full model ID such as claude-opus-5-5. Claude Code says so if your sign-in can’t use it.'
+      :backend==='custom_local'?'A model ID supported by this local agent.'
       :backend==='gemini'?'A model ID supported by your Gemini CLI account. The CLI reports unavailable models.'
       :'A Codex model ID such as '+FabricAgentChoice.CODEX_DEFAULT+'. Codex says so if your sign-in can’t use it.';
-    modelForm.elements.model.value=current?.backend===backend?current.model??'':'';
+    modelForm.elements.model.value=backend==='custom_local'?current?.provider===provider?current.model??'':localAgents.find(p=>p.id===provider)?.model??'':current?.backend===backend?current.model??'':'';
     modelDialog.showModal();
     modelForm.elements.model.select();
   }
@@ -2899,7 +2984,7 @@
     // The same characters the CLIs' model flags accept in Fabric (claude_backend.rs, codex_backend.rs).
     if(!model||/[^\w.:/\[\]-]/.test(model)){modelForm.elements.model.setCustomValidity('Use a model alias or ID without spaces.');modelForm.reportValidity();return}
     modelDialog.close();
-    chooseConversationAgent({backend:modelBackend,model,effort:FabricAgentChoice.effective(chat(),defaultAgentChoice())?.effort});
+    chooseConversationAgent({backend:modelBackend,provider:modelProvider,model,effort:FabricAgentChoice.effective(chat(),defaultAgentChoice())?.effort});
   };
   modelForm.elements.model.oninput=()=>modelForm.elements.model.setCustomValidity('');
   find('[data-cancel-model]').onclick=()=>modelDialog.close();

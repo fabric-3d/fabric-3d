@@ -25,6 +25,7 @@
  });
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
+  if(message.localAgentsChanged){window.__fabricLocalAgentsChanged?.(message.localAgentSelected);return;}
   if(message.sceneError){window.__fabricSceneError?.(message.sceneError);return;}
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
   if(message.closeFailed){window.__fabricCloseFailed?.(message.closeFailed);return;}

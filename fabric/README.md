@@ -58,6 +58,9 @@ in Config or the conversation picker. Install Gemini CLI 0.73 or later and run
 `gemini` once in Terminal to sign in. Its Fabric session exposes only Fabric MCP
 tools; personal Gemini settings and credentials are preserved. No server change
 is required for this local backend.
+Custom local agents can be added, tested and managed in System preferences, then
+selected per conversation. [LOCAL_AGENTS.md](LOCAL_AGENTS.md) documents compatible
+CLI profiles and the Fabric adapter protocol.
 The prompt picker lists only available backends. Codex-generated images are
 collected from their own runtime session and kept with the chat; existing outputs
 can be recovered without regeneration. Remote reference images are fetched in the

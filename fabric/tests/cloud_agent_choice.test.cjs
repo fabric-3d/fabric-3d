@@ -38,7 +38,7 @@ test('Gemini is selectable only with a connected local runtime and installed CLI
  assert(entries.some(entry=>entry.choice?.backend==='gemini'&&entry.choice.model==='gemini-test-model'));
  assert(!entries.some(entry=>/^(Codex|Claude)/.test(entry.label)));
  assert.equal(Choice.label(choice),'Gemini · gemini-test-model');
- assert.deepEqual(Choice.requestFields(choice),{agentBackend:'gemini',geminiModel:'gemini-test-model',codexModel:null,claudeModel:null,customProvider:null,conversationEffort:null});
+ assert.deepEqual(Choice.requestFields(choice),{agentBackend:'gemini',geminiModel:'gemini-test-model',codexModel:null,claudeModel:null,customProvider:null,localAgent:null,localModel:null,conversationEffort:null});
  const chat={};Choice.pin(chat,choice);
  assert.equal(Choice.effective(JSON.parse(JSON.stringify(chat)),{backend:'codex'}).backend,'gemini');
  assert.equal(Choice.effortFor('gemini','high'),null);
@@ -47,4 +47,19 @@ test('Gemini is selectable only with a connected local runtime and installed CLI
    assert(!Choice.entries(choice,{status}).some(entry=>entry.choice?.backend==='gemini'||entry.other==='gemini'));
    assert.match(Choice.unavailableReason(choice,{status}),/not available/);
  }
+});
+
+
+test('saved local profiles remain identified across rename, restart, disable and removal',()=>{
+ const id='a'.repeat(32),context={status:{local_runtime:true,codex:false,claude:false,cloud:{agents:false}},localAgents:[{id,name:'My agent',model:'model-a',enabled:true,available:true}]};
+ const choice={backend:'custom_local',provider:id,model:'model-b'};
+ const chat={};Choice.pin(chat,choice);
+ assert.equal(Choice.effective(JSON.parse(JSON.stringify(chat)),{backend:'codex'}).provider,id);
+ assert.equal(Choice.label(choice,context),'My agent · model-b');
+ assert.equal(Choice.unavailableReason(choice,context),'');
+ assert(Choice.entries(choice,context).some(e=>e.choice?.provider===id&&e.choice.model==='model-b'));
+ const fields=Choice.requestFields(choice);assert.equal(fields.agentBackend,'custom_local');assert.equal(fields.localAgent,id);assert.equal(fields.localModel,'model-b');assert.equal(fields.customProvider,null);
+ context.localAgents[0].name='Renamed';assert.equal(Choice.label(choice,context),'Renamed · model-b');
+ context.localAgents[0].enabled=false;assert.match(Choice.unavailableReason(choice,context),/unavailable/);assert(!Choice.entries(choice,context).some(e=>e.choice?.provider===id));
+ context.localAgents=[];assert.match(Choice.unavailableReason(choice,context),/removed/);
 });

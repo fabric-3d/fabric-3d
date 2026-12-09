@@ -8,6 +8,8 @@ import sys
 import time
 
 args = sys.argv[1:]
+if '--version' in args:
+    print('Fabric fixture 1.0');raise SystemExit(0)
 if args[:1] == ['app-server']:
     for line in sys.stdin:
         request = json.loads(line)
@@ -18,7 +20,16 @@ if args[:1] == ['app-server']:
 claude = '--mcp-config' in args
 gemini = '--allowed-mcp-server-names' in args
 settings = None
-if gemini:
+fabric = not claude and not gemini and '-c' not in args
+prompt = sys.stdin.read()
+request = json.loads(prompt) if fabric else None
+if fabric:
+    ready={'type':'ready','protocol':'fabric-local-agent-v1','capabilities':{'images':True,'resume':True}}
+    if request['type']=='initialize':
+        print(json.dumps(ready),flush=True);raise SystemExit(0)
+    assert request['protocol']=='fabric-local-agent-v1'
+    config=request['mcp'];command=[config['command'],*config['args']]
+elif gemini:
     settings = json.loads((Path.cwd()/'.gemini/settings.json').read_text())
     assert os.environ.get('GEMINI_CLI_TRUST_WORKSPACE') == 'true'
     assert settings['tools']['core'] == []
@@ -36,9 +47,8 @@ elif claude:
 else:
     overrides = dict(args[i+1].split('=', 1) for i, value in enumerate(args[:-1]) if value == '-c')
     command = [json.loads(overrides['mcp_servers.fabric.command']), *json.loads(overrides['mcp_servers.fabric.args'])]
-prompt = sys.stdin.read()
 if os.environ.get('FABRIC_FIXTURE_ARGS'):
-    with Path(os.environ['FABRIC_FIXTURE_ARGS']).open('a') as stream:stream.write(json.dumps({'args': args, 'prompt': prompt, 'settings': settings})+'\n')
+    with Path(os.environ['FABRIC_FIXTURE_ARGS']).open('a') as stream:stream.write(json.dumps({'args': args, 'prompt': prompt, 'settings': settings, 'request': request})+'\n')
 process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 identity = 0
 def rpc(method, params=None):
@@ -50,12 +60,17 @@ def rpc(method, params=None):
     return result['result']
 def emit(value):print(json.dumps(value), flush=True)
 def text(value):
-    if gemini:
+    if fabric:
+        emit({'type':'turn'})
+        for part in [value[:12],value[12:]]:emit({'type':'text','text':part})
+    elif gemini:
         emit({'type': 'tool_use', 'tool_name': 'mcp_fabric_get_scene_info', 'tool_id': 'fixture-tool', 'parameters': {}})
         for part in [value[:12], value[12:]]:emit({'type': 'message', 'role': 'assistant', 'content': part, 'delta': True})
     elif claude:emit({'type': 'assistant', 'session_id': 'fixture-thread', 'message': {'content': [{'type': 'text', 'text': value}]}})
     else:emit({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': value}})
-emit({'type': 'init', 'session_id': 'fixture-thread', 'model': 'fixture-gemini'} if gemini else {'type': 'system', 'session_id': 'fixture-thread'} if claude else {'type': 'thread.started', 'thread_id': 'fixture-thread'})
+if fabric:
+    emit(ready);emit({'type':'session','id':'fixture-thread'})
+else:emit({'type': 'init', 'session_id': 'fixture-thread', 'model': 'fixture-gemini'} if gemini else {'type': 'system', 'session_id': 'fixture-thread'} if claude else {'type': 'thread.started', 'thread_id': 'fixture-thread'})
 if gemini:emit({'type': 'message', 'role': 'user', 'content': prompt})
 rpc('initialize', {'protocolVersion': '2024-11-05'})
 assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
@@ -97,7 +112,8 @@ if 'READ_ONLY_SMOKE' not in prompt:
     assert not answer.get('isError'), answer
     rpc('tools/call', {'name': 'get_user_notes'})
 text('Local CLI completed its native scene request.')
-if gemini:
+if fabric:emit({'type':'result','status':'success','summary':'Local CLI completed its native scene request.','usage':{'total_tokens':15,'cached_input_tokens':2}})
+elif gemini:
     emit({'type': 'result', 'status': 'error', 'error': {'type': 'auth_error', 'message': 'Fixture account rejected'}} if os.environ.get('FABRIC_GEMINI_ERROR') else {'type': 'result', 'status': 'success', 'stats': {'total_tokens': 15, 'input_tokens': 10, 'output_tokens': 5, 'cached': 2}})
 elif claude:emit({'type': 'result', 'session_id': 'fixture-thread', 'result': 'Local CLI completed its native scene request.', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
 else:emit({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 5}})

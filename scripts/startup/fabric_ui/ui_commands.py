@@ -126,6 +126,11 @@ def dispatch(request, root=None):
     options = decode(request.get('options') or {})
     if command.startswith('workspace_'):
         return store.workspace(command, args, options)
+    if command in {'local_agents_list','local_agent_save','local_agent_remove'}:
+        from . import local_profiles
+        if command=='local_agents_list':return local_profiles.listing(root)
+        if command=='local_agent_save':return local_profiles.save(root,args.get('profile'))
+        return local_profiles.remove(root,args.get('id'))
     if command == 'service_status':
         from . import cloud_connection
         return {'ui_only': False, 'native_host': True, 'cloud_sessions': True, 'local_runtime': True, 'cloud_configured': True,

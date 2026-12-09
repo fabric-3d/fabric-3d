@@ -372,9 +372,12 @@ def handle(request):
     """Return immediately. All response delivery happens through pump()."""
     command, args = request['command'], request.get('args') or {}
     if command not in {'agents_list', 'generate_scene', 'stop_scene', 'steer_scene', 'answer_scene_question',
-                       'retry_scene_provider', 'decide_scene_component', 'cancel_hosted_job'}:return False
+                       'retry_scene_provider', 'decide_scene_component', 'cancel_hosted_job','local_agent_test'}:return False
     from . import wk_bridge
     def work():
+        if command == 'local_agent_test':
+            from .local_profiles import probe
+            return probe(args.get('profile'))
         if command == 'agents_list':return registry()
         if command == 'generate_scene':
             return job.run()
@@ -423,12 +426,12 @@ def handle(request):
         if args.get('sceneId') != bpy.context.scene.get('fabric_simple_id'):
             wk_bridge.deliver(request['id'], error='Open this conversation before starting its agent request.');return True
         backend = args.get('agentBackend') or 'fabric_cloud'
-        if backend in {'codex', 'claude', 'gemini'}:
+        if backend in {'codex', 'claude', 'gemini', 'custom_local'}:
             from .local_agents import LocalJob
             job = LocalJob(args, bpy.context.scene, wk_bridge.ui().STORE)
         elif backend == 'fabric_cloud':job = Job(args, bpy.context.scene)
         else:
-            wk_bridge.deliver(request['id'], error='Select Codex, Claude, Gemini or Fabric Cloud for this request.');return True
+            wk_bridge.deliver(request['id'], error='Choose an available local agent or Fabric Cloud for this request.');return True
         JOBS[identity] = job
     def run():
         result, error = None, None
@@ -479,6 +482,7 @@ def thread_states():
         if not identity:continue
         backend={'codex':'Codex','claude':'Claude','gemini':'Gemini','fabric_cloud':'Fabric Cloud'}.get(job.args.get('agentBackend'),'Fabric')
         state=3 if job.stopped.is_set() else 2 if job.visual.get('question') else 1
+        if job.args.get('agentBackend')=='custom_local':backend=getattr(job,'display_name','Local agent')
         detail=backend+(' is stopping' if state==3 else ' is waiting for your reply' if state==2 else ' is working')
         states[identity]={'state':state,'detail':detail}
     return states

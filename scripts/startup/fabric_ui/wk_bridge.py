@@ -226,6 +226,9 @@ def meta(request):
         autosave.close_ready(args.get('error'))
         deliver(request['id'],{})
         return True
+    if command=='local_agent_browse':
+        bpy.ops.fabric.local_agent_program('INVOKE_DEFAULT',request_id=request['id'])
+        return True
     if command=='export_scene':
         from .file_export import begin
         begin(request)
@@ -412,6 +415,8 @@ def pump():
 
 
 def shutdown():
+    from . import local_profiles
+    local_profiles.shutdown()
     global SERVER, STARTED, READY, IMAGE_EXECUTOR
     if IMAGE_EXECUTOR:
         IMAGE_EXECUTOR.shutdown(wait=False, cancel_futures=True)

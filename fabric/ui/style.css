@@ -1010,3 +1010,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
 #fabric-review .chat-feedback-transcript input{margin:0;accent-color:var(--accent)}
 #fabric-review .chat-feedback-never{margin:2px 0 0 18px;color:var(--muted);font-size:9.5px;line-height:1.35}
 #fabric-review .chat-stream-more{font-size:9px;opacity:.8;padding-inline-start:14px}
+
+#fabric-review .local-agent-heading,#fabric-review .local-agent-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#fabric-review .local-agent-heading h3,#fabric-review .local-agent-row .local-agent-name{margin-right:auto}
+#fabric-review .local-agent-row{padding:6px 0}
+#fabric-review .local-agent-program{display:flex;align-items:center;gap:6px;min-width:0}
+#fabric-review .local-agent-program input{flex:1;min-width:0}
+#fabric-review .local-agent-editor details label{margin-top:8px}
