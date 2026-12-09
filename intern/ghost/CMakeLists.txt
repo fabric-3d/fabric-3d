@@ -164,6 +164,8 @@ elseif(APPLE AND NOT WITH_GHOST_X11)
     intern/GHOST_GestureHandlerCocoa.mm
     intern/GHOST_SystemCocoa.mm
     intern/GHOST_FabricSessionCocoa.mm
+    intern/GHOST_FabricUpdaterCocoa.mm
+    intern/GHOST_FabricUpdaterCocoa.hh
     intern/GHOST_WindowCocoa.mm
 
     intern/GHOST_GestureHandlerCocoa.hh
@@ -171,6 +173,13 @@ elseif(APPLE AND NOT WITH_GHOST_X11)
     intern/GHOST_WindowCocoa.hh
     intern/GHOST_WindowViewCocoa.hh
   )
+
+  if(WITH_FABRIC_UPDATER)
+    set_source_files_properties(intern/GHOST_FabricUpdaterCocoa.mm PROPERTIES
+      COMPILE_DEFINITIONS WITH_FABRIC_UPDATER
+      COMPILE_OPTIONS "-F${FABRIC_SPARKLE_ROOT}"
+    )
+  endif()
 
   if(WITH_INPUT_NDOF)
     list(APPEND SRC

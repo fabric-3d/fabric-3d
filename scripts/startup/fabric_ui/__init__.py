@@ -165,7 +165,7 @@ def append_message(role, text):
     if text:
         message = {'id': uuid.uuid4().hex, 'role': role, 'text': str(text), 'time': time.time()}
         MESSAGES.append(message)
-        if settings().coding_agent in {'codex','claude'} and role in {'You','Fabric','user','assistant'}:
+        if settings().coding_agent in {'codex','claude','gemini'} and role in {'You','Fabric','user','assistant'}:
             from . import account_services
             conversation=bpy.context.scene.get('fabric_simple_id')
             args={'conversation_id':conversation,'id':message['id'],'role':'user' if role in {'You','user'} else 'assistant',
@@ -519,7 +519,8 @@ def pump():
 
 def coding_items(self, context):
     return [('codex', 'Codex', 'Use the installed Codex CLI and its existing sign-in'),
-            ('claude', 'Claude Code', 'Use the installed Claude Code CLI and its existing sign-in')]
+            ('claude', 'Claude Code', 'Use the installed Claude Code CLI and its existing sign-in'),
+            ('gemini', 'Gemini', 'Use the installed Gemini CLI and its existing sign-in')]
 
 
 def activity_text_get(_self):
@@ -644,10 +645,12 @@ class FABRIC_MT_coding_agent(Menu):
     bl_label = 'Coding agent'
 
     def draw(self, context):
-        self.layout.operator('fabric.coding_agent', text='Codex', icon='CHECKMARK').value = 'codex'
-        row = self.layout.row()
-        row.enabled = False
-        row.label(text='Claude Code · Not connected')
+        from .cloud_connection import find_cli
+        available = [(name, label) for name, label, _ in coding_items(self, context) if find_cli(name)]
+        for name, label in available:
+            self.layout.operator('fabric.coding_agent', text=label,
+                icon='CHECKMARK' if settings().coding_agent == name else 'NONE').value = name
+        if not available:self.layout.label(text='No local agent CLI installed')
         self.layout.separator()
         self.layout.prop(settings(), 'model')
         self.layout.prop(settings(), 'effort')
@@ -1145,7 +1148,7 @@ class FABRIC_PT_preferences(Panel):
         col.separator()
         col.label(text=status['label'], icon='WORLD')
         col.label(text=status.get('detail', ''))
-        for name in ('codex', 'claude'):
+        for name in ('codex', 'claude', 'gemini'):
             path = cloud_connection.find_cli(name)
             col.label(text=(name.title() + ': ' + (path or 'not installed')))
         col.prop(cfg, 'cloud_url')

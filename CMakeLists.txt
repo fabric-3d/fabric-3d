@@ -180,6 +180,20 @@ set(CMAKE_OPTIMIZE_DEPENDENCIES ON CACHE INTERNAL "")
 # -----------------------------------------------------------------------------
 # Declare Options
 
+# Fabric release builds opt in with the verified Sparkle SDK; other platforms
+# and developer builds retain no updater dependency.
+option(WITH_FABRIC_UPDATER "Build signed automatic macOS updates with Sparkle" OFF)
+if(WITH_FABRIC_UPDATER)
+  if(NOT APPLE)
+    message(FATAL_ERROR "WITH_FABRIC_UPDATER currently supports macOS only")
+  endif()
+  set(FABRIC_SPARKLE_ROOT "" CACHE PATH "Verified Sparkle 2.10.1 distribution")
+  set(FABRIC_UPDATE_FEED_URL "https://cloud.fabric3d.ai/updates/macos/arm64/appcast.xml" CACHE STRING "Public HTTPS signed appcast")
+  set(FABRIC_UPDATE_PUBLIC_KEY "OcUfE8Vmvny2HVuDSUP7EmNKjM0gDFRKy8nHhhiw/0s=" CACHE STRING "Ed25519 public update key")
+  set(FABRIC_BUILD_VERSION "" CACHE STRING "Monotonically increasing numeric release build")
+  include(build_files/cmake/fabric_updater.cmake)
+endif()
+
 # Blender internal features
 option(WITH_BLENDER "Build Blender (disable to build only Cycles stand-alone)." ON)
 mark_as_advanced(WITH_BLENDER)

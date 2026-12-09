@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Local CLI communication and generic MCP tools; no private Fabric harness.
 
-Codex/Claude use their own installed CLI and existing sign-in. Native operations
+Codex/Claude/Gemini use their own installed CLI and existing sign-in. Native operations
 share the same main-thread executor and conversation identity as cloud sessions.
 """
 import base64
@@ -85,7 +85,7 @@ TOOLS = [
 
 
 def registry_fallback(view):
-    if view.get('agents') or not any(cloud_connection.find_cli(name) for name in ('codex', 'claude')):return view
+    if view.get('agents') or not any(cloud_connection.find_cli(name) for name in ('codex', 'claude', 'gemini')):return view
     return {'agents': [{'id': 'all', 'name': 'Fabric', 'description': 'Works on the live scene using the selected local agent.',
                         'role': 'coordinator', 'enabled': True, 'hidden': False, 'coordinator': True, 'builtin': True}],
             'source': 'local', 'cloud_error': view.get('error')}
@@ -161,6 +161,16 @@ def launch_args(backend, executable, folder, config, model=None, effort=None, re
         if model:args += ['--model', model]
         for image in images or []:args += ['--image', str(image)]
         return args + ['--', '-']
+    if backend == 'gemini':
+        # Trust only this Fabric-owned job directory for this process. Keep the
+        # user's HOME, OAuth credentials and administrator settings untouched.
+        args = [executable, '--prompt', 'Complete the Fabric3D request provided on stdin.',
+                '--output-format', 'stream-json', '--approval-mode', 'default',
+                '--allowed-mcp-server-names', 'fabric', '--extensions', '']
+        if resume:args += ['--resume', resume]
+        if model:args += ['--model', model]
+        return args
+    if backend != 'claude':raise ValueError('Unsupported local agent backend.')
     args = [executable, '-p', '--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json',
             '--include-partial-messages', '--tools', '', '--strict-mcp-config', '--mcp-config', str(config),
             '--allowedTools', 'mcp__fabric__*', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
@@ -176,12 +186,13 @@ class LocalJob(cloud_sessions.Job):
     def __init__(self, args, scene, root):
         super().__init__(args, scene)
         self.backend = args.get('agentBackend')
+        if self.backend not in {'codex', 'claude', 'gemini'}:raise ValueError('Unsupported local agent backend.')
         self.executable = cloud_connection.find_cli(self.backend)
         if not self.executable:raise RuntimeError(self.backend.title() + ' CLI is not installed. Install and sign in to use it.')
         identity = hashlib.sha256(str(args.get('sceneId')).encode()).hexdigest()
         self.folder = Path(root) / 'local-agents' / identity / self.backend
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.model = args.get('codexModel' if self.backend == 'codex' else 'claudeModel') or None
+        self.model = args.get({'codex': 'codexModel', 'claude': 'claudeModel', 'gemini': 'geminiModel'}[self.backend]) or None
         self.effort = args.get('conversationEffort') or (args.get('agentEfforts') or {}).get(args.get('agent'))
         self.process = None
         self.notes = []
@@ -195,6 +206,8 @@ class LocalJob(cloud_sessions.Job):
         self.server = None
         self.bridge_token = secrets.token_urlsafe(32)
         self.stream_turn = 0
+        self.next_stream_turn = False
+        self.gemini_complete = False
         from .image_sources import RuntimeImages
         self.runtime_images = RuntimeImages(self.images)
 
@@ -412,6 +425,23 @@ class LocalJob(cloud_sessions.Job):
             if kind in {'error', 'turn.failed'}:
                 error = event.get('error')
                 raise RuntimeError(str(error.get('message') if isinstance(error, dict) else error or event.get('message') or 'Codex turn failed.'))
+        elif self.backend == 'gemini':
+            if kind == 'message' and event.get('role') == 'assistant':
+                if self.next_stream_turn:
+                    self.summary = '';self.stream_turn += 1;self.next_stream_turn = False
+                content = event.get('content', '')
+                if isinstance(content, str):self.stream(self.summary + content if event.get('delta') else content)
+            if kind in {'tool_use', 'tool_result'} and self.summary:self.next_stream_turn = True
+            if kind == 'error' and event.get('severity') == 'error':
+                raise RuntimeError(str(event.get('message') or 'Gemini turn failed.'))
+            if kind == 'result':
+                if event.get('status') != 'success':
+                    error = event.get('error') or {}
+                    raise RuntimeError(str(error.get('message') if isinstance(error, dict) and error.get('message') else 'Gemini turn failed.'))
+                self.gemini_complete = True
+                usage = event.get('stats') or {}
+                self.usage = {'total_tokens': usage.get('total_tokens', usage.get('input_tokens', 0) + usage.get('output_tokens', 0)),
+                              'cached_input_tokens': usage.get('cached', 0)}
         else:
             if kind == 'stream_event':
                 raw = event.get('event') or {}
@@ -437,6 +467,20 @@ class LocalJob(cloud_sessions.Job):
             mcp_config = self.folder / ('mcp-' + secrets.token_hex(8) + '.json')
             atomic_write(mcp_config, json.dumps({'mcpServers': {'fabric': {'command': python_executable(), 'args': [str(Path(__file__).with_name('local_mcp.py')), str(config)]}}}).encode())
             atomic_write(self.folder / 'AGENTS.md', INSTRUCTIONS.encode())
+            if self.backend == 'gemini':
+                # Project settings replace built-in tools with an empty allowlist;
+                # only the private Fabric MCP server receives noninteractive trust.
+                # Never overwrite global Gemini settings or copy account secrets.
+                gemini_config = self.folder / '.gemini' / 'settings.json'
+                gemini_config.parent.mkdir(exist_ok=True, mode=0o700)
+                server = json.loads(mcp_config.read_text())['mcpServers']['fabric']
+                server.update(trust=True, timeout=1800000)
+                atomic_write(gemini_config, json.dumps({
+                    'tools': {'core': []}, 'mcp': {'allowed': ['fabric']},
+                    'mcpServers': {'fabric': server}, 'hooksConfig': {'enabled': False},
+                    'context': {'fileName': 'AGENTS.md', 'includeDirectoryTree': False},
+                    'skills': {'enabled': False}, 'general': {'enableAutoUpdate': False, 'enableAutoUpdateNotification': False}
+                }).encode())
             resume = None
             launch_model = self.model or (codex_default_model(self.executable) if self.backend == 'codex' else None)
             if self.session_file.is_file():
@@ -465,6 +509,10 @@ class LocalJob(cloud_sessions.Job):
             env = dict(os.environ)
             env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
             env.update(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', ENABLE_TOOL_SEARCH='false')
+            if self.backend == 'gemini':
+                # Gemini loads workspace settings before parsing CLI trust flags.
+                # This override exists only in the child, in our private cwd.
+                env['GEMINI_CLI_TRUST_WORKSPACE'] = 'true'
             self.process = subprocess.Popen(command, cwd=self.folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=subprocess.PIPE, text=True, start_new_session=True)
             if self.backend == 'claude':
@@ -503,6 +551,7 @@ class LocalJob(cloud_sessions.Job):
             if self.session:atomic_write(self.session_file, json.dumps({'id': self.session, 'model': self.model, 'runtime_model': launch_model}).encode())
             if self.stopped.is_set():return self.finish(stopped=True)
             if code:raise RuntimeError(self.backend.title() + ' stopped: ' + ''.join(stderr)[-2000:])
+            if self.backend == 'gemini' and not self.gemini_complete:raise RuntimeError('Gemini exited before confirming completion. Check its CLI sign-in.')
             if not self.summary:raise RuntimeError(self.backend.title() + ' exited without a reply. Check its CLI sign-in.')
             if self.backend == 'codex':self.runtime_images.collect(self.session, force=True)
             if self.usage:cloud_sessions.emit(self.channel, {'kind': 'usage', 'agent': self.args.get('agent'), 'usage': self.usage})
@@ -521,5 +570,5 @@ class LocalJob(cloud_sessions.Job):
                 for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
                     if stream and not stream.closed:stream.close()
             if self.server:self.server.shutdown();self.server.server_close()
-            for name in ('config', 'mcp_config'):
+            for name in ('config', 'mcp_config', 'gemini_config'):
                 if name in locals():locals()[name].unlink(missing_ok=True)

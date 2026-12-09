@@ -1814,6 +1814,18 @@ elseif(APPLE)
 
   set(OSX_APP_SOURCEDIR ${CMAKE_SOURCE_DIR}/release/darwin/Blender.app)
 
+  set(FABRIC_BUNDLE_VERSION "${BLENDER_VERSION}.${BLENDER_VERSION_PATCH}")
+  if(WITH_FABRIC_UPDATER)
+    set(FABRIC_BUNDLE_VERSION "${FABRIC_BUILD_VERSION}")
+    target_link_options(blender PRIVATE "-F${FABRIC_SPARKLE_ROOT}" "-framework" "Sparkle")
+    set_property(TARGET blender APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
+    set_property(TARGET blender APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
+    install(DIRECTORY "${FABRIC_SPARKLE_ROOT}/Sparkle.framework"
+      DESTINATION "Fabric3D.app/Contents/Frameworks"
+      PATTERN "Headers" EXCLUDE PATTERN "Modules" EXCLUDE
+    )
+  endif()
+
   # Setup `Info.plist`.
   execute_process(
     COMMAND date "+%Y-%m-%d"

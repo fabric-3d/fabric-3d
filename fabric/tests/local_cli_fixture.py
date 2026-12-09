@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""An executable Codex/Claude protocol fixture that actually calls the MCP child."""
+"""An executable Codex/Claude/Gemini protocol fixture that actually calls the MCP child."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,21 @@ if args[:1] == ['app-server']:
         print(json.dumps({'id': request['id'], 'result': result}), flush=True)
     raise SystemExit(0)
 claude = '--mcp-config' in args
-if claude:
+gemini = '--allowed-mcp-server-names' in args
+settings = None
+if gemini:
+    settings = json.loads((Path.cwd()/'.gemini/settings.json').read_text())
+    assert os.environ.get('GEMINI_CLI_TRUST_WORKSPACE') == 'true'
+    assert settings['tools']['core'] == []
+    assert settings['hooksConfig']['enabled'] is False
+    assert settings['mcp']['allowed'] == ['fabric']
+    assert list(settings['mcpServers']) == ['fabric']
+    config = settings['mcpServers']['fabric']
+    assert config['trust'] is True
+    assert args[args.index('--allowed-mcp-server-names')+1] == 'fabric'
+    assert '--yolo' not in args and '--effort' not in args
+    command = [config['command'], *config['args']]
+elif claude:
     config = json.loads(Path(args[args.index('--mcp-config') + 1]).read_text())['mcpServers']['fabric']
     command = [config['command'], *config['args']]
 else:
@@ -24,7 +38,7 @@ else:
     command = [json.loads(overrides['mcp_servers.fabric.command']), *json.loads(overrides['mcp_servers.fabric.args'])]
 prompt = sys.stdin.read()
 if os.environ.get('FABRIC_FIXTURE_ARGS'):
-    with Path(os.environ['FABRIC_FIXTURE_ARGS']).open('a') as stream:stream.write(json.dumps({'args': args, 'prompt': prompt})+'\n')
+    with Path(os.environ['FABRIC_FIXTURE_ARGS']).open('a') as stream:stream.write(json.dumps({'args': args, 'prompt': prompt, 'settings': settings})+'\n')
 process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 identity = 0
 def rpc(method, params=None):
@@ -36,11 +50,20 @@ def rpc(method, params=None):
     return result['result']
 def emit(value):print(json.dumps(value), flush=True)
 def text(value):
-    if claude:emit({'type': 'assistant', 'session_id': 'fixture-thread', 'message': {'content': [{'type': 'text', 'text': value}]}})
+    if gemini:
+        emit({'type': 'tool_use', 'tool_name': 'mcp_fabric_get_scene_info', 'tool_id': 'fixture-tool', 'parameters': {}})
+        for part in [value[:12], value[12:]]:emit({'type': 'message', 'role': 'assistant', 'content': part, 'delta': True})
+    elif claude:emit({'type': 'assistant', 'session_id': 'fixture-thread', 'message': {'content': [{'type': 'text', 'text': value}]}})
     else:emit({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': value}})
-emit({'type': 'system', 'session_id': 'fixture-thread'} if claude else {'type': 'thread.started', 'thread_id': 'fixture-thread'})
+emit({'type': 'init', 'session_id': 'fixture-thread', 'model': 'fixture-gemini'} if gemini else {'type': 'system', 'session_id': 'fixture-thread'} if claude else {'type': 'thread.started', 'thread_id': 'fixture-thread'})
+if gemini:emit({'type': 'message', 'role': 'user', 'content': prompt})
 rpc('initialize', {'protocolVersion': '2024-11-05'})
 assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
+if os.environ.get('FABRIC_ATTACHMENT_FIXTURE'):
+    picture = rpc('tools/call', {'name': 'view_attachment', 'arguments': {'name': 'reference.png'}})
+    assert not picture.get('isError'), picture
+    assert picture['content'][0]['type'] == 'image'
+    assert picture['content'][0]['mimeType'] == 'image/png'
 info = rpc('tools/call', {'name': 'get_scene_info'})
 assert not info.get('isError'), info
 if os.environ.get('FABRIC_FIXTURE_DELAY'):time.sleep(float(os.environ['FABRIC_FIXTURE_DELAY']))
@@ -74,6 +97,8 @@ if 'READ_ONLY_SMOKE' not in prompt:
     assert not answer.get('isError'), answer
     rpc('tools/call', {'name': 'get_user_notes'})
 text('Local CLI completed its native scene request.')
-if claude:emit({'type': 'result', 'session_id': 'fixture-thread', 'result': 'Local CLI completed its native scene request.', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
+if gemini:
+    emit({'type': 'result', 'status': 'error', 'error': {'type': 'auth_error', 'message': 'Fixture account rejected'}} if os.environ.get('FABRIC_GEMINI_ERROR') else {'type': 'result', 'status': 'success', 'stats': {'total_tokens': 15, 'input_tokens': 10, 'output_tokens': 5, 'cached': 2}})
+elif claude:emit({'type': 'result', 'session_id': 'fixture-thread', 'result': 'Local CLI completed its native scene request.', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
 else:emit({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
 process.stdin.close();process.wait(timeout=3)

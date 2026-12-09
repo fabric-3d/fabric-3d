@@ -131,6 +131,7 @@ def dispatch(request, root=None):
         return {'ui_only': False, 'native_host': True, 'cloud_sessions': True, 'local_runtime': True, 'cloud_configured': True,
                 'codex': bool(cloud_connection.find_cli('codex')),
                 'claude': bool(cloud_connection.find_cli('claude')),
+                'gemini': bool(cloud_connection.find_cli('gemini')),
                 'cloud': cloud_connection.status(), 'server_url': cloud_connection.URL,
                 'managed': False, 'configured': False, 'image_service': False, 'clear_models': False}
     if command == 'connection_status':

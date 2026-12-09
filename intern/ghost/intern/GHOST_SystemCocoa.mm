@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "GHOST_SystemCocoa.hh"
+#include "GHOST_FabricUpdaterCocoa.hh"
 
 #include "GHOST_EventButton.hh"
 #include "GHOST_EventCursor.hh"
@@ -403,6 +404,7 @@ extern "C" int GHOST_HACK_getFirstFile(char buf[FIRSTFILEBUFLG])
   }
 
   [NSEvent setMouseCoalescingEnabled:NO];
+  fabric_updater_start();
 }
 
 - (BOOL)application:(NSApplication *)theApplication openFile:(NSString *)filename
@@ -577,12 +579,13 @@ GHOST_TSuccess GHOST_SystemCocoa::init()
         NSMenu *appMenu;
 
         /* Create the application menu. */
-        appMenu = [[NSMenu alloc] initWithTitle:@"Blender"];
+        appMenu = [[NSMenu alloc] initWithTitle:@"Fabric3D"];
 
         [appMenu addItemWithTitle:@"About Fabric3D"
                            action:@selector(orderFrontStandardAboutPanel:)
                     keyEquivalent:@""];
         [appMenu addItem:[NSMenuItem separatorItem]];
+        fabric_updater_add_menu(appMenu);
 
         menuItem = [appMenu addItemWithTitle:@"Hide Fabric3D"
                                       action:@selector(hide:)

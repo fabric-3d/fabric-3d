@@ -4,14 +4,14 @@
 // restarts. Plain functions, so Node tests can load them.
 //
 // A choice is {backend, model, provider}:
-// - backend: claude, codex, fabric_cloud or custom_api (as generate_scene takes it);
+// - backend: claude, codex, gemini, fabric_cloud or custom_api (as generate_scene takes it);
 // - model: a Claude Code alias or model ID, or a Codex model ID (null: the default);
 // - provider: the id of a saved Custom API provider (null: the default one);
 // - effort: the reasoning effort for every agent in the conversation's
 //   requests (null: Default, each agent's Config effort, then Fabric's).
 (root => {
-  const BACKENDS = ['claude', 'codex', 'fabric_cloud', 'custom_api'];
-  const NAMES = {claude: 'Claude', codex: 'Codex', fabric_cloud: 'Fabric Cloud', custom_api: 'Custom API'};
+  const BACKENDS = ['claude', 'codex', 'gemini', 'fabric_cloud', 'custom_api'];
+  const NAMES = {claude: 'Claude', codex: 'Codex', gemini: 'Gemini', fabric_cloud: 'Fabric Cloud', custom_api: 'Custom API'};
   // Chat lines from this sender are notes for the user, never sent to agents.
   const SWITCH_SENDER = 'Agent';
   // The model Fabric passes to Codex when none is chosen (codex_backend.rs).
@@ -23,6 +23,7 @@
   const EFFORTS = {
     claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     codex: ['low', 'medium', 'high', 'xhigh'],
+    gemini: [], // Gemini CLI uses its configured thinking settings; no effort flag.
     fabric_cloud: ['low', 'medium', 'high', 'xhigh'],
     custom_api: ['low', 'medium', 'high']
   };
@@ -44,7 +45,7 @@
     if (!choice || typeof choice !== 'object' || !BACKENDS.includes(choice.backend)) return null;
     return {
       backend: choice.backend,
-      model: choice.backend === 'claude' || choice.backend === 'codex' ? text(choice.model) : null,
+      model: ['claude', 'codex', 'gemini'].includes(choice.backend) ? text(choice.model) : null,
       provider: choice.backend === 'custom_api' ? text(choice.provider) : null,
       effort: effortFor(choice.backend, choice.effort)
     };
@@ -87,7 +88,7 @@
 
   function modelName(choice, context = {}) {
     if (!choice.model) return '';
-    const listed = (choice.backend === 'claude' ? context.claudeModels : context.codexModels ?? [])
+    const listed = (context[choice.backend + 'Models'] ?? [])
       ?.find(option => option.value === choice.model);
     return (listed?.label ?? choice.model).replace(/\s*\(latest\)$/i, '');
   }
@@ -115,12 +116,13 @@
   function availability(context = {}) {
     const status = context.status;
     if(status?.cloud_sessions&&!status?.local_runtime)return {
-      claude:'local agent runtime is not connected',codex:'local agent runtime is not connected',
+      claude:'local agent runtime is not connected',codex:'local agent runtime is not connected',gemini:'local agent runtime is not connected',
       fabric_cloud:null,custom_api:'use the cloud provider configuration'
     };
     return {
       claude: !status || status.claude ? null : 'Claude Code not installed',
       codex: !status || status.codex ? null : 'Codex CLI not installed',
+      gemini: status?.local_runtime && status?.gemini === true ? null : 'Gemini CLI not installed or runtime unavailable',
       fabric_cloud: status?.cloud_sessions&&status?.cloud?.agents!==true ? 'cloud agent API unavailable'
         :status?.cloud_configured||context.token ? null : 'no Fabric Cloud token in Config',
       custom_api: context.providers?.length ? null : 'not set up in Config'
@@ -163,6 +165,8 @@
     else models('claude', context.claudeModels ?? [{value: '', label: 'Claude Code default'}]);
     if (reasons.codex) unavailable('codex');
     else models('codex', context.codexModels ?? [{value: '', label: 'Default model (' + CODEX_DEFAULT + ')'}]);
+    if (reasons.gemini) unavailable('gemini');
+    else models('gemini', context.geminiModels ?? [{value: '', label: 'CLI configured model'}]);
     if (reasons.fabric_cloud) unavailable('fabric_cloud');
     else add({backend: 'fabric_cloud'}, NAMES.fabric_cloud);
     if (reasons.custom_api) unavailable('custom_api');
@@ -220,6 +224,7 @@
       agentBackend: choice?.backend ?? null,
       codexModel: choice?.backend === 'codex' ? choice.model : null,
       claudeModel: choice?.backend === 'claude' ? choice.model : null,
+      geminiModel: choice?.backend === 'gemini' ? choice.model : null,
       customProvider: choice?.backend === 'custom_api' ? choice.provider : null,
       conversationEffort: choice?.effort ?? null
     };

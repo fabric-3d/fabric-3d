@@ -1,4 +1,4 @@
-"""Real CLI process/stdio MCP round trips with protocol fixtures for both agents."""
+"""Real CLI process/stdio MCP round trips with protocol fixtures for local agents."""
 from pathlib import Path
 import importlib
 import json
@@ -24,7 +24,7 @@ class LocalAgents(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory();self.root = Path(self.temp.name)
         self.fixture = self.root / 'agent';self.fixture.write_bytes(FIXTURE.read_bytes());self.fixture.chmod(0o755)
     def tearDown(self):self.temp.cleanup()
-    def run_job(self, backend, stop=False):
+    def run_job(self, backend, stop=False, **extra):
         ready=patch.object(sessions,'native_ready',return_value=True)
         ready.start();self.addCleanup(ready.stop)
         events, calls, result = [], [], {}
@@ -35,6 +35,7 @@ class LocalAgents(unittest.TestCase):
             return {'objects': [], 'output': 'fixture'}, False
         native.execute_local = execute;native.snapshot = lambda scene: {'meshes': []}
         args = {'jobId': 'job', 'sceneId': 'same-scene', 'agentBackend': backend, 'agent': 'all', 'prompt': 'Make a cube', 'progress': {'__fabric_channel__': 'events'}}
+        args.update(extra)
         with patch.object(cloud, 'find_cli', return_value=str(self.fixture)), patch.dict(sys.modules, {'fabric_ui.native_tools': native}), patch.object(pkg, 'native_tools', native, create=True), patch.object(sessions, 'emit', side_effect=lambda channel, event: events.append(event)):
             job = local.LocalJob(args, None, self.root)
             def work():
@@ -76,8 +77,67 @@ class LocalAgents(unittest.TestCase):
             self.run_job('claude');self.run_job('claude')
         records = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertIn('--resume', records[1]['args'])
-    def test_stop_terminates_local_codex_and_claude(self):
-        for backend in ['codex', 'claude']:
+    def test_gemini_stdio_tools_images_question_reply_and_resume(self):
+        from cloud_fake_server import IMAGE
+        import base64
+        log = self.root / 'args.jsonl'
+        with patch.dict(os.environ, {'FABRIC_FIXTURE_ARGS': str(log), 'FABRIC_ATTACHMENT_FIXTURE': '1'}):
+            for _ in range(2):
+                job = self.run_job('gemini', geminiModel='gemini-test-model',
+                    attachments=[{'name': 'reference.png', 'data': base64.b64encode(IMAGE).decode()}])
+                self.assertEqual(job.usage, {'total_tokens': 15, 'cached_input_tokens': 2})
+                self.assertFalse((job.folder/'.gemini/settings.json').exists())
+                self.assertFalse(list(job.folder.glob('bridge-*.json')))
+        records = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertNotIn('--resume', records[0]['args'])
+        self.assertIn('--resume', records[1]['args'])
+        self.assertIn('fixture-thread', records[1]['args'])
+        self.assertEqual(records[1]['args'][records[1]['args'].index('--model')+1], 'gemini-test-model')
+        self.assertIn('reference.png', records[0]['prompt'])
+        self.assertEqual(records[0]['settings']['tools']['core'], [])
+
+    def test_gemini_failed_result_is_not_a_successful_chat(self):
+        with patch.dict(os.environ, {'FABRIC_GEMINI_ERROR': '1'}):
+            with self.assertRaisesRegex(RuntimeError, 'Fixture account rejected'):self.run_job('gemini')
+        self.assertFalse(list(self.root.glob('local-agents/*/gemini/.gemini/settings.json')))
+        self.assertFalse(list(self.root.glob('local-agents/*/gemini/bridge-*.json')))
+
+    def test_gemini_streams_turns_and_ignores_user_messages(self):
+        with patch.object(cloud, 'find_cli', return_value=str(self.fixture)), patch.object(sessions, 'emit') as emit:
+            job = local.LocalJob({'jobId': 'parser', 'agentBackend': 'gemini', 'sceneId': 'parser'}, None, self.root)
+            job.parse({'type': 'init', 'session_id': 'gemini-session'})
+            job.parse({'type': 'message', 'role': 'user', 'content': 'Do not echo me'})
+            self.assertEqual(job.summary, '')
+            for text in ['One ', 'reply']:
+                job.parse({'type': 'message', 'role': 'assistant', 'content': text, 'delta': True})
+            self.assertEqual(job.summary, 'One reply')
+            job.parse({'type': 'tool_use'})
+            job.parse({'type': 'tool_result'})
+            job.parse({'type': 'message', 'role': 'assistant', 'content': 'Final reply', 'delta': True})
+            self.assertEqual(job.summary, 'Final reply');self.assertEqual(job.stream_turn, 1)
+            job.parse({'type': 'error', 'severity': 'warning', 'message': 'Retrying'})
+            self.assertFalse(job.gemini_complete)
+            with self.assertRaisesRegex(RuntimeError, 'Account rejected'):
+                job.parse({'type': 'error', 'severity': 'error', 'message': 'Account rejected'})
+            self.assertEqual(job.session, 'gemini-session')
+
+    def test_gemini_default_model_and_no_unsupported_effort_flag(self):
+        args = local.launch_args('gemini', '/bin/gemini', self.root, self.root/'bridge.json', effort='high')
+        self.assertNotIn('--model', args);self.assertNotIn('--effort', args)
+        self.assertNotIn('--yolo', args)
+        self.assertEqual(args[args.index('--approval-mode')+1], 'default')
+        with self.assertRaisesRegex(ValueError, 'Unsupported'):
+            local.launch_args('unknown', '/bin/unknown', self.root, self.root/'bridge.json')
+
+    def test_only_gemini_installed_still_has_local_registry_and_service_status(self):
+        from fabric_ui.ui_commands import dispatch
+        with patch.object(cloud, 'find_cli', side_effect=lambda name: str(self.fixture) if name=='gemini' else None), patch.object(cloud, 'status', return_value={}):
+            self.assertEqual(local.registry_fallback({'agents': [], 'error': 'Cloud unavailable'})['source'], 'local')
+            status = dispatch({'command': 'service_status'}, self.root)
+        self.assertTrue(status['gemini']);self.assertFalse(status['claude']);self.assertFalse(status['codex'])
+
+    def test_stop_terminates_all_local_agents(self):
+        for backend in ['codex', 'claude', 'gemini']:
             with self.subTest(backend=backend):
                 job = self.run_job(backend, stop=True)
                 self.assertIsNotNone(job.process.poll())

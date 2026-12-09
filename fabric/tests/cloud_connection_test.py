@@ -54,12 +54,13 @@ class CloudConnectionTests(unittest.TestCase):
 
     def test_finder_launch_detects_cli_outside_path(self):
         with tempfile.TemporaryDirectory() as directory:
-            executable = Path(directory) / '.local/bin/codex'
-            executable.parent.mkdir(parents=True)
-            executable.write_text('#!/bin/sh\n')
-            executable.chmod(0o755)
-            with patch.object(cloud.shutil, 'which', return_value=None), patch.object(cloud.Path, 'home', return_value=Path(directory)):
-                self.assertEqual(cloud.find_cli('codex'), str(executable))
+            for backend in ['codex', 'claude', 'gemini']:
+                executable = Path(directory) / '.local/bin' / backend
+                executable.parent.mkdir(parents=True, exist_ok=True)
+                executable.write_text('#!/bin/sh\n')
+                executable.chmod(0o755)
+                with self.subTest(backend=backend), patch.object(cloud.shutil, 'which', return_value=None), patch.object(cloud.Path, 'home', return_value=Path(directory)):
+                    self.assertEqual(cloud.find_cli(backend), str(executable))
 
 
 if __name__ == '__main__':

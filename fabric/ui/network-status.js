@@ -84,7 +84,7 @@
     if (state?.online === false) return 'The request failed because you are offline. Check your internet connection, then try again.';
     if (/fabric (?:server|cloud)/i.test(text) || (state?.server && state.server.reachable === false))
       return 'The request failed because the Fabric server is unreachable. Check your connection, then try again.';
-    if (/provider|custom api|openrouter|anthropic|openai|claude|codex/i.test(text))
+    if (/provider|custom api|openrouter|anthropic|openai|claude|codex|gemini/i.test(text))
       return 'The request failed because the model provider is unreachable. Check your connection, then try again.';
     return 'The request failed because the network or server is unreachable. Check your connection, then try again.';
   }

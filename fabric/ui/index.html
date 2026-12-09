@@ -425,6 +425,7 @@
             <select data-agent-backend aria-label="Default agent for new conversations">
               <option value="codex">Codex (your subscription)</option>
               <option value="claude">Claude (your subscription)</option>
+              <option value="gemini">Gemini (your CLI account)</option>
               <option value="fabric_cloud">Fabric Cloud</option>
               <option value="custom_api">Custom API (OpenAI-compatible)</option>
             </select>
@@ -433,6 +434,10 @@
           <div class="config-fields" data-agent-fields="codex" hidden>
             <label>Codex model<input data-codex-model placeholder="gpt-6-sol" maxlength="150" spellcheck="false"></label>
             <p class="hint" data-codex-status role="status"></p>
+          </div>
+          <div class="config-fields" data-agent-fields="gemini" hidden>
+            <label>Gemini model<input data-gemini-model placeholder="CLI configured model" maxlength="150" spellcheck="false"></label>
+            <p class="hint" data-gemini-status role="status"></p>
           </div>
           <div class="config-fields" data-agent-fields="claude" hidden>
             <label>Claude model

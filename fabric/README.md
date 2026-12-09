@@ -29,6 +29,11 @@ The macOS chat shell uses WKWebView inside the application window. Legacy native
 chat and activity controls have been removed; Windows/Linux must host the same
 Fabric interface. Those ports are not release-ready yet.
 
+macOS release builds include signed automatic updates through Sparkle. Updates
+download in the background and install on quit after Fabric saves the workspace.
+The application menu provides manual checks and an automatic-update toggle.
+See [UPDATES.md](UPDATES.md) for release signing, hosting and validation.
+
 Scene history, autosave checkpoints, image references and native undo snapshots
 stay local. File exports use the native exporters without a cloud request.
 
@@ -40,7 +45,7 @@ are converted locally as they open. Preview geometry is sampled and compacted
 without reducing the native mesh. Failed requests report an unverified scene
 state unless a scene update was confirmed.
 
-Chat can use the installed Codex or Claude Code CLI with its existing sign-in,
+Chat can use the installed Codex, Claude Code or Gemini CLI with its existing sign-in,
 or Fabric Cloud through its HTTP desktop-session API. Local agents connect to
 standard native tools through the bundled stdio MCP bridge. Each backend
 keeps a separate CLI session per conversation and model. Provider credentials,
@@ -48,6 +53,11 @@ private Fabric skills and modeling algorithms are not packaged in this GUI.
 Cloud uses individual guest/account credentials from the OS credential store.
 Account provides usage, billing and privacy controls; the matching server contract
 is documented in `CLOUD_PROTOCOL.md`.
+Gemini uses its existing CLI account and configured model, with an optional model ID
+in Config or the conversation picker. Install Gemini CLI 0.73 or later and run
+`gemini` once in Terminal to sign in. Its Fabric session exposes only Fabric MCP
+tools; personal Gemini settings and credentials are preserved. No server change
+is required for this local backend.
 The prompt picker lists only available backends. Codex-generated images are
 collected from their own runtime session and kept with the chat; existing outputs
 can be recovered without regeneration. Remote reference images are fetched in the

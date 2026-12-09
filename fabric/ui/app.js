@@ -748,7 +748,7 @@
     target.messages.push([sender,message,Date.now(),image,skills,target.job?.efforts]);
     const turn=target.messages.at(-1);
     const backend=FabricAgentChoice.effective(target,defaultAgentChoice())?.backend;
-    if(['codex','claude'].includes(backend)&&(sender==='You'||sender==='Fabric'||String(sender).startsWith('@')))
+    if(['codex','claude','gemini'].includes(backend)&&(sender==='You'||sender==='Fabric'||String(sender).startsWith('@')))
       window.FabricAccount?.message(target.sceneId,sender==='You'?'user':'assistant',String(message??''),turn[2],target.messages.length);
     // A vague first message ("can you make her?") is titled once @all's
     // first reply says what is being made.
@@ -1098,7 +1098,7 @@
         select.selectedIndex=index;
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
-    }));
+    })).filter((_,index)=>!select.options[index].hidden);
     showMenu(origin,actions,{anchor:true,label:select.getAttribute('aria-label')});
   }
 
@@ -2510,6 +2510,10 @@
   const codexModel=find('[data-codex-model]');
   codexModel.value=localStorage.getItem('fabric-codex-model')??'';
   codexModel.onchange=()=>localStorage.setItem('fabric-codex-model',codexModel.value.trim());
+  // Blank keeps Gemini CLI's configured model.
+  const geminiModel=find('[data-gemini-model]');
+  geminiModel.value=localStorage.getItem('fabric-gemini-model')??'';
+  geminiModel.onchange=()=>localStorage.setItem('fabric-gemini-model',geminiModel.value.trim());
   // A Claude Code model alias from the list, or a full model ID under Custom.
   // Blank uses the model set in Claude Code.
   const claudeModel=find('[data-claude-model]');
@@ -2524,7 +2528,7 @@
   const syncAgentFields=()=>{
     for(const fields of all('[data-agent-fields]'))fields.hidden=fields.dataset.agentFields!==agentBackend.value;
     find('[data-claude-model-custom]').hidden=claudeModel.value!=='custom';
-    find('[data-turn-limit-fields]').hidden=!['claude','codex'].includes(agentBackend.value);
+    find('[data-turn-limit-fields]').hidden=!['claude','codex','gemini'].includes(agentBackend.value);
   };
   claudeModel.addEventListener('change',()=>{
     saveClaudeModel();
@@ -2596,7 +2600,8 @@
     if(savedAgentBackend==='fabric_cloud'||savedAgentBackend==='custom_api')return savedAgentBackend;
     if(savedAgentBackend==='claude'&&status.claude)return 'claude';
     if(savedAgentBackend==='codex'&&status.codex)return 'codex';
-    return status.codex?'codex':status.claude?'claude':status.cloud_configured||serverToken.value.trim()?'fabric_cloud':'custom_api';
+    if(savedAgentBackend==='gemini'&&status.gemini)return 'gemini';
+    return status.codex?'codex':status.claude?'claude':status.gemini?'gemini':status.cloud_configured||serverToken.value.trim()?'fabric_cloud':'custom_api';
   }
   const backendReady=service.then(status=>{
     if(status.startup_server_token){
@@ -2606,7 +2611,10 @@
       localStorage.setItem('fabric-agent-backend','fabric_cloud');
     }
     agentBackend.value=activeBackend(status);
-    if(status.local_runtime)for(const option of agentBackend.options)option.disabled=option.value==='custom_api';
+    if(status.local_runtime)for(const option of agentBackend.options){
+      const missing=['codex','claude','gemini'].includes(option.value)&&!status[option.value];
+      option.hidden=missing;option.disabled=missing||option.value==='custom_api';
+    }
     else if(status.cloud_sessions)for(const option of agentBackend.options)option.disabled=option.value!=='fabric_cloud';
     chosenBackend=agentBackend.value;
     refreshDropdown(agentBackend);
@@ -2629,6 +2637,9 @@
       find('[data-codex-status]').textContent=status.codex?'Uses your installed Codex CLI and existing sign-in. Native tools edit the open Blender scene.':'Codex CLI not found. Install it and sign in to use it.';
       find('[data-claude-status]').textContent=status.claude?'Uses your installed Claude Code CLI and existing sign-in. Native tools edit the open Blender scene.':'Claude Code CLI not found. Install it and sign in to use it.';
     }else if(status.cloud_sessions)find('[data-claude-status]').textContent='Local agent runtimes are not connected. This build uses Fabric Cloud.';
+    find('[data-gemini-status]').textContent=status.local_runtime
+      ?status.gemini?'Uses your installed Gemini CLI and existing sign-in. Native tools edit the open scene.':'Gemini CLI not found. Install it and run gemini to sign in.'
+      :'Local agent runtimes are not connected in this build.';
     serviceStatus=status;
     renderAgentChoice();
   }).catch(error=>{find('[data-codex-status]').textContent=String(error)});
@@ -2650,6 +2661,7 @@
     });
   };
   codexModel.addEventListener('change',()=>renderAgentChoice());
+  geminiModel.addEventListener('change',()=>renderAgentChoice());
   claudeModel.addEventListener('change',()=>renderAgentChoice());
   claudeModelId.addEventListener('change',()=>renderAgentChoice());
   let serviceStatus=null;
@@ -2820,7 +2832,7 @@
   function defaultAgentChoice(){
     const backend=agentBackend.value;
     return FabricAgentChoice.normalize({backend,
-      model:backend==='codex'?codexModel.value.trim():backend==='claude'?chosenClaudeModel():null,
+      model:backend==='codex'?codexModel.value.trim():backend==='claude'?chosenClaudeModel():backend==='gemini'?geminiModel.value.trim():null,
       provider:backend==='custom_api'?defaultCustomProvider:null});
   }
   function agentContext(){
@@ -2830,7 +2842,10 @@
     const codexModels=[{value:'',label:serviceStatus?.local_runtime?'CLI configured model':'Default model ('+FabricAgentChoice.CODEX_DEFAULT+')'}];
     const configuredCodex=codexModel.value.trim();
     if(configuredCodex&&configuredCodex!==FabricAgentChoice.CODEX_DEFAULT)codexModels.push({value:configuredCodex,label:configuredCodex});
-    return {status:serviceStatus,token:serverToken.value.trim()||(serviceStatus?.cloud_configured?'configured':''),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
+    const geminiModels=[{value:'',label:'CLI configured model'}];
+    const configuredGemini=geminiModel.value.trim();
+    if(configuredGemini)geminiModels.push({value:configuredGemini,label:configuredGemini});
+    return {geminiModels,status:serviceStatus,token:serverToken.value.trim()||(serviceStatus?.cloud_configured?'configured':''),providers:customProviders,defaultProvider:defaultCustomProvider,claudeModels,codexModels};
   }
   function renderAgentChoice(){
     if(!agentChoiceReady)return;
@@ -2872,6 +2887,7 @@
     find('[data-conversation-model-label]').textContent=FabricAgentChoice.NAMES[backend]+' model ID';
     find('[data-conversation-model-hint]').textContent=backend==='claude'
       ?'An alias such as opus or sonnet, or a full model ID such as claude-opus-5-5. Claude Code says so if your sign-in can’t use it.'
+      :backend==='gemini'?'A model ID supported by your Gemini CLI account. The CLI reports unavailable models.'
       :'A Codex model ID such as '+FabricAgentChoice.CODEX_DEFAULT+'. Codex says so if your sign-in can’t use it.';
     modelForm.elements.model.value=current?.backend===backend?current.model??'':'';
     modelDialog.showModal();

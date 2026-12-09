@@ -423,12 +423,12 @@ def handle(request):
         if args.get('sceneId') != bpy.context.scene.get('fabric_simple_id'):
             wk_bridge.deliver(request['id'], error='Open this conversation before starting its agent request.');return True
         backend = args.get('agentBackend') or 'fabric_cloud'
-        if backend in {'codex', 'claude'}:
+        if backend in {'codex', 'claude', 'gemini'}:
             from .local_agents import LocalJob
             job = LocalJob(args, bpy.context.scene, wk_bridge.ui().STORE)
         elif backend == 'fabric_cloud':job = Job(args, bpy.context.scene)
         else:
-            wk_bridge.deliver(request['id'], error='Select Codex, Claude or Fabric Cloud for this request.');return True
+            wk_bridge.deliver(request['id'], error='Select Codex, Claude, Gemini or Fabric Cloud for this request.');return True
         JOBS[identity] = job
     def run():
         result, error = None, None
@@ -477,7 +477,7 @@ def thread_states():
     for job in JOBS.values():
         identity=job.args.get('sceneId')
         if not identity:continue
-        backend={'codex':'Codex','claude':'Claude','fabric_cloud':'Fabric Cloud'}.get(job.args.get('agentBackend'),'Fabric')
+        backend={'codex':'Codex','claude':'Claude','gemini':'Gemini','fabric_cloud':'Fabric Cloud'}.get(job.args.get('agentBackend'),'Fabric')
         state=3 if job.stopped.is_set() else 2 if job.visual.get('question') else 1
         detail=backend+(' is stopping' if state==3 else ' is waiting for your reply' if state==2 else ' is working')
         states[identity]={'state':state,'detail':detail}
