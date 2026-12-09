@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Standalone stdio MCP adapter for Codex/Claude (Python 3.9+, no Blender import)."""
+"""Stdio MCP server for local agents; runs with Fabric3D's bundled Python."""
 import json
 from pathlib import Path
 import sys

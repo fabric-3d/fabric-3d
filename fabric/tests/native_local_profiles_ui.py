@@ -2,16 +2,23 @@
 import ctypes,json,os,shutil,sys,time,traceback
 from pathlib import Path
 import bpy,fabric_ui
-from fabric_ui import cloud_auth,cloud_connection,cloud_sessions,local_profiles,local_agent_preferences as preferences,wk_bridge
+from fabric_ui import cloud_auth,cloud_connection,cloud_sessions,local_profiles,local_agent_setup,local_agents,local_agent_preferences as preferences,wk_bridge
 sys.path.insert(0,str(Path(__file__).parent))
 from account_fixture import Accounts
 assert os.environ.get('BLENDER_USER_CONFIG'),'Use an isolated profile.'
 server=Accounts();auth=cloud_auth.Session(server.url,server.store);cloud_auth._SESSIONS[server.url]=auth
 cloud_connection.configure(server.url);cloud_connection.find_cli=lambda _:None;auth.token();auth.welcomed()
 fabric_ui.STORE.mkdir(parents=True,exist_ok=True);(fabric_ui.STORE/'preferences.json').write_text(json.dumps({'cloud_url':server.url}))
-fixture=fabric_ui.STORE/'fixture-agent';fixture.write_bytes(Path(__file__).with_name('local_cli_fixture.py').read_bytes());fixture.chmod(0o755)
-assert 'FINISHED' in bpy.ops.fabric.local_agent_edit(agent_name='Custom test',executable=str(fixture),protocol='fabric',arguments='[]')
-profile=local_profiles.profiles(fabric_ui.STORE)[0];identity=profile['id']
+fixture=fabric_ui.STORE/'fixture-agent';fixture.write_bytes(Path(__file__).with_name('local_acp_fixture.py').read_bytes());fixture.chmod(0o755)
+os.environ['FABRIC_FIXTURE_ARGS']=str(fabric_ui.STORE/'acp-traffic.jsonl')
+cfg=bpy.context.window_manager.fabric;cfg.local_agent_setup_name='Custom test';cfg.local_agent_setup_protocol='antigravity'
+assert 'FINISHED' in bpy.ops.fabric.local_agent_setup(action='begin')
+assert 'FINISHED' in bpy.ops.fabric.local_agent_setup(action='copy')
+invitation=preferences.INVITATION;identity=invitation['id']
+assert str(Path(invitation['folder'])/'instructions.md') in bpy.context.window_manager.clipboard
+assert not local_profiles.profiles(fabric_ui.STORE)
+profile={'name':'Custom test','protocol':'antigravity','executable':str(fixture),'args':[],'model':'','enabled':True}
+(Path(invitation['folder'])/'response.json').write_text(json.dumps({'setup':identity,'token':invitation['token'],'profile':profile}))
 page=fabric_ui.STORE/'test-ui';shutil.copytree(wk_bridge.ui_root(),page,dirs_exist_ok=True)
 (page/'local-agent-probe.js').write_text("window.__profileErrors=[];window.addEventListener('error',e=>window.__profileErrors.push(e.message));window.addEventListener('unhandledrejection',e=>window.__profileErrors.push(String(e.reason)));")
 p=page/'index.html';p.write_text(p.read_text().replace('<script src="splash.js">','<script src="local-agent-probe.js"></script><script src="splash.js">',1))
@@ -29,6 +36,15 @@ def webview():
  raise RuntimeError('Native WebView not found')
 def evaluate(code):
  string=send(klass('NSString'),'stringWithUTF8String:',ctypes.cast(ctypes.c_char_p(code.encode()),ctypes.c_void_p));send(webview(),'evaluateJavaScript:completionHandler:',string,None,returns=None)
+def screenshot(name):
+ if not os.environ.get('FABRIC_UI_SCREENSHOT'):return
+ import subprocess
+ windows=send(send(klass('NSApplication'),'sharedApplication'),'windows')
+ for j in range(send(windows,'count',returns=ctypes.c_ulong)):
+  window=send(windows,'objectAtIndex:',j);title=send(send(window,'title'),'UTF8String',returns=ctypes.c_char_p)
+  if title and any(word in title.decode() for word in ['Preferences','Settings']):
+   number=send(window,'windowNumber',returns=ctypes.c_long)
+   subprocess.run(['/usr/sbin/screencapture','-x','-l',str(number),os.environ['FABRIC_UI_SCREENSHOT']+'-'+name+'.png'],timeout=10,check=False);return
 started=time.monotonic();phase=0;checks=[];last={}
 result=Path(os.environ['FABRIC_UI_RESULT'])
 def stats():
@@ -52,23 +68,31 @@ def tick():
   if not last.get('ready'):return .2
   assert not last.get('errors'),last
   if phase==0:
-   checks.append('Native Add operator saves a private available profile')
-   bpy.ops.fabric.local_agent_action(identity=identity,action='use');phase=1
+   checks.append('Plus creates a setup prompt without registering or executing an agent')
+   from fabric_ui.ui_commands import dispatch
+   dispatch({'command':'open_preferences','args':{'section':'LOCAL_AGENTS'}},fabric_ui.STORE);phase=1;return .6
   elif phase==1:
-   if last.get('agent')!='Custom test':return .2
-   checks.append('Native Use selects the profile in the real prompt picker')
-   bpy.context.preferences.active_section='SYSTEM';bpy.ops.screen.userpref_show('INVOKE_DEFAULT');phase=2;return .5
+   if not preferences.PREVIEW:return .2
+   screenshot('setup')
+   checks.append('Dedicated Local Agents tab draws the list, plus button and setup preview')
+   assert not local_profiles.profiles(fabric_ui.STORE)
+   bpy.ops.fabric.local_agent_setup(action='connect');phase=2
   elif phase==2:
+   if preferences.BUSY:return .2
+   assert preferences.MESSAGE=='Agent connected.',preferences.MESSAGE
+   assert local_profiles.get(fabric_ui.STORE,identity)['protocol']=='antigravity'
+   screenshot('list')
+   checks.append('Connect verifies ACP and registers only the reviewed agent')
    windows=[w for w in bpy.context.window_manager.windows if any(a.type=='PREFERENCES' for a in w.screen.areas)]
    assert windows,'Preferences window missing'
    for window in windows:
     with bpy.context.temp_override(window=window):bpy.ops.wm.window_close()
-   checks.append('System preferences and local-agent controls draw without errors')
-   bpy.ops.fabric.local_agent_test(payload=json.dumps(profile));phase=3
+   checks.append('MCP Python is bundled: '+local_agents.python_executable())
+   assert '/python/bin/' in local_agents.python_executable()
+   phase=3
   elif phase==3:
-   if preferences.BUSY:return .2
-   assert preferences.MESSAGE=='Adapter connected.',preferences.MESSAGE
-   checks.append('Native Test performs a non-generating adapter handshake in the background')
+   if last.get('agent')!='Custom test':return .2
+   checks.append('Connection selects the agent in the real prompt picker')
    evaluate("(()=>{const f=document.querySelector('.composer'),t=f.querySelector('textarea');t.value='Make a cube';t.dispatchEvent(new Event('input',{bubbles:true}));f.requestSubmit()})()")
    phase=4
   elif phase==4:
@@ -76,8 +100,11 @@ def tick():
     for question in list(job.pending_questions):job.message({'type':'answer','id':question,'result':{'answer':'Keep cube'}})
    if cloud_sessions.JOBS or 'Local CLI completed its native scene request.' not in last.get('text',''):return .2
    obj=bpy.context.scene.objects.get('Local Fixture Cube');assert obj and tuple(obj.location)==(4.,3.,2.),last
-   checks.append('Prompt runs the custom adapter through actual MCP/native tools and displays its reply')
-   bpy.ops.fabric.local_agent_edit(identity=identity,agent_name='Renamed agent',executable=str(fixture),protocol='fabric',arguments='[]');phase=5
+   records=[json.loads(line) for line in (fabric_ui.STORE/'acp-traffic.jsonl').read_text().splitlines()]
+   launch=next(r['request']['params']['mcpServers'][0] for r in records if r['request']['method']=='session/new')
+   assert launch['command']==local_agents.python_executable() and launch['args'][:2]==['-I','-u']
+   checks.append('Antigravity ACP edits the scene using bundled isolated Python MCP and displays its reply')
+   bpy.ops.fabric.local_agent_edit(identity=identity,agent_name='Renamed agent',executable=str(fixture),protocol='antigravity',arguments='[]');phase=5
   elif phase==5:
    if last.get('agent')!='Renamed agent':return .2
    checks.append('Renaming keeps the selected profile identity and history')

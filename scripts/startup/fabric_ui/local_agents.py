@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Local CLI communication and generic MCP tools; no private Fabric harness.
 
-Codex/Claude/Gemini use their own installed CLI and existing sign-in. Native operations
+Codex/Claude/Gemini/Antigravity use their installed CLI and existing sign-in. Native operations
 share the same main-thread executor and conversation identity as cloud sessions.
 """
 import base64
@@ -96,10 +96,8 @@ def registry_fallback(view):
 
 
 def python_executable():
-    # sys.executable inside the addon is Blender, not a Python CLI.
-    executable = shutil.which('python3') or ('/usr/bin/python3' if Path('/usr/bin/python3').is_file() else None)
-    if not executable:raise RuntimeError('Python 3 is needed to connect the local agent to Fabric native tools.')
-    return executable
+    from .local_runtime import python_executable as bundled
+    return bundled()
 
 
 def signal_process(process, sig=signal.SIGTERM):
@@ -157,7 +155,7 @@ def launch_args(backend, executable, folder, config, model=None, effort=None, re
         args = [executable, '-a', 'never', '-s', 'workspace-write', 'exec']
         if resume:args += ['resume', resume]
         args += ['--json', '--skip-git-repo-check']
-        overrides = {'mcp_servers.fabric.command': python, 'mcp_servers.fabric.args': [str(bridge), str(config)],
+        overrides = {'mcp_servers.fabric.command': python, 'mcp_servers.fabric.args': ['-I','-u',str(bridge), str(config)],
                      'mcp_servers.fabric.default_tools_approval_mode': 'approve',
                      'mcp_servers.fabric.tool_timeout_sec': 1800, 'mcp_servers.fabric.startup_timeout_sec': 30}
         if effort:overrides['model_reasoning_effort'] = effort
@@ -508,7 +506,8 @@ class LocalJob(cloud_sessions.Job):
             config = self.folder / ('bridge-' + secrets.token_hex(8) + '.json')
             atomic_write(config, json.dumps({'url': endpoint, 'token': self.bridge_token}).encode())
             mcp_config = self.folder / ('mcp-' + secrets.token_hex(8) + '.json')
-            atomic_write(mcp_config, json.dumps({'mcpServers': {'fabric': {'command': python_executable(), 'args': [str(Path(__file__).with_name('local_mcp.py')), str(config)]}}}).encode())
+            from .local_runtime import mcp_command
+            atomic_write(mcp_config, json.dumps({'mcpServers': {'fabric': mcp_command(config)}}).encode())
             atomic_write(self.folder / 'AGENTS.md', INSTRUCTIONS.encode())
             if self.backend == 'gemini':
                 # Project settings replace built-in tools with an empty allowlist;
@@ -545,7 +544,7 @@ class LocalJob(cloud_sessions.Job):
                 if len(raw) > 50000000:raise ValueError('Image attachment is too large.')
                 image = self.folder / (hashlib.sha256(raw).hexdigest() + suffix)
                 atomic_write(image, raw);images.append(image)
-            if self.backend=='fabric':command=[self.executable,*self.profile['args']]
+            if self.backend in {'fabric','antigravity','acp'}:command=[self.executable,*self.profile['args']]
             else:
                 command = launch_args(self.backend,self.executable,self.folder,mcp_config if self.backend=='claude' else config,
                                       launch_model,self.effort,resume,images)
@@ -555,6 +554,11 @@ class LocalJob(cloud_sessions.Job):
             env = dict(os.environ)
             env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
             env.update(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', ENABLE_TOOL_SEARCH='false')
+            if self.backend in {'antigravity','acp'}:
+                from . import local_acp
+                value=local_acp.run(self,mcp_config,prompt,images,env,resume)
+                if self.session:atomic_write(self.session_file,json.dumps({'id':self.session,'model':self.model,'runtime_model':launch_model}).encode())
+                return self.finish(stopped=True) if value.get('stopped') else self.finish(value)
             if self.backend == 'gemini':
                 # Gemini loads workspace settings before parsing CLI trust flags.
                 # This override exists only in the child, in our private cwd.

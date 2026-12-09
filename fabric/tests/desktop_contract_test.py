@@ -39,11 +39,13 @@ class DesktopContract(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(contract.ContractError):contract.validate_event(value)
 
     def test_cloud_cannot_register_probe_or_launch_local_agent_profiles(self):
-        for name in ['local_agent_save','local_agent_test','local_agent_remove','custom_local']:
+        for name in ['local_agent_save','local_agent_test','local_agent_remove','local_agent_setup','custom_local','antigravity','acp']:
             with self.subTest(name=name),self.assertRaises(contract.ContractError):
                 contract.validate_event(self.request(name,{'executable':'/bin/sh'}))
         with self.assertRaises(contract.ContractError):
             contract.validate_event(self.request('blender_operator',{'operator':'fabric.local_agent_edit','properties':{'executable':'/bin/sh'}}))
+        with self.assertRaises(contract.ContractError):
+            contract.validate_event(self.request('blender_operator',{'operator':'fabric.local_agent_setup','properties':{'action':'connect'}}))
 
     def test_supports_reviewed_transforms_capture_and_selection(self):
         for name,args in [('blender_operator',{'operator':'transform.translate','properties':{'value':[1,2,3]}}),

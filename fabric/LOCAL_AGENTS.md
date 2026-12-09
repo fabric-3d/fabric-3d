@@ -1,11 +1,42 @@
 # Custom local agents
 
-Open **Settings → System → Fabric3D → Local agents**, then **Add**. Enter a
-name and the CLI executable, select its protocol, and optionally set arguments
-(as a JSON array) and a default model. **Test connection** starts a bounded probe
-in the background. Save the profile, then select it from the prompt picker or
-press **Use** beside its entry in Settings. Use changes the current conversation;
-messages and scene history are preserved. Other conversations keep their choice.
+Open **Settings → Local Agents**, then press **+** at the upper right. Choose
+an agent and name, copy the setup prompt, and give it to that agent on the same
+computer. The prompt points to private setup instructions. The agent locates its
+CLI and prepares a response; it does not become registered or start generation.
+Return to Fabric3D, review the executable, and press **Connect**. Fabric tests the
+connection in the background and adds it to the list and current prompt picker.
+Setup invitations expire after one hour and are removed on connection or cancel.
+
+Each row shows the saved agent and availability, with enable, Use, edit and remove
+controls. Editing exposes the executable, protocol, optional argv array and model
+for advanced configuration. **Use** changes the current conversation; messages
+and scene history are preserved. Other conversations keep their choice.
+
+## Antigravity and ACP
+
+Antigravity uses the installed `agy acp` command and its existing sign-in. The
+Antigravity editor launcher alone is not an ACP CLI. Fabric3D supplies its scene
+MCP server per session, streams replies and tool activity, resumes supported
+sessions, forwards per-action permission choices to the user, and stops the agent
+process group on cancellation. It does not change global Antigravity settings or
+extract provider credentials. Other ACP v1 executables can use **Other ACP agent**;
+their arguments must include the command's ACP mode switch if needed.
+
+Default models remain the agent's choice. Explicit model selection requires an
+ACP model configuration option advertised by the agent. Unsupported protocols or
+failed/incomplete turns are errors and never fall back to Python or another agent.
+History replay while loading is not appended to the current reply. Images use
+negotiated ACP image support or the native `view_attachment` tool.
+
+Fabric3D's MCP server uses the Python runtime shipped inside the application on
+macOS, Windows and Linux. It runs in isolated mode and needs no system Python,
+pip packages or PATH entry. An installed app with missing runtime resources shows
+a repair error rather than silently choosing another Python. Local model/agent
+programs still supply their own runtime and authentication.
+
+References: [Antigravity ACP](https://antigravity.google/docs/cli/acp/) and
+[ACP v1](https://agentclientprotocol.com/protocol/v1/overview).
 
 Codex-compatible, Claude Code-compatible, and Gemini-compatible profiles reuse
 those CLIs' launch and streaming adapters. The executable must accept that CLI's

@@ -436,7 +436,7 @@
             <label>Local agent<select data-local-agent-default aria-label="Default local agent"></select></label>
           </div>
           <section class="note-section" data-local-agents-section>
-            <div class="local-agent-heading"><h3>Local agents</h3><button type="button" data-local-agent-add>Add</button></div>
+            <div class="local-agent-heading"><h3>Local agents</h3><button type="button" data-local-agent-add aria-label="Add local agent">+</button></div>
             <div data-local-agent-list></div>
             <p class="hint" data-local-agents-status role="status"></p>
           </section>
@@ -727,6 +727,8 @@
         <label class="wide">Name<input name="name" maxlength="64" required autocomplete="off"></label>
         <label class="wide">Executable<span class="local-agent-program"><input name="executable" required autocomplete="off" spellcheck="false" placeholder="/path/to/agent"><button type="button" data-local-agent-browse>Browse</button></span></label>
         <label class="wide">Protocol<select name="protocol" aria-label="Local agent protocol">
+          <option value="antigravity">Antigravity</option>
+          <option value="acp">ACP agent</option>
           <option value="fabric">Fabric adapter</option><option value="codex">Codex-compatible</option>
           <option value="claude">Claude Code-compatible</option><option value="gemini">Gemini-compatible</option>
         </select></label>

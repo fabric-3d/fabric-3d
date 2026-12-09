@@ -562,6 +562,8 @@ def update_simple_lighting(cfg, context):
 
 
 class FabricSettings(PropertyGroup):
+    local_agent_setup_name: StringProperty(name='Name',default='My agent',maxlen=64,options={'SKIP_SAVE'},update=lambda self,context:local_agent_preferences.setup_changed(self,context))
+    local_agent_setup_protocol: EnumProperty(name='Agent',items=[('antigravity','Antigravity','Antigravity CLI'),('codex','Codex','Codex CLI'),('claude','Claude Code','Claude Code'),('gemini','Gemini CLI','Gemini CLI'),('acp','Other ACP agent','ACP v1'),('fabric','Other agent','Fabric adapter')],options={'SKIP_SAVE'},update=lambda self,context:local_agent_preferences.setup_changed(self,context))
     account_plan: EnumProperty(name='Plan',items=account_preferences.plan_items,options={'SKIP_SAVE'})
     account_pack: EnumProperty(name='Credits',items=account_preferences.pack_items,options={'SKIP_SAVE'})
     account_purchase_purpose: EnumProperty(name='Use',items=[('personal','Personal','Personal use'),('business','Business','Business use')],default='personal',options={'SKIP_SAVE'})
@@ -1160,8 +1162,6 @@ class FABRIC_PT_preferences(Panel):
         col.prop(cfg, 'coding_agent')
         col.prop(cfg, 'model')
         col.prop(cfg, 'effort')
-        col.separator()
-        local_agent_preferences.draw(col)
         col.separator()
         col.prop(cfg, 'reference_policy')
         col.prop(cfg, 'dark')
@@ -1961,6 +1961,7 @@ def unregister():
     from . import workspace_state
     workspace_state.reset()
     account_preferences.shutdown()
+    local_agent_preferences.shutdown()
     from . import autosave
     autosave.shutdown()
     from . import scene_cache

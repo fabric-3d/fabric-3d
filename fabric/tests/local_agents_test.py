@@ -71,6 +71,51 @@ class LocalAgents(unittest.TestCase):
         self.assertNotIn('resume', records[0]['args'])
         self.assertIn('resume', records[1]['args'])
         self.assertIn('fixture-thread', records[1]['args'])
+
+    def acp_profile(self,protocol='antigravity'):
+        from fabric_ui import local_profiles
+        self.fixture.write_bytes(Path(__file__).with_name('local_acp_fixture.py').read_bytes());self.fixture.chmod(0o755)
+        return local_profiles.save(self.root,{'name':'Antigravity','protocol':protocol,'executable':str(self.fixture),'args':[],'model':''})
+
+    def test_antigravity_acp_tools_images_resume_and_bundled_bridge_arguments(self):
+        from cloud_fake_server import IMAGE
+        import base64
+        profile=self.acp_profile();log=self.root/'acp.jsonl'
+        with patch.dict(os.environ,{'FABRIC_FIXTURE_ARGS':str(log),'FABRIC_ATTACHMENT_FIXTURE':'1'}):
+            for _ in range(2):
+                job=self.run_job('custom_local',localAgent=profile['id'],localModel='fixture-model',attachments=[{'name':'reference.png','data':base64.b64encode(IMAGE).decode()}])
+                self.assertNotIn('REPLAYED HISTORY',job.summary)
+        requests=[json.loads(line) for line in log.read_text().splitlines()]
+        self.assertTrue(all(r['args']==['acp'] for r in requests))
+        self.assertEqual(sum(r['request']['method']=='session/new' for r in requests),1)
+        self.assertEqual(sum(r['request']['method']=='session/load' for r in requests),1)
+        self.assertTrue(any(r['request']['method']=='session/set_config_option' for r in requests))
+        self.assertFalse(list(self.root.glob('local-agents/*/*/bridge-*.json')))
+
+    def test_antigravity_stop_and_failures_do_not_report_success(self):
+        profile=self.acp_profile();self.run_job('custom_local',stop=True,localAgent=profile['id'])
+        for flag,expected in [('FABRIC_ACP_BAD_VERSION','Unsupported ACP'),('FABRIC_ACP_NO_COMPLETION','disconnected'),('FABRIC_ACP_FAILURE','did not complete')]:
+            with self.subTest(flag=flag),patch.dict(os.environ,{flag:'1'}),self.assertRaisesRegex(RuntimeError,expected):
+                self.run_job('custom_local',localAgent=profile['id'])
+
+    def test_acp_profile_probe_never_starts_a_session(self):
+        from fabric_ui import local_profiles
+        for protocol in ['antigravity','acp']:
+            profile=self.acp_profile(protocol);log=self.root/(protocol+'.jsonl')
+            with patch.dict(os.environ,{'FABRIC_FIXTURE_ARGS':str(log)}):
+                self.assertTrue(local_profiles.probe({k:v for k,v in profile.items() if k!='available'})['ok'])
+            requests=[json.loads(line)['request']['method'] for line in log.read_text().splitlines()]
+            self.assertEqual(requests,['initialize'])
+
+    def test_acp_permission_requires_user_choice_and_does_not_grant_always(self):
+        from fabric_ui.local_acp import Client
+        for answer,selected in [('Allow once','allow'),('Reject','deny'),('unexpected',None)]:
+            job=types.SimpleNamespace(session='session',call=lambda name,args,answer=answer:{'answer':answer})
+            client=types.SimpleNamespace(live=True,job=job)
+            params={'sessionId':'session','toolCall':{'title':'Run tool','rawInput':{'command':'echo test'}},
+                'options':[{'kind':'allow_once','name':'Allow once','optionId':'allow'},{'kind':'reject_once','name':'Reject','optionId':'deny'},{'kind':'allow_always','name':'Always allow','optionId':'always'}]}
+            value=Client.permission(client,params)['outcome']
+            self.assertEqual(value,{'outcome':'selected','optionId':selected} if selected else {'outcome':'cancelled'})
     def test_claude_stdio_tools_question_reply_and_resume(self):
         log = self.root / 'args.jsonl'
         with patch.dict(os.environ, {'FABRIC_FIXTURE_ARGS': str(log)}):

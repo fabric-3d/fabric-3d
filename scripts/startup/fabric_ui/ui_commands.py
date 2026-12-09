@@ -168,8 +168,9 @@ def dispatch(request, root=None):
     if command == 'open_preferences':
         import bpy
         section=args.get('section','SYSTEM')
-        if section not in {'SYSTEM','ACCOUNT'}:raise ValueError('Unknown settings tab.')
+        if section not in {'SYSTEM','ACCOUNT','LOCAL_AGENTS'}:raise ValueError('Unknown settings tab.')
         bpy.context.preferences.active_section = section
+        if section=='LOCAL_AGENTS' and args.get('add') is True:bpy.ops.fabric.local_agent_setup(action='begin')
         if section=='ACCOUNT':
             from .account_services import status
             if args.get('email') is True:

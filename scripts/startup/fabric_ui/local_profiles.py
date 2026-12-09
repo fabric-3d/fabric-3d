@@ -12,7 +12,7 @@ import tempfile
 import threading
 
 PROTOCOL = 'fabric-local-agent-v1'
-PROTOCOLS = {'fabric', 'codex', 'claude', 'gemini'}
+PROTOCOLS = {'fabric', 'codex', 'claude', 'gemini', 'antigravity', 'acp'}
 LOCK = threading.RLock()
 PROBING = threading.Lock()
 ACTIVE_PROBE = None
@@ -120,7 +120,11 @@ def probe(value):
         with tempfile.TemporaryDirectory(prefix='fabric-agent-probe-') as folder:
             command=[program,*profile['args']]
             payload=(json.dumps({'type':'initialize','protocol':PROTOCOL})+'\n').encode() if profile['protocol']=='fabric' else b''
-            if profile['protocol']!='fabric':command+=['--version']
+            acp=profile['protocol'] in {'antigravity','acp'}
+            if acp:
+                if profile['protocol']=='antigravity':command+=['acp']
+                payload=(json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':1,'clientCapabilities':{},'clientInfo':{'name':'fabric3d','version':'1.0'}}})+'\n').encode()
+            elif profile['protocol']!='fabric':command+=['--version']
             process=subprocess.Popen(command,cwd=folder,env=environment(program),stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
             with LOCK:ACTIVE_PROBE=process
@@ -140,11 +144,17 @@ def probe(value):
                 if overflow.is_set():raise RuntimeError('Agent test returned too much output.')
                 if reader.is_alive():raise RuntimeError('Agent test did not close its output stream.')
                 if code:raise RuntimeError('Agent test failed. Check the executable and arguments.')
-                if profile['protocol']=='fabric':
+                if profile['protocol']=='fabric' or acp:
                     events=[]
                     for line in bytes(output).splitlines():
                         try:events.append(json.loads(line))
                         except ValueError:continue
+                    if acp:
+                        ready=next((e for e in events if isinstance(e,dict) and e.get('id')==1),{})
+                        result=ready.get('result') or {}
+                        if result.get('protocolVersion')!=1:raise RuntimeError('The agent did not confirm ACP v1 compatibility.')
+                        caps=result.get('agentCapabilities') or {}
+                        return {'ok':True,'message':'Agent connected.','capabilities':{'images':(caps.get('promptCapabilities') or {}).get('image') is True,'resume':caps.get('loadSession') is True}}
                     ready=next((e for e in events if isinstance(e,dict) and e.get('type')=='ready'),{})
                     if ready.get('protocol')!=PROTOCOL:raise RuntimeError('The agent did not confirm fabric-local-agent-v1 compatibility.')
                     caps=ready.get('capabilities') or {}

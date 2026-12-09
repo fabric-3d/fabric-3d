@@ -2560,7 +2560,7 @@
     ?'Requires a fabric-local-agent-v1 adapter with Fabric MCP support.'
     :'The executable must accept the selected CLI’s arguments and streaming format.'}
   localForm.elements.protocol.onchange=()=>{updateLocalProtocolNote();localTestStatus.textContent=''};
-  find('[data-local-agent-add]').onclick=()=>openLocalAgent();
+  find('[data-local-agent-add]').onclick=()=>invoke('open_preferences',{section:'LOCAL_AGENTS',add:true}).catch(error=>{localStatus.textContent=String(error)});
   find('[data-local-agent-cancel]').onclick=()=>{localDialogGeneration++;localDialog.close()};
   localDialog.addEventListener('cancel',()=>localDialogGeneration++);
   find('[data-local-agent-browse]').onclick=async()=>{
