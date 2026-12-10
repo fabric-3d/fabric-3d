@@ -6,6 +6,8 @@ import time
 import uuid
 import bpy
 
+from . import wk_bridge
+
 JOBS={};DISPLAYS={};EXTERNAL={};RENDERING_SCENES=set()
 ACTIVE={'running','finishing','cancelling'}
 
@@ -22,7 +24,7 @@ def public(job):
     value={key:job.get(key) for key in ('id','state','path','message','bytes')}
     value['elapsed_seconds']=round(job.get('ended',time.monotonic())-job['started'],2)
     if job['state']=='running':
-        progress=ctypes.CDLL(None).ED_fabric_render_progress
+        progress=wk_bridge.executable_library().ED_fabric_render_progress
         progress.argtypes=[ctypes.c_void_p];progress.restype=ctypes.c_float
         value['progress']=float(progress(job['scene'].as_pointer()))
     else:value['progress']=1.0 if job['state']=='complete' else 0.0
@@ -81,7 +83,7 @@ def command(name,args,scene):
     job=JOBS.get(args.get('id'))
     if not job or job['scene']!=scene:raise ValueError('That render does not belong to this conversation.')
     if name=='cancel_render' and job['state'] in ACTIVE:
-        cancel=ctypes.CDLL(None).ED_fabric_render_cancel
+        cancel=wk_bridge.executable_library().ED_fabric_render_cancel
         cancel.argtypes=[ctypes.c_void_p];cancel.restype=None;cancel(scene.as_pointer())
         job.update(state='cancelling',message='Cancelling render')
     tick()
@@ -156,7 +158,7 @@ def unregister():
 
 def cancel_all():
     if not bpy.app.is_job_running('RENDER'):return
-    cancel=ctypes.CDLL(None).ED_fabric_render_cancel
+    cancel=wk_bridge.executable_library().ED_fabric_render_cancel
     cancel.argtypes=[ctypes.c_void_p];cancel.restype=None;cancel(None)
     for job in JOBS.values():
         if job['state'] in ACTIVE:job.update(state='cancelling',message='Cancelling render')

@@ -121,6 +121,24 @@ Fabric3D and its bundle identity is `com.fabric3d.fabric3d`. CMake installs the 
 assets and license notices into the bundle. A normal build needs no additional
 Fabric service, executable or package step. Windows/Linux support is being developed using the same Fabric interface.
 
+## Build on Windows x64
+
+Use the x64 Visual Studio developer prompt with MSVC, CMake, Ninja, and Git LFS.
+The embedded Fabric interface uses the WebView2 Evergreen Runtime. Extract the
+Microsoft.Web.WebView2 SDK NuGet package (tested with SDK 1.0.2903.40) to a
+separate directory and pass that directory as `FABRIC_WEBVIEW2_SDK`.
+
+```powershell
+git lfs pull --include="release/**,scripts/**,assets/**"
+git submodule update --init --checkout --depth 1 -- lib/windows_x64
+git -C lib/windows_x64 lfs pull
+cmake -S . -B ../fabric-build-win64 -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=C:/path/to/fabric-install" "-DFABRIC_WEBVIEW2_SDK=C:/path/to/extracted-sdk"
+cmake --build ../fabric-build-win64 --target install --parallel 8
+```
+
+Open `blender-launcher.exe` in the installation directory. The local
+install includes the shared Fabric web assets and the bundled Python runtime.
+
 ## Checks
 
 ```sh

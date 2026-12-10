@@ -467,6 +467,23 @@ elseif(WITH_GHOST_X11 OR WITH_GHOST_WAYLAND)
   endif()
 
 elseif(WIN32)
+  if(NOT WITH_PYTHON_MODULE)
+    set(FABRIC_WEBVIEW2_SDK "" CACHE PATH "Extracted Microsoft WebView2 NuGet SDK")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+      set(_fabric_webview2_arch arm64)
+    else()
+      set(_fabric_webview2_arch x64)
+    endif()
+    set(_fabric_webview2_loader
+      "${FABRIC_WEBVIEW2_SDK}/build/native/${_fabric_webview2_arch}/WebView2LoaderStatic.lib")
+    if(NOT EXISTS "${FABRIC_WEBVIEW2_SDK}/build/native/include/WebView2.h" OR
+       NOT EXISTS "${_fabric_webview2_loader}")
+      message(FATAL_ERROR "Set FABRIC_WEBVIEW2_SDK to the extracted Microsoft.Web.WebView2 SDK.")
+    endif()
+    list(APPEND SRC intern/GHOST_FabricWebViewWin32.cc)
+    list(APPEND INC_SYS "${FABRIC_WEBVIEW2_SDK}/build/native/include")
+    list(APPEND LIB "${_fabric_webview2_loader}" shlwapi version)
+  endif()
   # # Warnings as errors, this is too strict!
   # if(MSVC)
   #   string(APPEND CMAKE_CXX_FLAGS " /WX")

@@ -6,6 +6,8 @@ Blender owns the scene and native tools; web chat and the titlebar stay on top. 
 import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
+import sys
 import mimetypes
 import os
 from pathlib import Path
@@ -21,7 +23,7 @@ READY=False
 NEXT_START=0
 SIMPLE=False
 LIBRARY=None
-PORT=int(os.environ.get('FABRIC_UI_PORT', '28471'))
+PORT=int(os.environ.get('FABRIC_UI_PORT', '0' if sys.platform == 'win32' else '28471'))
 LAST_LAYOUT=None
 LAST_THREAD_STATES=None
 
@@ -62,22 +64,31 @@ def app():
 
 def ui_root():
     root = app()
-    packaged = root / 'Contents/Resources/fabric-simple-ui' if root else None
+    packaged = (root / 'Contents/Resources/fabric-simple-ui' if root else
+                Path(bpy.app.binary_path).parent / 'fabric-simple-ui')
     if packaged and (packaged / 'index.html').is_file():
         return packaged
     return Path(__file__).resolve().parents[3] / 'fabric/ui'
 
 
 def available():
-    import sys
-    return (sys.platform == 'darwin' and (ui_root() / 'index.html').is_file()
+    return (sys.platform in {'darwin', 'win32'} and (ui_root() / 'index.html').is_file()
             and not os.environ.get('FABRIC_UI_NATIVE_ONLY'))
+
+
+def executable_library():
+    if sys.platform != 'win32':
+        return ctypes.CDLL(None)
+    get_module = ctypes.windll.kernel32.GetModuleHandleW
+    get_module.argtypes = [ctypes.c_wchar_p]
+    get_module.restype = ctypes.c_void_p
+    return ctypes.CDLL(None, handle=get_module(None))
 
 
 def library():
     global LIBRARY
     if LIBRARY is None:
-        LIBRARY=ctypes.CDLL(None)
+        LIBRARY=executable_library()
         LIBRARY.GHOST_FabricEmbeddedView.argtypes=[ctypes.c_char_p,ctypes.c_bool]
         LIBRARY.GHOST_FabricEmbeddedView.restype=ctypes.c_bool
         LIBRARY.GHOST_FabricNextWebRequest.argtypes=[]
@@ -96,6 +107,15 @@ def library():
         LIBRARY.ED_fabric_thread_status_redraw.restype=None
         LIBRARY.ED_fabric_mesh_face_counts.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_int64)]
         LIBRARY.ED_fabric_mesh_face_counts.restype=None
+        if sys.platform == 'win32':
+            LIBRARY.GHOST_FabricWebRegions.argtypes = [ctypes.POINTER(ctypes.c_double), ctypes.c_int, ctypes.c_bool]
+            LIBRARY.GHOST_FabricWebRegions.restype = None
+            LIBRARY.GHOST_FabricWindowAction.argtypes = [ctypes.c_char_p]
+            LIBRARY.GHOST_FabricWindowAction.restype = None
+            LIBRARY.GHOST_FabricWebFailed.argtypes = []
+            LIBRARY.GHOST_FabricWebFailed.restype = ctypes.c_bool
+            LIBRARY.GHOST_FabricWebShutdown.argtypes = []
+            LIBRARY.GHOST_FabricWebShutdown.restype = None
     return LIBRARY
 
 
@@ -116,6 +136,9 @@ def static_server():
             if not path.is_relative_to(root.resolve()) or not path.is_file():
                 self.send_error(404);return
             data=path.read_bytes()
+            if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}':
+                self.send_error(403)
+                return
             self.send_response(200)
             self.send_header('Content-Type',mimetypes.guess_type(str(path))[0] or 'application/octet-stream')
             self.send_header('Content-Length',str(len(data)))
@@ -172,8 +195,18 @@ def update_layout(force=False):
                   'w':content.width/ratio,'h':content.height/ratio}
     view=max((a for a in window.screen.areas if a.type=='VIEW_3D'),key=lambda a:a.width*a.height,default=None)
     viewport={}
+    activity=None
     counts=None
     if view:
+        if sys.platform == 'win32':
+            channels = next((r for r in view.regions if r.type == 'CHANNELS' and r.width > 1
+                             and r.height > 1), None)
+            if channels:
+                activity = {'x': channels.x / ratio,
+                            'y': state['height'] - (channels.y + channels.height) / ratio,
+                            'w': channels.width / ratio, 'h': channels.height / ratio,
+                            'right': state['width'] - (channels.x + channels.width) / ratio,
+                            'bottom': channels.y / ratio}
         region=next((r for r in view.regions if r.type=='WINDOW'),None)
         if region:
             viewport={'x':region.x/ratio+8,'top':state['height']-(region.y+region.height)/ratio+12,
@@ -196,7 +229,7 @@ def update_layout(force=False):
             if projected is not None and 0<=projected.x<=region.width and 0<=projected.y<=region.height:
                 visual={**visual,'screen':{'x':(region.x+projected.x)/ratio,'y':state['height']-(region.y+projected.y)/ratio}}
     conversations=[(text.get('fabric_id'),text.name) for text in bpy.data.texts if text.name.startswith('.fabric:')]
-    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'viewport':viewport,'counts':counts,'agentCursor':visual,'autosave':autosave.status(),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,'conversations':conversations,
+    value={'sceneId':bpy.context.scene.get('fabric_simple_id'),'chat':chat,'activity':activity,'viewport':viewport,'counts':counts,'agentCursor':visual,'autosave':autosave.status(),'theme':{'paper':ui().settings().paper_palette,'dark':ui().settings().dark},'conversationNonce':CONVERSATION_NONCE,'conversations':conversations,
            'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
     serialized=json.dumps(value,ensure_ascii=False)
     if force or serialized!=LAST_LAYOUT:
@@ -221,6 +254,30 @@ def scene_error(identity,error):
 def meta(request):
     module=ui()
     command,args=request['command'],request.get('args') or {}
+    if sys.platform == 'win32':
+        if command == 'fabric_ui_regions':
+            regions = [rect for rect in args['regions'][:512]
+                       if len(rect) == 4 and all(isinstance(x, (int, float)) and math.isfinite(x)
+                                                 and abs(x) <= 100000 for x in rect)]
+            coordinates = (ctypes.c_double * (4 * len(regions)))(
+                *(value for rect in regions for value in rect))
+            library().GHOST_FabricWebRegions(coordinates, len(regions), bool(args.get('modal')))
+            return True
+        if command == 'fabric_titlebar_hits':
+            return True
+        if command == 'window_action':
+            if args['action'] == 'close':
+                from . import autosave
+                autosave.begin_close()
+            elif args['action'] == 'fullscreen':
+                bpy.ops.wm.window_fullscreen_toggle()
+            else:
+                library().GHOST_FabricWindowAction(args['action'].encode())
+            deliver(request['id'])
+            return True
+        if command == 'fabric_clipboard_read':
+            deliver(request['id'], {'text': bpy.context.window_manager.clipboard})
+            return True
     if command=='workspace_close_ready':
         from . import autosave
         autosave.close_ready(args.get('error'))
@@ -377,6 +434,10 @@ def update_thread_states():
 def pump():
     ensure_started()
     if not STARTED:return
+    if sys.platform == 'win32' and library().GHOST_FabricWebFailed():
+        startup_log('WebView2 initialization failed. Verify that the Evergreen Runtime is installed.')
+        shutdown_renderer()
+        return
     update_layout()
     module=ui()
     from . import cloud_connection, cloud_sessions,account_services,setup_checks
@@ -399,7 +460,9 @@ def pump():
             # A render thread reads native IDs. Keep chat/account/Stop alive,
             # but do not switch or mutate its scene from a web callback.
             from . import native_render
-            if native_render.busy() and request['command'] not in {'stop_scene','workspace_close_ready','clipboard_write_text'}:
+            immediate = {'stop_scene', 'workspace_close_ready', 'clipboard_write_text',
+                         'fabric_ui_regions', 'fabric_titlebar_hits', 'fabric_renderer_state'}
+            if native_render.busy() and request['command'] not in immediate:
                 def deferred(request=request):
                     try:
                         if not meta(request):
@@ -415,19 +478,28 @@ def pump():
             deliver(identity, error=error)
 
 
-def shutdown():
-    from . import setup_checks
-    setup_checks.shutdown()
-    from . import local_profiles
-    local_profiles.shutdown()
-    global SERVER, STARTED, READY, IMAGE_EXECUTOR
-    if IMAGE_EXECUTOR:
-        IMAGE_EXECUTOR.shutdown(wait=False, cancel_futures=True)
-        IMAGE_EXECUTOR = None
-    from . import cloud_sessions
-    cloud_sessions.shutdown()
+def shutdown_renderer():
+    global SERVER, STARTED, READY, NEXT_START, LAST_LAYOUT
+    if sys.platform == 'win32' and LIBRARY is not None:
+        LIBRARY.GHOST_FabricWebShutdown()
     if SERVER:
         SERVER.shutdown()
         SERVER.server_close()
     SERVER = None
     STARTED = READY = False
+    LAST_LAYOUT = None
+    NEXT_START = time.monotonic() + 5
+
+
+def shutdown():
+    from . import setup_checks
+    setup_checks.shutdown()
+    from . import local_profiles
+    local_profiles.shutdown()
+    global IMAGE_EXECUTOR
+    if IMAGE_EXECUTOR:
+        IMAGE_EXECUTOR.shutdown(wait=False, cancel_futures=True)
+        IMAGE_EXECUTOR = None
+    from . import cloud_sessions
+    cloud_sessions.shutdown()
+    shutdown_renderer()

@@ -6294,7 +6294,8 @@
   }
   let nativePastePending=false;
   window.__fabricPasteClipboard=()=>{
-    if(!window.__fabricEmbedded||page!=='scene'||nameDialog.open||document.activeElement!==input)return false;
+    // WebView2 supplies text and images through the standard paste event.
+    if(window.chrome?.webview||!window.__fabricEmbedded||page!=='scene'||nameDialog.open||document.activeElement!==input)return false;
     if(nativePastePending)return true;
     const target=chat();
     nativePastePending=true;

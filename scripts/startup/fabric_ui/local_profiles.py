@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import re
 import secrets
-import signal
 import subprocess
 import tempfile
 import threading
+
+from .local_runtime import FORCE_STOP, launch_agent, signal_agent as terminate
 
 PROTOCOL = 'fabric-local-agent-v1'
 PROTOCOLS = {'fabric', 'codex', 'claude', 'gemini', 'antigravity', 'acp'}
@@ -18,6 +19,7 @@ PROBING = threading.Lock()
 ACTIVE_PROBE = None
 PROBE_TIMEOUT = 8
 KEYS = {'id', 'name', 'protocol', 'executable', 'args', 'model', 'enabled'}
+
 
 
 def normalize(value):
@@ -103,13 +105,6 @@ def environment(program):
     return env
 
 
-def terminate(process, sig=signal.SIGTERM):
-    try:os.killpg(process.pid,sig)
-    except ProcessLookupError:pass
-    except (AttributeError,PermissionError):
-        if process.poll() is None:process.terminate()
-
-
 def probe(value):
     global ACTIVE_PROBE
     profile=normalize(value);program=executable(profile)
@@ -125,8 +120,8 @@ def probe(value):
                 if profile['protocol']=='antigravity':command+=['acp']
                 payload=(json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':1,'clientCapabilities':{},'clientInfo':{'name':'fabric3d','version':'1.0'}}})+'\n').encode()
             elif profile['protocol']!='fabric':command+=['--version']
-            process=subprocess.Popen(command,cwd=folder,env=environment(program),stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
+            process=launch_agent(command,cwd=folder,env=environment(program),stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             with LOCK:ACTIVE_PROBE=process
             output=bytearray();overflow=threading.Event()
             def read():
@@ -165,8 +160,8 @@ def probe(value):
                     if ACTIVE_PROBE is process:ACTIVE_PROBE=None
                 terminate(process)
                 try:process.wait(timeout=1)
-                except subprocess.TimeoutExpired:terminate(process,signal.SIGKILL);process.wait(timeout=1)
-                if reader.is_alive():terminate(process,signal.SIGKILL)
+                except subprocess.TimeoutExpired:terminate(process,FORCE_STOP);process.wait(timeout=1)
+                if reader.is_alive():terminate(process,FORCE_STOP)
                 reader.join(timeout=1)
                 if not reader.is_alive():process.stdout.close()
                 if not process.stdin.closed:process.stdin.close()
@@ -175,4 +170,4 @@ def probe(value):
 
 def shutdown():
     with LOCK:process=ACTIVE_PROBE
-    if process is not None:terminate(process,signal.SIGKILL)
+    if process is not None:terminate(process,FORCE_STOP)

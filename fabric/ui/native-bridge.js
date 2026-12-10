@@ -1,6 +1,7 @@
 /* Native Fabric window transport. The original UI consumes its existing invoke/Channel API. */
 (()=>{
- if(!window.webkit?.messageHandlers?.fabricInvoke)return;
+ const transport=window.webkit?.messageHandlers?.fabricInvoke ?? window.chrome?.webview;
+ if(!transport)return;
  window.__fabricEmbedded=true;
  window.__fabricNativeOnly=true;
  window.__fabricUIOnly=false;
@@ -20,7 +21,7 @@
    args=metadata;
   }
   pending.set(id,{resolve,reject});
-  try{window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id,command,args:FabricIPC.encode(args),options:FabricIPC.encode(options)}));}
+  try{transport.postMessage(JSON.stringify({id,command,args:FabricIPC.encode(args),options:FabricIPC.encode(options)}));}
   catch(error){pending.delete(id);reject(error);}
  });
  window.__fabricDeliver=message=>{
@@ -119,9 +120,9 @@
    const regions=selectors.flatMap(selector=>[...root.querySelectorAll(selector)]).filter(element=>!element.hidden&&getComputedStyle(element).visibility!=='hidden').map(element=>{
     const rect=element.getBoundingClientRect();return [rect.left,rect.top,rect.width,rect.height];
    }).filter(rect=>rect[2]>0&&rect[3]>0);
-   window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id:identity(),command:'fabric_ui_regions',args:{regions,modal}}));
+   transport.postMessage(JSON.stringify({id:identity(),command:'fabric_ui_regions',args:{regions,modal}}));
    const controls=[...root.querySelectorAll('.titlebar button')].map(button=>{const rect=button.getBoundingClientRect();return [rect.left,rect.right]});
-   window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id:identity(),command:'fabric_titlebar_hits',args:{controls}}));
+   transport.postMessage(JSON.stringify({id:identity(),command:'fabric_titlebar_hits',args:{controls}}));
    const state=rendererState(root),encoded=JSON.stringify(state);
    if(encoded!==lastState){lastState=encoded;invoke('fabric_renderer_state',state).catch(console.error)}
   });
@@ -197,7 +198,7 @@
    if(geometry)window.__fabricSetLayout(geometry);
    root.querySelectorAll('[data-workspace-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workspaceView===(simple?'simple':'blender'))));
    const controls=[...root.querySelectorAll('.titlebar button')].map(button=>{const rect=button.getBoundingClientRect();return [rect.left,rect.right]});
-   window.webkit.messageHandlers.fabricInvoke.postMessage(JSON.stringify({id:identity(),command:'fabric_titlebar_hits',args:{controls}}));
+   transport.postMessage(JSON.stringify({id:identity(),command:'fabric_titlebar_hits',args:{controls}}));
    const shell=root.querySelector('.shell');shell.inert=false;shell.removeAttribute('aria-hidden');
    if(changed)window.__fabricModeChanged?.(simple);
    // The first native layout can arrive before this document has loaded.

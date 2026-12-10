@@ -1316,9 +1316,11 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view, const 
   GPU_debug_group_end();
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || (defined(_WIN32) && !defined(WITH_PYTHON_MODULE))
 extern "C" void GHOST_FabricNativePopups(void *handle, const float *rects, int count, bool modal);
 extern "C" bool GHOST_FabricWebOwnsPointer(void *handle);
+#endif
+#ifdef __APPLE__
 extern "C" void GHOST_FabricNativeChatLayout(void *handle, const float *rect, const float *activity);
 #endif
 
@@ -1347,7 +1349,7 @@ static void wm_draw_window(bContext *C, wmWindow *win)
   /* Draw area regions into their own frame-buffer. This way we can redraw
    * the areas that need it, and blit the rest from existing frame-buffers. */
   wm_draw_window_offscreen(C, win, stereo);
-#ifdef __APPLE__
+#if defined(__APPLE__) || (defined(_WIN32) && !defined(WITH_PYTHON_MODULE))
   Vector<float> popup_rects;
   bool native_modal = false;
   for (ARegion &region : screen->regionbase) {
@@ -1362,6 +1364,8 @@ static void wm_draw_window(bContext *C, wmWindow *win)
     }
   }
   GHOST_FabricNativePopups(win->runtime->ghostwin, popup_rects.data(), popup_rects.size() / 4, native_modal);
+#endif
+#ifdef __APPLE__
   const ARegion *chat = nullptr;
   for (ScrArea &area : screen->areabase) {
     if (area.spacetype != SPACE_PROPERTIES) continue;

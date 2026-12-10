@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import {webcrypto} from 'node:crypto';
 
-test('native layout initializes once and ignores legacy Simple-view requests', () => {
+function verifyNativeLayout(platform) {
   const sent = [], properties = new Map();
   class Element {
     constructor() {
@@ -41,8 +41,10 @@ test('native layout initializes once and ignores legacy Simple-view requests', (
   const query=root.querySelector;
   root.querySelector=selector=>selector==='[data-native-surface]'
     ?root.children.find(child=>'nativeSurface' in child.dataset)??null:query(selector);
-  const window={webkit:{messageHandlers:{fabricInvoke:{postMessage(raw){sent.push(JSON.parse(raw))}}}},
-    dispatchEvent(){},addEventListener(){}};
+  const transport={postMessage(raw){sent.push(JSON.parse(raw))}};
+  const window={dispatchEvent(){},addEventListener(){}};
+  if(platform==='WebKit')window.webkit={messageHandlers:{fabricInvoke:transport}};
+  else window.chrome={webview:transport};
   const context={window,innerWidth:1920,innerHeight:1080,document:{documentElement:{style:{}},readyState:'complete',getElementById(){return root},addEventListener(){},
     createElement(){return new Element()},createComment(){return new Element()}},
     crypto:webcrypto,console,Event,btoa,atob,requestAnimationFrame(){}};
@@ -88,4 +90,9 @@ test('native layout initializes once and ignores legacy Simple-view requests', (
   assert(root.style.clipPath.includes('M10 20'),'native save dialogs remain visible through the shared surface');
   assert.equal(sent.filter(message => message.command === 'fabric_renderer_ready').length, readyBefore,
     'a legacy mode request must not restart the native view');
-});
+}
+
+for (const platform of ['WebKit', 'WebView2']) {
+  test(platform + ' native layout initializes once and ignores legacy Simple-view requests',
+    () => verifyNativeLayout(platform));
+}

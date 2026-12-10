@@ -16,13 +16,13 @@ import queue
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import threading
 import time
 from urllib.request import Request
 
 from . import cloud_connection, cloud_sessions
+from .local_runtime import FORCE_STOP, launch_agent, signal_agent as signal_process
 
 INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
 Use the fabric MCP tools to inspect and edit that scene. Native tool calls apply
@@ -53,6 +53,7 @@ Python edit; first finish the camera, lights and render setup in the live scene,
 then call render_scene. Its completed output is connected to Rendering and can
 be displayed in chat with show_image. A cancelled/failed render is not success.
 '''
+
 
 
 def tool(name, description, properties=None, required=None):
@@ -100,21 +101,10 @@ def python_executable():
     return bundled()
 
 
-def signal_process(process, sig=signal.SIGTERM):
-    if process.poll() is not None:return
-    try:os.killpg(process.pid, sig)
-    except ProcessLookupError:pass
-    except PermissionError:
-        # A short-lived CLI may have exited between poll and killpg on macOS.
-        if process.poll() is None:
-            try:process.send_signal(sig)
-            except ProcessLookupError:pass
-
-
 def codex_default_model(executable, extra_args=()):
     """Ask the installed CLI's own catalog; don't guess a model or edit config."""
-    process = subprocess.Popen([executable,*extra_args,'app-server','--stdio'], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    process = launch_agent([executable,*extra_args,'app-server','--stdio'], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     events = queue.Queue()
     def read():
         for line in process.stdout:events.put(line)
@@ -143,7 +133,7 @@ def codex_default_model(executable, extra_args=()):
         signal_process(process)
         try:process.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            signal_process(process, signal.SIGKILL);process.wait(timeout=2)
+            signal_process(process, FORCE_STOP);process.wait(timeout=2)
         reader.join(timeout=.5)
         process.stdin.close();process.stdout.close()
 
@@ -563,8 +553,8 @@ class LocalJob(cloud_sessions.Job):
                 # Gemini loads workspace settings before parsing CLI trust flags.
                 # This override exists only in the child, in our private cwd.
                 env['GEMINI_CLI_TRUST_WORKSPACE'] = 'true'
-            self.process = subprocess.Popen(command, cwd=self.folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+            self.process = launch_agent(command, cwd=self.folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True)
             if self.backend == 'claude':
                 parts = [{'type': 'image', 'source': {'type': 'base64', 'media_type': mimetypes.guess_type(str(image))[0], 'data': base64.b64encode(image.read_bytes()).decode()}} for image in images]
                 parts.append({'type': 'text', 'text': prompt})
@@ -604,7 +594,7 @@ class LocalJob(cloud_sessions.Job):
                 self.parse(event)
             try:code = self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                signal_process(self.process, signal.SIGKILL);code = self.process.wait(timeout=3)
+                signal_process(self.process, FORCE_STOP);code = self.process.wait(timeout=3)
             if self.session:atomic_write(self.session_file, json.dumps({'id': self.session, 'model': self.model, 'runtime_model': launch_model}).encode())
             if self.stopped.is_set():return self.finish(stopped=True)
             if code:raise RuntimeError(self.backend.title() + ' stopped: ' + ''.join(stderr)[-2000:])
@@ -622,7 +612,7 @@ class LocalJob(cloud_sessions.Job):
                 signal_process(self.process)
                 try:self.process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    signal_process(self.process, signal.SIGKILL)
+                    signal_process(self.process, FORCE_STOP)
                     self.process.wait(timeout=2)
                 for reader in locals().get('readers', []):reader.join(timeout=.5)
                 for stream in (self.process.stdin, self.process.stdout, self.process.stderr):

@@ -9,6 +9,8 @@ import subprocess
 import threading
 import time
 
+from .local_runtime import FORCE_STOP, launch_agent
+
 
 class Stopped(Exception):pass
 
@@ -17,8 +19,8 @@ class Client:
     def __init__(self,job,command,env):
         self.job=job;self.serial=0;self.live=False;self.turn_pending=False
         self.queue=queue.Queue(maxsize=16);self.stderr=[];self.readers=[]
-        self.process=job.process=subprocess.Popen(command,cwd=job.folder,env=env,stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+        self.process=job.process=launch_agent(command,cwd=job.folder,env=env,stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         def output():
             try:
                 while True:
@@ -102,10 +104,9 @@ class Client:
 
     def close(self):
         from .local_agents import signal_process
-        import signal
         signal_process(self.process)
         try:self.process.wait(timeout=2)
-        except subprocess.TimeoutExpired:signal_process(self.process,signal.SIGKILL);self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:signal_process(self.process,FORCE_STOP);self.process.wait(timeout=2)
         # Release a producer if an agent flooded notifications during cancellation.
         while True:
             try:self.queue.get_nowait()

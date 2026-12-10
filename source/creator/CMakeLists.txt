@@ -349,6 +349,17 @@ else()
     target_link_libraries(blender PRIVATE blender_cpu_check)
   endif()
   if(WIN32)
+    target_link_options(blender PRIVATE
+      /EXPORT:ED_fabric_thread_status_clear
+      /EXPORT:ED_fabric_thread_status_set
+      /EXPORT:ED_fabric_thread_status_redraw
+      /EXPORT:ED_fabric_mesh_face_counts
+      /EXPORT:ED_fabric_render_progress
+      /EXPORT:ED_fabric_render_cancel
+      /EXPORT:WM_fabric_checkpoint_ready
+    )
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/fabric/ui/"
+      DESTINATION "fabric-simple-ui")
     add_executable(blender-launcher WIN32
       blender_launcher_win32.c
       ${CMAKE_SOURCE_DIR}/release/windows/icons/winblender.rc
