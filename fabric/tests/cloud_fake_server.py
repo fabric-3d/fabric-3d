@@ -11,10 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = 'fixture-access-token'
 
-def fixture_glb():
+def fixture_glb(name='Cloud Fixture Cube', translation=(3,1,-2)):
     binary=struct.pack('<9f',0,0,0,1,0,0,0,1,0)
     document={'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[0]}],
-              'nodes':[{'mesh':0,'name':'Cloud Fixture Cube','translation':[3,1,-2]}],
+              'nodes':[{'mesh':0,'name':name,'translation':list(translation)}],
               'meshes':[{'name':'Cloud Fixture Mesh','primitives':[{'attributes':{'POSITION':0}}]}],
               'buffers':[{'byteLength':len(binary)}],'bufferViews':[{'buffer':0,'byteLength':len(binary),'target':34962}],
               'accessors':[{'bufferView':0,'componentType':5126,'count':3,'type':'VEC3','min':[0,0,0],'max':[1,1,0]}]}
@@ -39,6 +39,9 @@ class FakeCloud:
         self.missing = False
         self.redirect = False
         self.drop_poll = False
+        self.auto_complete = False
+        self.cube_name = 'Cloud Fixture Cube'
+        self.cube_translation = (3,1,-2)
         owner = self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):pass
@@ -97,12 +100,16 @@ class FakeCloud:
                     return self.respond({'id':'uploaded-image','name':name,'media_type':self.headers.get('Content-Type')},201)
                 body = json.loads(raw)
                 if self.path == '/v1/sessions':
+                    local_edit = body.get('prompt') == 'Create a cube named Local Fixture Cube at (4,3,2).'
+                    name = 'Local Fixture Cube' if local_edit else owner.cube_name
+                    # glTF Y-up → Blender Z-up: this imports at native (4,3,2).
+                    translation = (4,2,-3) if local_edit else owner.cube_translation
                     identity = 'fixture-' + str(len(owner.sessions) + 1)
-                    owner.sessions[identity] = {'hello': body, 'messages': [], 'done': False, 'events': [
+                    owner.sessions[identity] = {'hello': body, 'messages': [], 'done': False, 'auto_complete': owner.auto_complete or local_edit, 'events': [
                         {'sequence': 1, 'event': {'type': 'started', 'agent': 'all'}},
                         {'sequence': 2, 'event': {'type': 'progress', 'agent': 'all', 'message': 'Creating test cube'}},
                         {'sequence': 3, 'event': {'desktop_protocol':1,'type': 'execute', 'id': 'native-1', 'tool': 'import_asset',
-                                                'arguments': {'format':'glb','name':'Cloud Fixture Cube','base64':base64.b64encode(fixture_glb()).decode()}}}]}
+                                                'arguments': {'format':'glb','name':name,'base64':base64.b64encode(fixture_glb(name,translation)).decode()}}}]}
                     return self.respond({'id': identity, 'transport': 'http-poll-v1', 'after': 0}, 201)
                 if self.path.endswith('/messages'):
                     identity = self.path.split('/')[3]
@@ -114,9 +121,13 @@ class FakeCloud:
                             event({'type': 'error', 'message': body['result']['error']});job['done'] = True
                         else:
                             event({'type': 'message', 'agent': 'all', 'message': 'I updated the open Blender scene.'})
-                            event({'desktop_protocol':1,'type': 'question', 'id': 'question-1', 'agent': 'all', 'question': 'Keep this native cube?', 'options': ['Keep cube', 'Stop']})
+                            if job['auto_complete']:
+                                event({'type': 'completed', 'agent': 'all', 'summary': 'Created the native test cube.'});job['done'] = True
+                            else:event({'desktop_protocol':1,'type': 'question', 'id': 'question-1', 'agent': 'all', 'question': 'Keep this native cube?', 'options': ['Keep cube', 'Stop']})
                     elif body['type'] == 'answer':
                         event({'type': 'completed', 'agent': 'all', 'summary': 'Created the native test cube.'});job['done'] = True
+                    elif body['type'] == 'note':
+                        event({'type': 'notes_taken', 'ids': [body['id']]})
                     elif body['type'] == 'stop':
                         event({'type': 'stopped'});job['done'] = True
                     return self.respond({'accepted': True}, 202)

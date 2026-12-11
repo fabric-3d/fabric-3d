@@ -75,7 +75,9 @@ if gemini:emit({'type': 'message', 'role': 'user', 'content': prompt})
 if not (fabric or gemini or claude) and os.environ.get('FABRIC_CODEX_RECONNECT'):
     emit({'type':'error','message':'Reconnecting... 2/5 (stream disconnected before completion: websocket closed by server before response.completed)'})
 rpc('initialize', {'protocolVersion': '2024-11-05'})
-assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
+advertised = {t['name'] for t in rpc('tools/list')['tools']}
+assert {'get_scene_info','fabric_cloud_edit'} <= advertised
+assert not {'execute_blender_code','blender_operator'} & advertised
 if os.environ.get('FABRIC_ATTACHMENT_FIXTURE'):
     picture = rpc('tools/call', {'name': 'view_attachment', 'arguments': {'name': 'reference.png'}})
     assert not picture.get('isError'), picture
@@ -86,7 +88,7 @@ assert not info.get('isError'), info
 if os.environ.get('FABRIC_FIXTURE_DELAY'):time.sleep(float(os.environ['FABRIC_FIXTURE_DELAY']))
 text('Connected to the actual Fabric native tool bridge.')
 if 'READ_ONLY_SMOKE' not in prompt:
-    edited = rpc('tools/call', {'name': 'execute_blender_code', 'arguments': {'code': "bpy.ops.mesh.primitive_cube_add(location=(4,3,2))\nbpy.context.object.name='Local Fixture Cube'\nprint('local edit')", 'mode': 'edit'}})
+    edited = rpc('tools/call', {'name': 'fabric_cloud_edit', 'arguments': {'prompt': 'Create a cube named Local Fixture Cube at (4,3,2).'}})
     assert not edited.get('isError'), edited
     if os.environ.get('FABRIC_IMAGE_FIXTURE') == '1':
         generated = rpc('tools/call', {'name':'fabric_cloud_request','arguments':{'route':'/v1/jobs/image-fixture/result','method':'GET'}})

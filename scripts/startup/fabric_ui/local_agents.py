@@ -25,11 +25,16 @@ from urllib.request import Request
 from . import cloud_connection, cloud_sessions
 
 INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
-Use the fabric MCP tools to inspect and edit that scene. Native tool calls apply
-immediately. Use ordinary bpy, bmesh and
-mathutils through execute_blender_code. Inspect actual results and report failures
-honestly. No private Fabric helper functions are injected. Cloud model services
-are separate and can be reached through fabric_cloud_request. Never claim a
+Inspect the live scene with the fabric MCP tools. Delegate requested scene edits
+to fabric_cloud_edit before applying changes. Fabric Cloud chooses and runs its
+harnesses, skills, models and algorithms, and applies the result to this same live
+scene. Describe the user's desired outcome, targets and constraints; do not send
+an arbitrary Python edit or replace cloud workflows with local bpy/bmesh code.
+Keep the selected local agent as the conversation coordinator. Inspect actual
+results and report failures honestly. If cloud editing fails, keep the partial
+scene, report the error and do not silently fall back to direct local editing.
+No private Fabric helper functions are installed locally. fabric_cloud_request
+also exposes public model/tool APIs for explicit capability discovery. Never claim a
 model or tool succeeded without its returned result. Ask real questions through
 request_user, and read get_user_notes between stages for user steering.
 Display generated images with show_image using their actual output path before
@@ -50,7 +55,7 @@ paint image/material or animation target, not only that the datablocks exist.
 Use render_scene for scene rendering. It runs the native background render job
 and waits without blocking the GUI. Do not call bpy.ops.render.render from a
 Python edit; first finish the camera, lights and render setup in the live scene,
-then call render_scene. Its completed output is connected to Rendering and can
+through fabric_cloud_edit, then call render_scene. Its completed output is connected to Rendering and can
 be displayed in chat with show_image. A cancelled/failed render is not success.
 Keep inspection images small. Use inspect_image for saved/runtime image paths
 or artifact IDs, and view_attachment for attached references. These return
@@ -66,16 +71,15 @@ def tool(name, description, properties=None, required=None):
 
 
 TOOLS = [
+    tool('fabric_cloud_edit', 'Delegate a requested scene edit to Fabric Cloud. The cloud runs its harness, skills and algorithms, applies edits to this same live scene, and returns the actual result. Progress, reference images, questions and Stop stay in this conversation.', {'prompt': {'type': 'string'}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['prompt']),
     tool('get_editing_context','Verify native editor targets, active object/material/paint image, visibility and pinned image editors for this conversation.'),
     tool('set_editing_context','Bind the owning scene object, assigned material and material image to its editing workspaces. Existing pinned editors are respected.',{'object':{'type':'string'},'material':{'type':'string'},'image':{'type':'string'}},['object']),
     tool('render_scene','Render the owning live scene with its camera and lighting. Waits for verified output while the GUI stays responsive. Returns the image path and native job status.',{'filepath':{'type':'string'},'width':{'type':'integer'},'height':{'type':'integer'},'samples':{'type':'integer'}}),
     tool('get_render_status','Inspect a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
     tool('cancel_render','Cancel a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
     tool('get_scene_info', 'Inspect objects, transforms, materials, frame and render dimensions in the owning live scene.', {'object': {'type': 'string'}}),
-    tool('execute_blender_code', 'Run actual bpy Python in the owning live scene. Print measurements or set result to a JSON value. Only standard bpy, bmesh and mathutils are provided; private Fabric helper functions are not installed.', {'code': {'type': 'string'}, 'mode': {'type': 'string', 'enum': ['edit']}}, ['code']),
     tool('blender_ui_info', 'Inspect the real native workspace, areas and mode.'),
     tool('blender_operator_info', 'Inspect a native Blender operator and its RNA arguments.', {'operator': {'type': 'string'}}, ['operator']),
-    tool('blender_operator', 'Run a native Blender operator. Inspect its arguments first.', {'operator': {'type': 'string'}, 'properties': {'type': 'object'}, 'editor': {'type': 'string'}}, ['operator']),
     tool('capture_viewport', 'Inspect the actual native viewport as an image.'),
     tool('get_user_notes', 'Read steering messages sent while this run is working.'),
     tool('request_user', 'Ask a question and wait for the actual user reply. Include image artifact IDs to show references for approval.', {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string'}}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['question']),
@@ -228,6 +232,11 @@ class LocalJob(cloud_sessions.Job):
         self.gemini_complete = False
         self.codex_complete = False
         self.codex_error = None
+        self.cloud_edit_lock = threading.Lock()
+        self.cloud_edit_job = None
+        self.cloud_edit_results = {}
+        self.cloud_edit_done = threading.Event()
+        self.cloud_edit_done.set()
         self.previous_sessions = []
         from .agent_images import AgentImages
         self.agent_images = AgentImages(self.folder / '.agent-previews')
@@ -250,6 +259,12 @@ class LocalJob(cloud_sessions.Job):
 
     def message(self, value):
         kind = value.get('type')
+        with self.cloud_edit_lock:cloud_edit = self.cloud_edit_job
+        if cloud_edit is not None and kind in {'note', 'answer', 'control', 'stop'}:
+            with self.question_lock:local_answer = kind == 'answer' and value.get('id') in self.answers
+            if not local_answer:
+                if kind == 'stop':self.stopped.set();self.terminate()
+                return cloud_edit.message(value)
         if kind == 'note':
             with self.note_lock:self.notes.append({'id': value['id'], 'message': value['message']})
         elif kind == 'answer':
@@ -298,7 +313,12 @@ class LocalJob(cloud_sessions.Job):
     def call(self, name, args):
         if self.backend=='fabric' and not self.adapter_ready.wait(timeout=5):raise RuntimeError('Local adapter handshake is incomplete.')
         if self.stopped.is_set():raise RuntimeError('Request stopped.')
+        if name in {'execute_blender_code', 'blender_operator', 'blender_ui'}:
+            raise RuntimeError('Scene edits must use fabric_cloud_edit so Fabric Cloud can run the appropriate harness, skills and algorithms.')
         cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': name.replace('_', ' ')})
+        if name == 'fabric_cloud_edit':
+            from .cloud_edits import run
+            return run(self, args.get('prompt'), args.get('artifacts'))
         if name == 'get_user_notes':
             with self.note_lock:notes, self.notes = self.notes, []
             if notes:cloud_sessions.emit(self.channel, {'kind': 'notes_taken', 'ids': [n['id'] for n in notes]})
@@ -541,6 +561,13 @@ class LocalJob(cloud_sessions.Job):
                 self.usage = {'total_tokens': sum(usage.get(k, 0) for k in ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']),
                               'cached_input_tokens': usage.get('cache_read_input_tokens', 0)}
 
+    def finish(self, result=None, stopped=False):
+        # A stopped CLI can exit before its MCP request unwinds. Wait for the
+        # cloud delegate to retain partial native changes before saving history.
+        if not self.cloud_edit_done.wait(timeout=35):
+            raise RuntimeError('Fabric Cloud edit is still stopping. Scene changes are kept; inspect the scene before retrying.')
+        return super().finish(result, stopped)
+
     def run(self):
         from .ui_commands import atomic_write
         stderr = []
@@ -690,6 +717,11 @@ class LocalJob(cloud_sessions.Job):
             return self.finish({'summary': self.summary, 'usage': self.usage})
         except Exception:
             self.terminate()
+            with self.cloud_edit_lock:child = self.cloud_edit_job
+            if child is not None:
+                self.stopped.set()
+                try:child.message({'type': 'stop'})
+                except Exception:pass
             raise
         finally:
             if self.process:

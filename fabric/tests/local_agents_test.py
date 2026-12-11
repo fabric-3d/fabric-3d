@@ -22,8 +22,10 @@ FIXTURE = Path(__file__).with_name('local_cli_fixture.py')
 class LocalAgents(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory();self.root = Path(self.temp.name)
+        from cloud_fake_server import FakeCloud
+        self.cloud_fixture = FakeCloud();self.cloud_fixture.auto_complete = True
         self.fixture = self.root / 'agent';self.fixture.write_bytes(FIXTURE.read_bytes());self.fixture.chmod(0o755)
-    def tearDown(self):self.temp.cleanup()
+    def tearDown(self):self.cloud_fixture.close();cloud.configure();self.temp.cleanup()
     def run_job(self, backend, stop=False, **extra):
         ready=patch.object(sessions,'native_ready',return_value=True)
         ready.start();self.addCleanup(ready.stop)
@@ -33,6 +35,7 @@ class LocalAgents(unittest.TestCase):
         def execute(tool, args, scene):
             self.assertEqual(threading.get_ident(), main);calls.append(tool)
             return {'objects': [], 'output': 'fixture'}, False
+        native.execute_cloud = lambda tool,args,scene,revision: execute(tool,args,scene)
         native.execute_local = execute;native.snapshot = lambda scene: {'meshes': []}
         args = {'jobId': 'job', 'sceneId': 'same-scene', 'agentBackend': backend, 'agent': 'all', 'prompt': 'Make a cube', 'progress': {'__fabric_channel__': 'events'}}
         args.update(extra)
@@ -56,7 +59,7 @@ class LocalAgents(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         if 'error' in result:raise result['error']
         self.events = events
-        self.assertEqual(calls, ['get_scene_info', 'execute_blender_code'])
+        self.assertEqual(calls, ['get_scene_info', 'import_asset'])
         self.assertEqual(result['value']['stopped'], stop)
         self.assertIsNotNone(job.session)
         if not stop:
@@ -296,12 +299,9 @@ class LocalAgents(unittest.TestCase):
         self.assertEqual(base64.b64decode(events[0]['base64']),IMAGE)
     def test_cli_mcp_upload_sends_reference_bytes_with_name_query(self):
         from cloud_fake_server import FakeCloud,IMAGE,TOKEN
-        server=FakeCloud();image=self.root/'to-upload.png';image.write_bytes(IMAGE)
-        cloud.configure(server.url,TOKEN)
-        try:
-            with patch.dict(os.environ,{'FABRIC_UPLOAD_FIXTURE':str(image)}):self.run_job('codex')
-            self.assertEqual(server.uploads,[{'name':'reference.png','data':IMAGE,'mime':'image/png'}])
-        finally:server.close();cloud.configure()
+        image=self.root/'to-upload.png';image.write_bytes(IMAGE)
+        with patch.dict(os.environ,{'FABRIC_UPLOAD_FIXTURE':str(image)}):self.run_job('codex')
+        self.assertEqual(self.cloud_fixture.uploads,[{'name':'reference.png','data':IMAGE,'mime':'image/png'}])
     def test_local_registry_works_when_cloud_rejects_agents(self):
         with patch.object(cloud, 'find_cli', return_value=str(self.fixture)):
             view = local.registry_fallback({'agents': [], 'error': 'Cloud rejected public agents'})

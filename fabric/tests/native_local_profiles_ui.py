@@ -5,6 +5,14 @@ import bpy,fabric_ui
 from fabric_ui import cloud_auth,cloud_connection,cloud_sessions,local_profiles,local_agent_setup,local_agents,local_agent_preferences as preferences,wk_bridge
 sys.path.insert(0,str(Path(__file__).parent))
 from account_fixture import Accounts
+from cloud_fake_server import FakeCloud, TOKEN
+# Account/settings fixtures remain separate from the cloud edit transport.
+edit_server=FakeCloud()
+local_init=local_agents.LocalJob.__init__
+def local_with_cloud(self,*args,**kwargs):
+ local_init(self,*args,**kwargs)
+ self.client=cloud_sessions.Client((edit_server.url,TOKEN));self.images.client=self.client
+local_agents.LocalJob.__init__=local_with_cloud
 assert os.environ.get('BLENDER_USER_CONFIG'),'Use an isolated profile.'
 server=Accounts();auth=cloud_auth.Session(server.url,server.store);cloud_auth._SESSIONS[server.url]=auth
 cloud_connection.configure(server.url);cloud_connection.find_cli=lambda _:None;auth.token();auth.welcomed()

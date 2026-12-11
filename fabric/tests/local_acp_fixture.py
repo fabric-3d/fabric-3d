@@ -26,7 +26,9 @@ for line in sys.stdin:
         assert '-I' in config['args'] and '-u' in config['args']
         child=subprocess.Popen([config['command'],*config['args']],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         rpc('initialize',{'protocolVersion':'2024-11-05'})
-        assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
+        advertised = {t['name'] for t in rpc('tools/list')['tools']}
+        assert {'get_scene_info','fabric_cloud_edit'} <= advertised
+        assert not {'execute_blender_code','blender_operator'} & advertised
         if method=='session/load':
             assert params['sessionId']==session;notify('REPLAYED HISTORY MUST NOT APPEAR')
         respond(identity,{'sessionId':session,'configOptions':[{'id':'model','category':'model','type':'select','options':[{'value':'fixture-model','name':'Fixture'}],'currentValue':'fixture-model'}]})
@@ -39,7 +41,7 @@ for line in sys.stdin:
             assert picture['content'][0]['type']=='image'
         info=rpc('tools/call',{'name':'get_scene_info'});assert not info.get('isError'),info
         notify('Connected to the actual Fabric native tool bridge.')
-        edited=rpc('tools/call',{'name':'execute_blender_code','arguments':{'code':"bpy.ops.mesh.primitive_cube_add(location=(4,3,2))\nbpy.context.object.name='Local Fixture Cube'",'mode':'edit'}})
+        edited = rpc('tools/call', {'name': 'fabric_cloud_edit', 'arguments': {'prompt': 'Create a cube named Local Fixture Cube at (4,3,2).'}})
         assert not edited.get('isError'),edited
         answer=rpc('tools/call',{'name':'request_user','arguments':{'question':'Keep this local-agent cube?','options':['Keep cube','Stop']}})
         assert not answer.get('isError'),answer
