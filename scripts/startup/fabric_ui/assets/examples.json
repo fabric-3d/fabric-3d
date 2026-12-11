@@ -1,0 +1,525 @@
+{
+  "version": 1,
+  "examples": [
+    {
+      "key": "cat",
+      "title": "Example - Scene",
+      "file": "cat.blend",
+      "scene": "Example - Scene",
+      "conversation": "cat.json",
+      "description": "Create a cat from an image reference and refine its low-poly geometry.",
+      "bytes": 69168168,
+      "unpacked_bytes": 69164072,
+      "sha256": "73597373fe6d8bfc5660dcf9fa2f5ec72fcb8039a88e559116a32df781217262",
+      "url": "https://cloud.fabric3d.ai/examples/v1/cat-73597373fe6d8bfc.zip",
+      "files": {
+        "cat.blend": {
+          "bytes": 40744256,
+          "sha256": "411e43651ec479cffb4dc4ce48b4ffdedb7da28d203c704a2ee467e9bfd715dd"
+        },
+        "cat.json": {
+          "bytes": 32862,
+          "sha256": "60994dba9bea572e16a3852ebcbd3daa83f74af5806de566148cc30def0059a3"
+        },
+        "blobs/0ac618dd584d6574ac023bf378c5e9f9a9d1e825691ccaa8e89313e6a1ceb4d2": {
+          "bytes": 820213,
+          "sha256": "0ac618dd584d6574ac023bf378c5e9f9a9d1e825691ccaa8e89313e6a1ceb4d2"
+        },
+        "blobs/218c90cd759e27155cdd1626b7bbc869775930694bf5da8b67c877afbde361ec": {
+          "bytes": 263472,
+          "sha256": "218c90cd759e27155cdd1626b7bbc869775930694bf5da8b67c877afbde361ec"
+        },
+        "blobs/39442971f2a98bb5a75f52800aaaec6ebb95e65737ebcb9622b2a78fd9b6212a": {
+          "bytes": 2112775,
+          "sha256": "39442971f2a98bb5a75f52800aaaec6ebb95e65737ebcb9622b2a78fd9b6212a"
+        },
+        "blobs/593365433e0e1fb45dbfba38185e53d2be9ed485e2f4235a220b43a5d5960a0f": {
+          "bytes": 1884615,
+          "sha256": "593365433e0e1fb45dbfba38185e53d2be9ed485e2f4235a220b43a5d5960a0f"
+        },
+        "blobs/6c649cd0e65770293c95ba5114ee582133bf9700b5cffb053f980b3f9bbb7266": {
+          "bytes": 880775,
+          "sha256": "6c649cd0e65770293c95ba5114ee582133bf9700b5cffb053f980b3f9bbb7266"
+        },
+        "blobs/7756898813de47832a0786adfe3adf56ab79562c6ea68e0b454aa8a9a64fafba": {
+          "bytes": 627988,
+          "sha256": "7756898813de47832a0786adfe3adf56ab79562c6ea68e0b454aa8a9a64fafba"
+        },
+        "blobs/78d88c69da2ab2b450f584375e7f6694a32446b94d9534dfde66cd5cb2fc0c59": {
+          "bytes": 3739532,
+          "sha256": "78d88c69da2ab2b450f584375e7f6694a32446b94d9534dfde66cd5cb2fc0c59"
+        },
+        "blobs/80cf69d233c688af19bdb7834e4d67e4bc3a680a11b7f55b512ff10708adf0c5": {
+          "bytes": 2060077,
+          "sha256": "80cf69d233c688af19bdb7834e4d67e4bc3a680a11b7f55b512ff10708adf0c5"
+        },
+        "blobs/86909b404fa960e5ff7960b5c47bec9b1012a683df80a9f32c29f2112c8d9bb1": {
+          "bytes": 1116336,
+          "sha256": "86909b404fa960e5ff7960b5c47bec9b1012a683df80a9f32c29f2112c8d9bb1"
+        },
+        "blobs/aeb27617e434d68df9871bd4b6014baecaabf1364288c603e6faec9b3e62f232": {
+          "bytes": 396105,
+          "sha256": "aeb27617e434d68df9871bd4b6014baecaabf1364288c603e6faec9b3e62f232"
+        },
+        "blobs/c7f020c7165c77ed8c1c8754c8fc020fad5f1a6d12fef8bf12acce13e12ffdca": {
+          "bytes": 1670414,
+          "sha256": "c7f020c7165c77ed8c1c8754c8fc020fad5f1a6d12fef8bf12acce13e12ffdca"
+        },
+        "blobs/d28359ee93b7b25f20919faddbaec4da62127f5388f507244c7e4d73b6c0d0d0": {
+          "bytes": 1106534,
+          "sha256": "d28359ee93b7b25f20919faddbaec4da62127f5388f507244c7e4d73b6c0d0d0"
+        },
+        "blobs/d79ef9fbd5a51439a2d9e92c9d6256917ad2631ada95ddb42adc929129c93e43": {
+          "bytes": 950083,
+          "sha256": "d79ef9fbd5a51439a2d9e92c9d6256917ad2631ada95ddb42adc929129c93e43"
+        },
+        "blobs/dde718000e11116b8bf5b775ecc7827a68f9b333fa1e81fff3ed0062da6ade67": {
+          "bytes": 950310,
+          "sha256": "dde718000e11116b8bf5b775ecc7827a68f9b333fa1e81fff3ed0062da6ade67"
+        },
+        "blobs/e2327cb4c1294362dc6b1d3dbb835db447c102772560e72879c9ef7fed67ac14": {
+          "bytes": 1678447,
+          "sha256": "e2327cb4c1294362dc6b1d3dbb835db447c102772560e72879c9ef7fed67ac14"
+        },
+        "blobs/e2f863f39d78bbae7821f0562d81691491b0085542e0577037af9adcce458ce9": {
+          "bytes": 3536532,
+          "sha256": "e2f863f39d78bbae7821f0562d81691491b0085542e0577037af9adcce458ce9"
+        },
+        "blobs/e8041452de692e2bbd9536e60b6e07271ada5aa1c4427b034664c106ec9627f5": {
+          "bytes": 3334179,
+          "sha256": "e8041452de692e2bbd9536e60b6e07271ada5aa1c4427b034664c106ec9627f5"
+        },
+        "blobs/e80ad81c8abc7744d9943af64fd9adf26d9ded4986897d637d19d9aa4b163ebe": {
+          "bytes": 1258567,
+          "sha256": "e80ad81c8abc7744d9943af64fd9adf26d9ded4986897d637d19d9aa4b163ebe"
+        }
+      }
+    },
+    {
+      "key": "fairy",
+      "title": "Example - 3D Printing",
+      "file": "fairy.blend",
+      "scene": "Example - 3D Printing",
+      "conversation": "fairy.json",
+      "description": "A layered character workflow with detailed geometry for 3D printing.",
+      "bytes": 205911682,
+      "unpacked_bytes": 205909090,
+      "sha256": "df87b68b3f8ac85623cfe8ddc2194bd97f6488c73f33a919490ec8afd13d7af6",
+      "url": "https://cloud.fabric3d.ai/examples/v1/fairy-df87b68b3f8ac856.zip",
+      "files": {
+        "fairy.blend": {
+          "bytes": 198169646,
+          "sha256": "a5e6ad2e5b1a0d93d8ca21ee27efdb99c8e607d88f98c357f4ca6856ea00cb53"
+        },
+        "fairy.json": {
+          "bytes": 69731,
+          "sha256": "d0f3993d911d6539b714575e672428750429e597fd15c7a406910e49bb228349"
+        },
+        "blobs/309152d744edb4cf5a998e7c75ff9011ed8d4e4ddd844d184db798a51d9f0151": {
+          "bytes": 807299,
+          "sha256": "309152d744edb4cf5a998e7c75ff9011ed8d4e4ddd844d184db798a51d9f0151"
+        },
+        "blobs/30b7529fb17f4a62f2e9ce98bcc2d0d5b87e7afaaa3667d414e5250237c644a2": {
+          "bytes": 10731,
+          "sha256": "30b7529fb17f4a62f2e9ce98bcc2d0d5b87e7afaaa3667d414e5250237c644a2"
+        },
+        "blobs/363e9542b49cba721544be2a123b527751513e1ffc0851fa574daf81f173ec4c": {
+          "bytes": 458150,
+          "sha256": "363e9542b49cba721544be2a123b527751513e1ffc0851fa574daf81f173ec4c"
+        },
+        "blobs/3f7ba7ca3efbdfbe56d15245c8b7798815881990e3fcad67551455c6f17510a4": {
+          "bytes": 1671694,
+          "sha256": "3f7ba7ca3efbdfbe56d15245c8b7798815881990e3fcad67551455c6f17510a4"
+        },
+        "blobs/40ac5e0778a7dc2202176cfd67e312973819ec6e72ad759ba676a553845350cb": {
+          "bytes": 447486,
+          "sha256": "40ac5e0778a7dc2202176cfd67e312973819ec6e72ad759ba676a553845350cb"
+        },
+        "blobs/6bf2ff34d10f697cc7bb63ae551c498da9e7a32d868c584003f56412f9b6908a": {
+          "bytes": 457343,
+          "sha256": "6bf2ff34d10f697cc7bb63ae551c498da9e7a32d868c584003f56412f9b6908a"
+        },
+        "blobs/94530a37477b5ef1350ed0bfcdc0912e5abb6a723c75b63144da6f5758410603": {
+          "bytes": 447673,
+          "sha256": "94530a37477b5ef1350ed0bfcdc0912e5abb6a723c75b63144da6f5758410603"
+        },
+        "blobs/a86c499c85eae63230fdf987ee1219b639397f9a91137331fd2f09c32c717afb": {
+          "bytes": 792337,
+          "sha256": "a86c499c85eae63230fdf987ee1219b639397f9a91137331fd2f09c32c717afb"
+        },
+        "blobs/c5782916b6debfac61607346d6e0878e7af39d6a1f5a7ebf9e1f7fe95e16d134": {
+          "bytes": 779883,
+          "sha256": "c5782916b6debfac61607346d6e0878e7af39d6a1f5a7ebf9e1f7fe95e16d134"
+        },
+        "blobs/e5182229b973475af89f09685e3343caf79a1692c3bc941c08e0537313d3a578": {
+          "bytes": 1786490,
+          "sha256": "e5182229b973475af89f09685e3343caf79a1692c3bc941c08e0537313d3a578"
+        },
+        "blobs/ed5b0f13bfedfb50cef92bbe7cde658ef8b554c1f3b5b4cebe12e065ac416c0b": {
+          "bytes": 10627,
+          "sha256": "ed5b0f13bfedfb50cef92bbe7cde658ef8b554c1f3b5b4cebe12e065ac416c0b"
+        }
+      }
+    },
+    {
+      "key": "monkey",
+      "title": "Example - Character",
+      "file": "monkey.blend",
+      "scene": "Example - Character",
+      "conversation": "monkey.json",
+      "description": "Build and refine a complete character, from references to a full-body model.",
+      "bytes": 72116244,
+      "unpacked_bytes": 72114296,
+      "sha256": "ae7579404c35854ce0ecf5bdfd685c4051d2b310998649e394e9f4f0e134dd2c",
+      "url": "https://cloud.fabric3d.ai/examples/v1/monkey-ae7579404c35854c.zip",
+      "files": {
+        "monkey.blend": {
+          "bytes": 61805732,
+          "sha256": "be507b1b47ea60ed6527f52cc45c7bd80dcb33b62a116102744d12e32adf21a3"
+        },
+        "monkey.json": {
+          "bytes": 30427,
+          "sha256": "3f9e778b28db3371f95eeaadc2a46652b00c1f30ba96c978a3c91213972fdc0f"
+        },
+        "blobs/2ad4f643b6d58f9030684c1d1efd2c48da85ef3a4119ca4116749f0bbe85a827": {
+          "bytes": 2440906,
+          "sha256": "2ad4f643b6d58f9030684c1d1efd2c48da85ef3a4119ca4116749f0bbe85a827"
+        },
+        "blobs/3896bcd6e895713481a7fe3e8fa557510af1aa4a3815d0b5ebcda7cf5f9e055a": {
+          "bytes": 703401,
+          "sha256": "3896bcd6e895713481a7fe3e8fa557510af1aa4a3815d0b5ebcda7cf5f9e055a"
+        },
+        "blobs/554b0fe6d1e7bfd61ba6a144f29f770a2d049deaff335b34abc34cb376d01e7c": {
+          "bytes": 155255,
+          "sha256": "554b0fe6d1e7bfd61ba6a144f29f770a2d049deaff335b34abc34cb376d01e7c"
+        },
+        "blobs/a205275a13636c2c8d316157d89adf9b76732fd8d86654b89ae128bf173bc11c": {
+          "bytes": 2465702,
+          "sha256": "a205275a13636c2c8d316157d89adf9b76732fd8d86654b89ae128bf173bc11c"
+        },
+        "blobs/a8586e3e8329fa64f29dfc1fdd1dfcf66359c5b07ee10655368fc8cd58e3cb87": {
+          "bytes": 713411,
+          "sha256": "a8586e3e8329fa64f29dfc1fdd1dfcf66359c5b07ee10655368fc8cd58e3cb87"
+        },
+        "blobs/e18b641cdfb9a3a15516c33b804dae6b5ba0438244bbd6f4d06eca1f7e0b2838": {
+          "bytes": 1692251,
+          "sha256": "e18b641cdfb9a3a15516c33b804dae6b5ba0438244bbd6f4d06eca1f7e0b2838"
+        },
+        "blobs/ee731f5b1e9c36f78ea784cede30d48738d07b4d81414df3b44f5e9a9c89d1c4": {
+          "bytes": 221941,
+          "sha256": "ee731f5b1e9c36f78ea784cede30d48738d07b4d81414df3b44f5e9a9c89d1c4"
+        },
+        "blobs/fb58cadae0aa09e192d62a433fb45ae8022f982aba31af9708c839029b5648cd": {
+          "bytes": 1885270,
+          "sha256": "fb58cadae0aa09e192d62a433fb45ae8022f982aba31af9708c839029b5648cd"
+        }
+      }
+    },
+    {
+      "key": "robot",
+      "title": "Example - Scene 2",
+      "file": "robot.blend",
+      "scene": "Example - Scene 2",
+      "conversation": "robot.json",
+      "description": "Create and refine a robot with remeshing and materials.",
+      "bytes": 34678066,
+      "unpacked_bytes": 34676770,
+      "sha256": "250068312f67d05336c81a171bfcacee03c4d33e361d4215f6c0c870896b68df",
+      "url": "https://cloud.fabric3d.ai/examples/v1/robot-250068312f67d053.zip",
+      "files": {
+        "robot.blend": {
+          "bytes": 31232579,
+          "sha256": "7fc69a3b5877be2d56458b2862fc9a477adb70c4d256ac0f2f3da4101abf4610"
+        },
+        "robot.json": {
+          "bytes": 17393,
+          "sha256": "875c7d46069fd99bf8e7e4a6fce0c6fe424417407a687447d099d00bc32e4eb3"
+        },
+        "blobs/02d920a29b6160bdba5d475eee083a8375fb376927b5ecc2da7ea5b999eb7895": {
+          "bytes": 963467,
+          "sha256": "02d920a29b6160bdba5d475eee083a8375fb376927b5ecc2da7ea5b999eb7895"
+        },
+        "blobs/3f4c3621ae3f895caaa120586f3dba089129f87df81c2b0ab437b71ff2cd9a07": {
+          "bytes": 635914,
+          "sha256": "3f4c3621ae3f895caaa120586f3dba089129f87df81c2b0ab437b71ff2cd9a07"
+        },
+        "blobs/4aaca195cadbd5c60e29f51684ccecb65470142e638dd041cd85e00ca8519992": {
+          "bytes": 392823,
+          "sha256": "4aaca195cadbd5c60e29f51684ccecb65470142e638dd041cd85e00ca8519992"
+        },
+        "blobs/bc37412230b35574b9843ecd91b99abe2a50ebd0f7c3a120e19afea0a1f950ae": {
+          "bytes": 1005940,
+          "sha256": "bc37412230b35574b9843ecd91b99abe2a50ebd0f7c3a120e19afea0a1f950ae"
+        },
+        "blobs/f054b7507e3959b59034ef59447936b4a1b26b807039e2c21de51c00b2552b49": {
+          "bytes": 428654,
+          "sha256": "f054b7507e3959b59034ef59447936b4a1b26b807039e2c21de51c00b2552b49"
+        }
+      }
+    },
+    {
+      "key": "wizard",
+      "title": "Example - Character 2",
+      "file": "wizard.blend",
+      "scene": "Example - Character 2",
+      "conversation": "wizard.json",
+      "description": "Explore a detailed wizard scene, its objects and materials. Scene only.",
+      "bytes": 48797441,
+      "unpacked_bytes": 48797221,
+      "sha256": "a2de282d294fda67d94ab523a08d1a599df898b890cf01560bb6a547bcc804be",
+      "url": "https://cloud.fabric3d.ai/examples/v1/wizard-a2de282d294fda67.zip",
+      "files": {
+        "wizard.blend": {
+          "bytes": 48797190,
+          "sha256": "3a5ad6e1db0691a392ff5d27c7aa7dd5bf5f14b2e480723fc3699c78f6281250"
+        },
+        "wizard.json": {
+          "bytes": 31,
+          "sha256": "1c98672aec0509fe3a95594e8db7424bf22e2009e2f2d3c136e018c471064b05"
+        }
+      }
+    },
+    {
+      "key": "home",
+      "title": "Example - Home Design",
+      "file": "home.blend",
+      "scene": "Example - Home Design",
+      "conversation": "home.json",
+      "description": "Reconstruct a home layout from visual references and refine its architectural details.",
+      "bytes": 68119699,
+      "unpacked_bytes": 68107607,
+      "sha256": "f93940f64d14581a8c96807345e19014d1fd8c9ea934b586a4ec671598cb9001",
+      "url": "https://cloud.fabric3d.ai/examples/v1/home-f93940f64d14581a.zip",
+      "files": {
+        "home.blend": {
+          "bytes": 9625899,
+          "sha256": "b19f37c1059039c17e17e0d5ecc9b747b4a50f7597ac4baaa7c58d37fb7e7b43"
+        },
+        "home.json": {
+          "bytes": 85153,
+          "sha256": "dc9f40ac1e34fe43f3f80846ef2583a58bbc520ccd0ad3d9e47e400d7b3eefaa"
+        },
+        "blobs/0811f92d2db35150cd86f5370a8fe16d4c6355044950c23b7b883f9d768795f7": {
+          "bytes": 756921,
+          "sha256": "0811f92d2db35150cd86f5370a8fe16d4c6355044950c23b7b883f9d768795f7"
+        },
+        "blobs/08993bc577535d147ff5155062e2fcabbbba48f186fdab5ba21f93fec3fabf3a": {
+          "bytes": 575276,
+          "sha256": "08993bc577535d147ff5155062e2fcabbbba48f186fdab5ba21f93fec3fabf3a"
+        },
+        "blobs/09ad69690e32dd7a6b37633a95fd6121c3c59bf60ae815eaf2ba0413297c99e2": {
+          "bytes": 1840076,
+          "sha256": "09ad69690e32dd7a6b37633a95fd6121c3c59bf60ae815eaf2ba0413297c99e2"
+        },
+        "blobs/09fd89429d99d42ac0c54cd03e4f604b51d1500860badd136a8b8287da34a794": {
+          "bytes": 587013,
+          "sha256": "09fd89429d99d42ac0c54cd03e4f604b51d1500860badd136a8b8287da34a794"
+        },
+        "blobs/0a84119257294622fc6b48f457c294986263fbba93b196fab424b19437096543": {
+          "bytes": 575041,
+          "sha256": "0a84119257294622fc6b48f457c294986263fbba93b196fab424b19437096543"
+        },
+        "blobs/0c3cfde357d880be898af4d8b138eb8e321163e896d59965e01f0f6f131c0b36": {
+          "bytes": 746958,
+          "sha256": "0c3cfde357d880be898af4d8b138eb8e321163e896d59965e01f0f6f131c0b36"
+        },
+        "blobs/0d899dcb99f3e6563c73eab83aa59e663d7f136085cc21b4699246c2cf2d4a9f": {
+          "bytes": 760374,
+          "sha256": "0d899dcb99f3e6563c73eab83aa59e663d7f136085cc21b4699246c2cf2d4a9f"
+        },
+        "blobs/175b1a4e28710b1baa5d92862dcd21b59bb5dff4c33410b2ceb63433b5c31fd8": {
+          "bytes": 2053241,
+          "sha256": "175b1a4e28710b1baa5d92862dcd21b59bb5dff4c33410b2ceb63433b5c31fd8"
+        },
+        "blobs/1a43546de9199fd0e2338c6c0f54f76fabbbd9d3ed52830ab3dce78c1c8a09d7": {
+          "bytes": 2068483,
+          "sha256": "1a43546de9199fd0e2338c6c0f54f76fabbbd9d3ed52830ab3dce78c1c8a09d7"
+        },
+        "blobs/1ebbffb8cec400e08fcfa73531a301016d7df8a6488ded16791ddbbba59d321a": {
+          "bytes": 2228492,
+          "sha256": "1ebbffb8cec400e08fcfa73531a301016d7df8a6488ded16791ddbbba59d321a"
+        },
+        "blobs/2280fdba4a55c3fd88a77f6edd860b52907227a0c244a761e0f2263b4c49926a": {
+          "bytes": 1095822,
+          "sha256": "2280fdba4a55c3fd88a77f6edd860b52907227a0c244a761e0f2263b4c49926a"
+        },
+        "blobs/246d3fe1e3aceb3d86f69c21ece5faffdd97b089110065b3fc3c14ae1ab9e2cf": {
+          "bytes": 602657,
+          "sha256": "246d3fe1e3aceb3d86f69c21ece5faffdd97b089110065b3fc3c14ae1ab9e2cf"
+        },
+        "blobs/26249faeacc07144e94424204bb87bf4bde4ea10b01a348225f90c4d303936a4": {
+          "bytes": 1227580,
+          "sha256": "26249faeacc07144e94424204bb87bf4bde4ea10b01a348225f90c4d303936a4"
+        },
+        "blobs/2785a912044ca4ba315fd1692f066af03f23fee828d65d93d889f4ff1324c541": {
+          "bytes": 700818,
+          "sha256": "2785a912044ca4ba315fd1692f066af03f23fee828d65d93d889f4ff1324c541"
+        },
+        "blobs/2bcd49c10db98c3d24008e900266686bc80b0f265eadc04bcbf74d75c4b6b8c9": {
+          "bytes": 694194,
+          "sha256": "2bcd49c10db98c3d24008e900266686bc80b0f265eadc04bcbf74d75c4b6b8c9"
+        },
+        "blobs/38175ab03f803efae7e8a2b4b7c294ed52f43ca2ae3a370950feaa84b994d23b": {
+          "bytes": 570015,
+          "sha256": "38175ab03f803efae7e8a2b4b7c294ed52f43ca2ae3a370950feaa84b994d23b"
+        },
+        "blobs/3f8a03c61677244c457bedb46ef1580edf900bc695816f8575dddf85309f7cee": {
+          "bytes": 484265,
+          "sha256": "3f8a03c61677244c457bedb46ef1580edf900bc695816f8575dddf85309f7cee"
+        },
+        "blobs/418faa15561db1bf0abb4e353ed31497fa1120c03e535333eb37730c2cd2a524": {
+          "bytes": 669441,
+          "sha256": "418faa15561db1bf0abb4e353ed31497fa1120c03e535333eb37730c2cd2a524"
+        },
+        "blobs/419617bebdacca3e79f483ae533562b6361f373dddca154b75035207a9af418f": {
+          "bytes": 1225342,
+          "sha256": "419617bebdacca3e79f483ae533562b6361f373dddca154b75035207a9af418f"
+        },
+        "blobs/4aa2978887e9cb864b0d47abeee1a7827d2693e97c58b91a5a575f32577bae64": {
+          "bytes": 619076,
+          "sha256": "4aa2978887e9cb864b0d47abeee1a7827d2693e97c58b91a5a575f32577bae64"
+        },
+        "blobs/57876d5c96d42c471e09cf5952ca65bd88ca05e0565a72c00cb9ca42f1761e8c": {
+          "bytes": 176549,
+          "sha256": "57876d5c96d42c471e09cf5952ca65bd88ca05e0565a72c00cb9ca42f1761e8c"
+        },
+        "blobs/5f77b31b302168f76aea00f07beb9ba89a71c1500960a683b6b220974325a0fb": {
+          "bytes": 1961098,
+          "sha256": "5f77b31b302168f76aea00f07beb9ba89a71c1500960a683b6b220974325a0fb"
+        },
+        "blobs/6088f712b422a754368f3fe0c3cd8dab319d2baac04fa958bb10c3d4daa2c12e": {
+          "bytes": 1097255,
+          "sha256": "6088f712b422a754368f3fe0c3cd8dab319d2baac04fa958bb10c3d4daa2c12e"
+        },
+        "blobs/668fb12aef93a027c01ffa49e14afb0275e0a71255f7a2432121dd2a5b65f2cc": {
+          "bytes": 752898,
+          "sha256": "668fb12aef93a027c01ffa49e14afb0275e0a71255f7a2432121dd2a5b65f2cc"
+        },
+        "blobs/6a86390f86eed776e92a35734d625f99472244f7fd54220e1276fd7a00f738b1": {
+          "bytes": 1224872,
+          "sha256": "6a86390f86eed776e92a35734d625f99472244f7fd54220e1276fd7a00f738b1"
+        },
+        "blobs/6b6893f964266684b331778c168cbe58efe68057d5ca0bb72c3bf864caaafc6c": {
+          "bytes": 1046557,
+          "sha256": "6b6893f964266684b331778c168cbe58efe68057d5ca0bb72c3bf864caaafc6c"
+        },
+        "blobs/708adf29b8cab7e394a4284e587a581aba0e4f1c661beebe55c9df7adeba8f7a": {
+          "bytes": 531521,
+          "sha256": "708adf29b8cab7e394a4284e587a581aba0e4f1c661beebe55c9df7adeba8f7a"
+        },
+        "blobs/72cd94af488321491568287ab8179be42a046c327d9d8ccfe0274b93a14d9afa": {
+          "bytes": 650216,
+          "sha256": "72cd94af488321491568287ab8179be42a046c327d9d8ccfe0274b93a14d9afa"
+        },
+        "blobs/78b6478ec98869b725f2b8c35fcb39f21eb40e3d316fd16314aa7d4205540af8": {
+          "bytes": 1909181,
+          "sha256": "78b6478ec98869b725f2b8c35fcb39f21eb40e3d316fd16314aa7d4205540af8"
+        },
+        "blobs/795287d26bd3712bae0a3bbca08d5ea1a6a47b82dd7fc1689e114d953428a357": {
+          "bytes": 725766,
+          "sha256": "795287d26bd3712bae0a3bbca08d5ea1a6a47b82dd7fc1689e114d953428a357"
+        },
+        "blobs/7d85a65d048aa3583ef795d234f34c1b00c50d832e200b38ed25e49e2d4ac288": {
+          "bytes": 932982,
+          "sha256": "7d85a65d048aa3583ef795d234f34c1b00c50d832e200b38ed25e49e2d4ac288"
+        },
+        "blobs/8bb680ca99af7e26b7e4c512447c55f7fcd3e98c3242f3ecc8c65a4893ab81ab": {
+          "bytes": 1902717,
+          "sha256": "8bb680ca99af7e26b7e4c512447c55f7fcd3e98c3242f3ecc8c65a4893ab81ab"
+        },
+        "blobs/8be153fc1a4c21dfd2045ec10698cfd8e4b54d084c7c710f1b269afb57c3462d": {
+          "bytes": 1652011,
+          "sha256": "8be153fc1a4c21dfd2045ec10698cfd8e4b54d084c7c710f1b269afb57c3462d"
+        },
+        "blobs/8f57604fcff3d51db06304afffa30df17ae10ed466ce278eec3fe88beed69f9c": {
+          "bytes": 582465,
+          "sha256": "8f57604fcff3d51db06304afffa30df17ae10ed466ce278eec3fe88beed69f9c"
+        },
+        "blobs/8ff180219fb59285b7c96000dd2aa044d8e69c80857876a6b326ac7ad1ffce36": {
+          "bytes": 577506,
+          "sha256": "8ff180219fb59285b7c96000dd2aa044d8e69c80857876a6b326ac7ad1ffce36"
+        },
+        "blobs/9f4168a4d8f43a9e2d17a23518672136aa403fafc42bdcae0610c1e0000f1e93": {
+          "bytes": 814029,
+          "sha256": "9f4168a4d8f43a9e2d17a23518672136aa403fafc42bdcae0610c1e0000f1e93"
+        },
+        "blobs/9fc3ce0f48c98e77b9bc23ad7382729c03f9b758b547bb69b9fe1e6ae897f6b1": {
+          "bytes": 570083,
+          "sha256": "9fc3ce0f48c98e77b9bc23ad7382729c03f9b758b547bb69b9fe1e6ae897f6b1"
+        },
+        "blobs/a33c744e838db71105171348090eb0d222b266e83b625f49c1db72aceac7dd15": {
+          "bytes": 1268975,
+          "sha256": "a33c744e838db71105171348090eb0d222b266e83b625f49c1db72aceac7dd15"
+        },
+        "blobs/a4847758b935f22be3f17d6607108781a879faf79881f61d8efdb144d76bda6c": {
+          "bytes": 746702,
+          "sha256": "a4847758b935f22be3f17d6607108781a879faf79881f61d8efdb144d76bda6c"
+        },
+        "blobs/a6203dc4911023d8fd0694e3668b47a3ae7efdd8f40212c09c0692e2751bf1a1": {
+          "bytes": 766893,
+          "sha256": "a6203dc4911023d8fd0694e3668b47a3ae7efdd8f40212c09c0692e2751bf1a1"
+        },
+        "blobs/a7cc73ae8e5c4545049943e2d79e54fbf82d26b003be2c1f526936754f205e93": {
+          "bytes": 638162,
+          "sha256": "a7cc73ae8e5c4545049943e2d79e54fbf82d26b003be2c1f526936754f205e93"
+        },
+        "blobs/b82ca80fd30a9fd36fe7b9f441e797339d7c8b9f4c3f4f95fc04dccdd5b454c6": {
+          "bytes": 2042354,
+          "sha256": "b82ca80fd30a9fd36fe7b9f441e797339d7c8b9f4c3f4f95fc04dccdd5b454c6"
+        },
+        "blobs/bc46795f3ffbe9cb753813dd98c83af1fc3e77c4f721e54ddcb70170c3751022": {
+          "bytes": 1072782,
+          "sha256": "bc46795f3ffbe9cb753813dd98c83af1fc3e77c4f721e54ddcb70170c3751022"
+        },
+        "blobs/c58690f8c6d8c8d01f85cc79f406bd96612030bf9a54ce600f5805153e7da3bc": {
+          "bytes": 1718180,
+          "sha256": "c58690f8c6d8c8d01f85cc79f406bd96612030bf9a54ce600f5805153e7da3bc"
+        },
+        "blobs/c7982bc74526a9964d813fc3288569fdc5e9778dbe0ed9304d4aabf0dc2ac18d": {
+          "bytes": 691112,
+          "sha256": "c7982bc74526a9964d813fc3288569fdc5e9778dbe0ed9304d4aabf0dc2ac18d"
+        },
+        "blobs/cd73bb0bdbd122a73ae282483dd1dd5dd798d1aa2cb6f25d696f5373c71443c7": {
+          "bytes": 945376,
+          "sha256": "cd73bb0bdbd122a73ae282483dd1dd5dd798d1aa2cb6f25d696f5373c71443c7"
+        },
+        "blobs/ce0c9c726bfa39ffcba18e4763667a0b165c506d8ae515f77a308799b73623fd": {
+          "bytes": 555519,
+          "sha256": "ce0c9c726bfa39ffcba18e4763667a0b165c506d8ae515f77a308799b73623fd"
+        },
+        "blobs/cee43423142aab176de688a3f2b777bbd59de133cb82500bb4e182a83a99cbd1": {
+          "bytes": 2649115,
+          "sha256": "cee43423142aab176de688a3f2b777bbd59de133cb82500bb4e182a83a99cbd1"
+        },
+        "blobs/d927349c182467a29f3b06916f8257dc0d92230cf9466d58043e3912868bb1e3": {
+          "bytes": 455820,
+          "sha256": "d927349c182467a29f3b06916f8257dc0d92230cf9466d58043e3912868bb1e3"
+        },
+        "blobs/dd0164328ac0358a284235b4d77c5c3e0e3e6948dd2544e64ef6785c9b28f22b": {
+          "bytes": 1229479,
+          "sha256": "dd0164328ac0358a284235b4d77c5c3e0e3e6948dd2544e64ef6785c9b28f22b"
+        },
+        "blobs/df2169a0cd60048873321b350467a1623fe4265f699c23a92ea9e58f543b4ab9": {
+          "bytes": 2020859,
+          "sha256": "df2169a0cd60048873321b350467a1623fe4265f699c23a92ea9e58f543b4ab9"
+        },
+        "blobs/e76933c5751cb5ed81fbb785260a5a01be9ff797dc851195aa7aeb82f739a087": {
+          "bytes": 2180220,
+          "sha256": "e76933c5751cb5ed81fbb785260a5a01be9ff797dc851195aa7aeb82f739a087"
+        },
+        "blobs/e9f87c2ea980094ea05bcb25df8594a3f1d6cc23fa6c324d45ce858f6ddc1a0e": {
+          "bytes": 581577,
+          "sha256": "e9f87c2ea980094ea05bcb25df8594a3f1d6cc23fa6c324d45ce858f6ddc1a0e"
+        },
+        "blobs/edfc02228c273168396ad0aa39b9e236fc31c76ba7de1672e442e37c3fffa376": {
+          "bytes": 1161457,
+          "sha256": "edfc02228c273168396ad0aa39b9e236fc31c76ba7de1672e442e37c3fffa376"
+        },
+        "blobs/f81af45c1be6779c683216b80441371f07d246bcebf75eb9c4790d75d5b93c9a": {
+          "bytes": 483182,
+          "sha256": "f81af45c1be6779c683216b80441371f07d246bcebf75eb9c4790d75d5b93c9a"
+        }
+      }
+    }
+  ]
+}

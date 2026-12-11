@@ -2,7 +2,7 @@
 //
 // Over the 3D viewport a drop imports into the scene, as File > Import does: 3D models land at
 // the drop point, images become textured planes facing the view (Blender's "Import Images as
-// Planes"; scene_drop_import.py), all in one undo step. Over the Storyboard they become cards;
+// Planes"; scene_drop_import.py), all in one undo step;
 // anywhere else they attach to the chat, as before.
 //
 // Plain functions, so Node tests can load them.
@@ -15,11 +15,10 @@
   const isImage = file => IMAGE.test(file?.name ?? '');
   const SUPPORTED = 'Fabric imports 3D models (GLB, glTF, FBX, OBJ, BLEND, STL, PLY) and images (PNG, JPEG, WebP).';
 
-  // Where a drop over `element` goes: 'viewport', 'storyboard' or 'chat' (the default, as before).
+  // Where a drop over `element` goes: 'viewport' or 'chat' (the default, as before).
   // `view` is the conversation's view: the viewport takes drops in the 3D Editor ('main').
   function zone(element, {page = 'scene', view = 'main'} = {}) {
     if (page !== 'scene' || !element?.closest) return 'chat';
-    if (view === 'storyboard' && element.closest('.storyboard')) return 'storyboard';
     if (view === 'main' && element.closest('.stage')) return 'viewport';
     return 'chat';
   }
@@ -61,7 +60,7 @@
   }
 
   // What the highlight says while files are held over each zone.
-  const HINTS = {viewport:'Import into scene', chat:'Attach to chat', storyboard:'Add to Storyboard'};
+  const HINTS = {viewport:'Import into scene', chat:'Attach to chat'};
   const hint = where => HINTS[where] ?? '';
 
   // Where a ray (Three.js coordinates, Y up) meets the ground at height `floor`, or null when it

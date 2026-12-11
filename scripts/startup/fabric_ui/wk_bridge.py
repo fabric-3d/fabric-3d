@@ -290,7 +290,7 @@ def meta(request):
         from .file_export import begin
         begin(request)
         return True
-    if command in {'fabric_resolve_image', 'fabric_recover_runtime_images', 'workspace_read_scene'}:
+    if command in {'fabric_resolve_image', 'fabric_recover_runtime_images', 'workspace_read_scene'} or command.startswith('local_attachment_'):
         from concurrent.futures import ThreadPoolExecutor
         from . import cloud_sessions, image_sources
         global IMAGE_EXECUTOR
@@ -298,7 +298,10 @@ def meta(request):
         root = module.STORE
         def work():
             try:
-                if command == 'workspace_read_scene':
+                if command.startswith('local_attachment_'):
+                    from .ui_commands import dispatch
+                    value=dispatch(request,root)
+                elif command == 'workspace_read_scene':
                     from .ui_commands import UIStore, binary
                     from .native_snapshots import migrate_tree
                     store=UIStore(root);path=store.path(args.get('id'),args.get('kind'))
@@ -413,8 +416,12 @@ def meta(request):
 def update_thread_states():
     global LAST_THREAD_STATES
     from . import cloud_sessions
-    states=cloud_sessions.thread_states()
+    from . import examples
+    states=examples.thread_states()
+    states.update(cloud_sessions.thread_states())
     module=ui()
+    for identity,parked in module.PAUSED_CONVERSATIONS.items():
+        if parked.get('question'):states.setdefault(identity,{'state':2,'detail':'Needs input: Fabric'})
     if module.BUSY:
         text=module.active_text()
         if text and text.get('fabric_id') not in states:
@@ -457,6 +464,8 @@ def pump():
             if account_services.handle(request):continue
             if setup_checks.handle(request):continue
             if cloud_sessions.handle(request):continue
+            from . import examples
+            if examples.handle(request):continue
             # A render thread reads native IDs. Keep chat/account/Stop alive,
             # but do not switch or mutate its scene from a web callback.
             from . import native_render
@@ -492,6 +501,8 @@ def shutdown_renderer():
 
 
 def shutdown():
+    from . import examples
+    examples.shutdown()
     from . import setup_checks
     setup_checks.shutdown()
     from . import local_profiles

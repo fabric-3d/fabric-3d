@@ -40,7 +40,7 @@ def evaluate(script):
  code=send(klass('NSString'),'stringWithUTF8String:',ctypes.cast(ctypes.c_char_p(script.encode()),ctypes.c_void_p))
  send(webview(),'evaluateJavaScript:completionHandler:',code,None,returns=None)
 def stats():
- evaluate("window.__TAURI__.core.invoke('feedback_append',{entry:{test:'native-only',ready:document.getElementById('fabric-splash')?.hasAttribute('data-done')??true,mode:document.getElementById('fabric-review').dataset.hostView,nativeOnly:window.__fabricNativeOnly,three:!!window.FabricThree,rig:!!window.FabricRigEditor,toggle:!!document.querySelector('[data-workspace-view]'),gpu:window.__testGPU,errors:window.__testErrors,transcript:document.querySelector('.transcript')?.innerText,board:!!document.querySelector('dialog.native-storyboard[open]'),fileMenu:!!document.querySelector('[data-file-menu]'),native:window.__fabricSceneId}})")
+ evaluate("window.__TAURI__.core.invoke('feedback_append',{entry:{test:'native-only',ready:document.getElementById('fabric-splash')?.hasAttribute('data-done')??true,mode:document.getElementById('fabric-review').dataset.hostView,nativeOnly:window.__fabricNativeOnly,three:!!window.FabricThree,rig:!!window.FabricRigEditor,toggle:!!document.querySelector('[data-workspace-view]'),gpu:window.__testGPU,errors:window.__testErrors,transcript:document.querySelector('.transcript')?.innerText,board:!!document.querySelector('[data-view-storyboard],.native-storyboard,[data-ask-board-agent]'),boardScript:!!window.FabricStoryboard,fileMenu:!!document.querySelector('[data-file-menu]'),native:window.__fabricSceneId}})")
  path=fabric_ui.STORE/'feedback.jsonl'
  if path.is_file():
   for line in reversed(path.read_text().splitlines()):
@@ -90,11 +90,10 @@ def tick():
    assert 'FINISHED' in bpy.ops.fabric.conversation_open(conversation=ta_name(a))
    checks.append('New conversation creates an empty scene and preserves the previous conversation')
 
-   assert 'FINISHED' in bpy.ops.fabric.storyboard();phase=3
-  elif phase==3:
-   if not last.get('board'):return .2
-   checks.append('Reference board remains reachable without a second viewport')
-   evaluate("document.querySelector('dialog.native-storyboard').close();window.FabricAccount.open()");phase=4
+   assert not last.get('board') and not last.get('boardScript'),last
+   assert not hasattr(bpy.types,'FABRIC_OT_storyboard')
+   checks.append('Storyboard menus, scripts and controls removed; native conversation and image references retained')
+   evaluate("window.FabricAccount.open()");phase=4
   elif phase==4:
    # The account page uses the existing shared account component.
    if last.get('board'):return .2

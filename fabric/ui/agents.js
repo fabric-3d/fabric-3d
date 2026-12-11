@@ -89,9 +89,9 @@
 
   // Which agent a message goes to. One enabled mention goes to that agent. Otherwise the
   // coordinator plans it, or, when the coordinator is disabled, the first mentioned agent or a
-  // default specialist. On the Storyboard an unaddressed message goes to the sketch role.
+  // default specialist.
   // A message whose only mentions are disabled agents is not sent.
-  function route(text, reg, {preparing = false, resume} = {}) {
+  function route(text, reg, {resume} = {}) {
     const named = mentions(text, reg);
     const active = named.filter(id => reg.isEnabled(id));
     const disabled = named.filter(id => !reg.isEnabled(id));
@@ -99,10 +99,7 @@
     if (!active.length && disabled.length) return {handle: null, disabled, error: hint};
     if (active.length === 1) return {handle: active[0], disabled, hint};
     if (!named.length && resume && reg.isEnabled(resume)) return {handle: resume, disabled, hint};
-    if (preparing && !named.length) {
-      const sketch = reg.withRole('sketch-artist');
-      if (sketch) return {handle: sketch.id, disabled, hint};
-    }
+
     if (reg.coordinator?.enabled) return {handle: reg.coordinator.id, disabled, hint};
     const handle = active[0] ?? defaultSpecialist(reg)?.id ?? null;
     if (!handle) return {handle: null, disabled, error: reg.view?.error || 'No agent connection is available. Check the connection in Settings.'};

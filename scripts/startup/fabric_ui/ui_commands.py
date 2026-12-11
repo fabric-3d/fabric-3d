@@ -124,6 +124,9 @@ def dispatch(request, root=None):
     command = request['command']
     args = decode(request.get('args') or {})
     options = decode(request.get('options') or {})
+    if command.startswith('local_attachment_'):
+        from .local_files import command as transfer
+        return transfer(root,command,args)
     if command=='clipboard_write_text':
         text=args.get('text')
         if not isinstance(text,str) or len(text)>2_000_000:raise ValueError('Choose up to 2 MB of text to copy.')

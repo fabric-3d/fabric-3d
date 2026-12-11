@@ -15,6 +15,7 @@ import uuid
 import bpy
 from bpy.app.handlers import persistent
 from .file_export import FABRIC_OT_export_file
+from . import conversation_files
 from . import account_preferences
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Header, Menu, Operator, Panel, PropertyGroup
@@ -132,14 +133,14 @@ def restore_activity(payload):
     STATUS = 'Stopped' if activity.get('running') else str(activity.get('status') or 'Ready')
 
 
-def new_conversation(scene=None):
+def new_conversation(scene=None, identity=None, title='Untitled scene'):
     global MESSAGES, QUESTION, IMAGES, STATUS, GENERATION_PREVIEW
     clear_generation_preview()
     scene = scene or bpy.data.scenes.new('Untitled Scene')
     bpy.context.window.scene = scene
-    text = bpy.data.texts.new('.fabric:Untitled scene')
+    text = bpy.data.texts.new('.fabric:'+title[:54])
     text.use_fake_user = True
-    text['fabric_id'] = uuid.uuid4().hex
+    text['fabric_id'] = identity or uuid.uuid4().hex
     scene['fabric_chat'] = text.name
     # A fresh chat owns a fresh renderer identity, including on a reused scene.
     scene['fabric_simple_id'] = text['fabric_id']
@@ -581,7 +582,7 @@ class FabricSettings(PropertyGroup):
     simple_shading: StringProperty(default='STUDIO')
     simple_intensity: IntProperty(default=100, min=0, max=200, update=lambda self,ctx: update_simple_lighting(self,ctx))
     simple_textures: BoolProperty(default=True, update=lambda self,ctx: update_simple_lighting(self,ctx))
-    simple_viewer: EnumProperty(name='Viewer', items=[('SCENE', '3D Editor', ''), ('STORYBOARD', 'Storyboard', ''), ('ANIMATION', 'Animation', '')], default='SCENE')
+    simple_viewer: EnumProperty(name='Viewer', items=[('SCENE', '3D Editor', ''), ('ANIMATION', 'Animation', '')], default='SCENE')
     conversation_search: StringProperty(name='Search conversations', options={'TEXTEDIT_UPDATE', 'SKIP_SAVE'})
     usage_summary: StringProperty(name='Usage', options={'SKIP_SAVE'})
     activity_text: StringProperty(name='Work updates', get=activity_text_get, set=activity_text_set, maxlen=64000, options={'SKIP_SAVE'})
@@ -767,6 +768,9 @@ def open_conversation(context, conversation):
         for event in parked['events']:EVENTS.put((SESSION.id,event))
     from . import view_host
     view_host.publish_conversation()
+    if scene.get('fabric_example_pending'):
+        from . import examples
+        examples.prompt(scene['fabric_example_key'],scene.get('fabric_simple_id'))
     redraw()
     return {'FINISHED'}
 
@@ -1803,10 +1807,19 @@ def initialize():
             area.spaces.active.show_properties_fabric = True
             area.spaces.active.show_region_header = area.spaces.active.context != 'FABRIC'
     bpy.context.preferences.view.show_splash = False
+    from . import scene_cache
+    if bpy.context.scene.get('fabric_file_pending'):scene_cache.ensure(bpy.context.scene)
     load_post(None)
+    from . import examples
+    examples.seed()
     if not bpy.app.timers.is_registered(pump):
         bpy.app.timers.register(pump, persistent=True)
     ensure_chat_workspace(force=True)
+    keyconfig=bpy.context.window_manager.keyconfigs.user
+    if keyconfig:
+        for keymap in keyconfig.keymaps:
+            for item in keymap.keymap_items:
+                if item.idname=='wm.open_mainfile':item.idname='fabric.import_blend_conversation'
     INITIALIZED = True
     from . import wk_bridge
     if wk_bridge.available() and not bpy.app.background:
@@ -1882,26 +1895,9 @@ class FABRIC_OT_timeline_toggle(Operator):
         return {'FINISHED'}
 
 
-class FABRIC_OT_storyboard(Operator):
-    bl_idname='fabric.storyboard'
-    bl_label='Storyboard'
-    bl_description='Open the conversation reference board'
-
-    @classmethod
-    def poll(cls,context):
-        from . import wk_bridge
-        return wk_bridge.available() and wk_bridge.READY
-
-    def execute(self,context):
-        from . import wk_bridge
-        wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'storyboardRequested':True}).encode())
-        return {'FINISHED'}
-
-
 def draw_file_actions(self, context):
     self.layout.operator('fabric.conversation_new', text='New conversation', icon='COMMUNITY')
     from . import wk_bridge
-    if wk_bridge.available():self.layout.operator('fabric.storyboard', text='Storyboard…', icon='IMAGE_DATA')
     self.layout.separator()
 
 
@@ -1919,8 +1915,8 @@ CLASSES = (FABRIC_OT_export_file, FABRIC_OT_copy_activity, FABRIC_OT_view_mode, 
            FABRIC_OT_coding_agent, FABRIC_MT_coding_agent,
            FABRIC_OT_copy, FABRIC_OT_conversation_new, FABRIC_OT_conversation_open,
            FABRIC_OT_local_agent_program, FABRIC_OT_attach, FABRIC_OT_reference_open,
-           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_OT_storyboard, FABRIC_PT_preferences,
-           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES + local_agent_preferences.CLASSES
+           FABRIC_OT_theme_toggle, FABRIC_OT_save_preferences, FABRIC_OT_cloud_recheck, FABRIC_OT_account, FABRIC_PT_preferences,
+           FABRIC_PT_diagnostics, FABRIC_OT_thoughts_toggle, FABRIC_OT_timeline_toggle) + WORKSPACE_CLASSES + account_preferences.CLASSES + local_agent_preferences.CLASSES + conversation_files.CLASSES
 
 
 def register():
@@ -1946,8 +1942,12 @@ def register():
     bpy.types.OUTLINER_HT_header.append(draw_outliner_actions)
     bpy.types.TOPBAR_MT_window.append(draw_window_actions)
     bpy.types.TOPBAR_MT_file.prepend(draw_file_actions)
+    bpy.types.TOPBAR_MT_file_import.append(conversation_files.draw_import)
+    bpy.types.TOPBAR_MT_file_export.append(conversation_files.draw_export)
     from . import scene_cache
     bpy.app.handlers.save_pre.append(scene_cache.before_save)
+    bpy.app.handlers.save_post.append(scene_cache.after_save)
+    bpy.app.handlers.save_post_fail.append(scene_cache.after_save)
     bpy.app.handlers.depsgraph_update_post.append(scene_cache.reserve_names)
     bpy.app.handlers.load_post.append(load_post)
     bpy.app.handlers.depsgraph_update_post.append(invalidate_face_stats)
@@ -1955,9 +1955,13 @@ def register():
     if not bpy.app.background:
         DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(draw_viewport, (), 'WINDOW', 'POST_PIXEL')
         bpy.app.timers.register(initialize, first_interval=.3, persistent=True)
+        from . import windows_updater
+        bpy.app.timers.register(windows_updater.start, first_interval=3, persistent=True)
 
 
 def unregister():
+    from . import windows_updater
+    windows_updater.shutdown()
     from . import native_render
     native_render.unregister()
     from . import workspace_state
@@ -1968,9 +1972,13 @@ def unregister():
     autosave.shutdown()
     from . import scene_cache
     if scene_cache.before_save in bpy.app.handlers.save_pre:bpy.app.handlers.save_pre.remove(scene_cache.before_save)
+    if scene_cache.after_save in bpy.app.handlers.save_post:bpy.app.handlers.save_post.remove(scene_cache.after_save)
+    if scene_cache.after_save in bpy.app.handlers.save_post_fail:bpy.app.handlers.save_post_fail.remove(scene_cache.after_save)
     if scene_cache.reserve_names in bpy.app.handlers.depsgraph_update_post:bpy.app.handlers.depsgraph_update_post.remove(scene_cache.reserve_names)
     bpy.types.TOPBAR_MT_window.remove(draw_window_actions)
     bpy.types.TOPBAR_MT_file.remove(draw_file_actions)
+    bpy.types.TOPBAR_MT_file_import.remove(conversation_files.draw_import)
+    bpy.types.TOPBAR_MT_file_export.remove(conversation_files.draw_export)
     from . import wk_bridge
     wk_bridge.shutdown()
     from . import file_export

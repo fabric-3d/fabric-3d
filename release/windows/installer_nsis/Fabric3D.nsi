@@ -3,12 +3,26 @@ Unicode true
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
+
+!ifndef FABRIC_BUILD
+  !define FABRIC_BUILD "2026120906"
+!endif
+!ifndef FABRIC_VERSION
+  !define FABRIC_VERSION "5.4.0 Preview 3"
+!endif
 
 Name "Fabric3D"
+VIProductVersion "5.4.0.3"
+VIAddVersionKey "ProductName" "Fabric3D"
+VIAddVersionKey "CompanyName" "Fabric Studio LLC"
+VIAddVersionKey "FileDescription" "Fabric3D Setup"
+VIAddVersionKey "FileVersion" "${FABRIC_VERSION} (${FABRIC_BUILD})"
+VIAddVersionKey "LegalCopyright" "Fabric Studio LLC"
 OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\Fabric3D"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+SetCompressor /SOLID zlib
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Fabric3D"
 !define WEBVIEW_KEY "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -31,6 +45,34 @@ Function .onInit
     Abort
   ${EndIf}
   SetShellVarContext current
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/FABRICPID=" $R1
+  ${IfNot} ${Errors}
+    IntCmp $R1 0 invalid_update_pid invalid_update_pid wait_update_pid
+    invalid_update_pid:
+      MessageBox MB_OK|MB_ICONSTOP "The update process identity is invalid. Close Fabric3D and run Setup again." /SD IDOK
+      SetErrorLevel 1
+      Quit
+    wait_update_pid:
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i R1) p.R2'
+    ${If} $R2 P<> 0
+      System::Call 'kernel32::WaitForSingleObject(p R2, i 120000) i.R3'
+      System::Call 'kernel32::CloseHandle(p R2)'
+      ${If} $R3 != 0
+        MessageBox MB_OK|MB_ICONSTOP "Fabric3D is still open or could not finish saving. Your files have not been replaced. Close the app and run Setup again." /SD IDOK
+        SetErrorLevel 1
+        Quit
+      ${EndIf}
+    ${Else}
+      System::Call 'kernel32::GetLastError() i.R3'
+      ${If} $R3 != 87
+        MessageBox MB_OK|MB_ICONSTOP "Setup could not verify that Fabric3D has closed. Close the app and run Setup again." /SD IDOK
+        SetErrorLevel 1
+        Quit
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Function GetWebViewVersion
@@ -67,7 +109,7 @@ Section "Fabric3D"
   SetOutPath "$INSTDIR\app"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Fabric3D"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "5.4.0 Preview 2"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${FABRIC_VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Fabric3D"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\app\blender-launcher.exe"

@@ -72,13 +72,15 @@ if fabric:
     emit(ready);emit({'type':'session','id':'fixture-thread'})
 else:emit({'type': 'init', 'session_id': 'fixture-thread', 'model': 'fixture-gemini'} if gemini else {'type': 'system', 'session_id': 'fixture-thread'} if claude else {'type': 'thread.started', 'thread_id': 'fixture-thread'})
 if gemini:emit({'type': 'message', 'role': 'user', 'content': prompt})
+if not (fabric or gemini or claude) and os.environ.get('FABRIC_CODEX_RECONNECT'):
+    emit({'type':'error','message':'Reconnecting... 2/5 (stream disconnected before completion: websocket closed by server before response.completed)'})
 rpc('initialize', {'protocolVersion': '2024-11-05'})
 assert 'get_scene_info' in [t['name'] for t in rpc('tools/list')['tools']]
 if os.environ.get('FABRIC_ATTACHMENT_FIXTURE'):
     picture = rpc('tools/call', {'name': 'view_attachment', 'arguments': {'name': 'reference.png'}})
     assert not picture.get('isError'), picture
     assert picture['content'][0]['type'] == 'image'
-    assert picture['content'][0]['mimeType'] == 'image/png'
+    assert picture['content'][0]['mimeType'] in {'image/png','image/jpeg','image/webp'}
 info = rpc('tools/call', {'name': 'get_scene_info'})
 assert not info.get('isError'), info
 if os.environ.get('FABRIC_FIXTURE_DELAY'):time.sleep(float(os.environ['FABRIC_FIXTURE_DELAY']))
@@ -116,5 +118,9 @@ if fabric:emit({'type':'result','status':'success','summary':'Local CLI complete
 elif gemini:
     emit({'type': 'result', 'status': 'error', 'error': {'type': 'auth_error', 'message': 'Fixture account rejected'}} if os.environ.get('FABRIC_GEMINI_ERROR') else {'type': 'result', 'status': 'success', 'stats': {'total_tokens': 15, 'input_tokens': 10, 'output_tokens': 5, 'cached': 2}})
 elif claude:emit({'type': 'result', 'session_id': 'fixture-thread', 'result': 'Local CLI completed its native scene request.', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
-else:emit({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
+elif os.environ.get('FABRIC_CODEX_FAILED'):
+    emit({'type':'turn.failed','error':{'message':'Fixture reconnect attempts exhausted'}})
+elif not os.environ.get('FABRIC_CODEX_NO_COMPLETION'):
+    emit({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
 process.stdin.close();process.wait(timeout=3)
+if os.environ.get('FABRIC_CODEX_EXIT_ERROR'):raise SystemExit(1)

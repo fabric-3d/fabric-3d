@@ -55,6 +55,7 @@ class LocalAgents(unittest.TestCase):
             thread.join(3)
             self.assertFalse(thread.is_alive())
         if 'error' in result:raise result['error']
+        self.events = events
         self.assertEqual(calls, ['get_scene_info', 'execute_blender_code'])
         self.assertEqual(result['value']['stopped'], stop)
         self.assertIsNotNone(job.session)
@@ -71,6 +72,60 @@ class LocalAgents(unittest.TestCase):
         self.assertNotIn('resume', records[0]['args'])
         self.assertIn('resume', records[1]['args'])
         self.assertIn('fixture-thread', records[1]['args'])
+
+    def test_codex_reconnect_keeps_process_and_native_calls_running_until_completion(self):
+        with patch.dict(os.environ, {'FABRIC_CODEX_RECONNECT':'1'}):
+            job=self.run_job('codex')
+        self.assertTrue(job.codex_complete)
+        self.assertIsNone(job.codex_error)
+        self.assertEqual(job.usage, {'total_tokens':15,'cached_input_tokens':0})
+        self.assertTrue(any(e['kind']=='activity' and 'Reconnecting... 2/5' in e['message'] for e in self.events))
+
+    def test_codex_terminal_failure_and_unconfirmed_exits_never_report_success(self):
+        for flags,expected in [({'FABRIC_CODEX_FAILED':'1'},'reconnect attempts exhausted'),
+                               ({'FABRIC_CODEX_NO_COMPLETION':'1'},'before confirming completion'),
+                               ({'FABRIC_CODEX_NO_COMPLETION':'1','FABRIC_CODEX_EXIT_ERROR':'1'},'exited unsuccessfully'),
+                               ({'FABRIC_CODEX_EXIT_ERROR':'1'},'exited unsuccessfully'),
+                               ({'FABRIC_CODEX_RECONNECT':'1','FABRIC_CODEX_NO_COMPLETION':'1'},'Reconnecting')]:
+            with self.subTest(flags=flags),patch.dict(os.environ,flags),self.assertRaisesRegex(RuntimeError,expected):
+                self.run_job('codex')
+        saved=next(self.root.glob('local-agents/*/codex/session-*.json'))
+        self.assertEqual(json.loads(saved.read_text())['id'],'fixture-thread')
+
+    def test_codex_retry_resumes_session_from_a_failed_first_turn(self):
+        log=self.root/'retry.jsonl'
+        with patch.dict(os.environ,{'FABRIC_FIXTURE_ARGS':str(log)}):
+            with patch.dict(os.environ,{'FABRIC_CODEX_FAILED':'1'}),self.assertRaisesRegex(RuntimeError,'exhausted'):
+                self.run_job('codex')
+            self.run_job('codex')
+        records=[json.loads(line) for line in log.read_text().splitlines()]
+        self.assertNotIn('resume',records[0]['args'])
+        self.assertIn('fixture-thread',records[1]['args'])
+
+    def test_oversized_codex_history_starts_fresh_without_changing_saved_scene_or_history(self):
+        from fabric_ui.local_context import HISTORY_LIMIT
+        import hashlib
+        home=self.root/'codex-home';history=home/'sessions/2026/12/09/rollout-test-fixture-thread.jsonl'
+        log=self.root/'recovery.jsonl'
+        with patch.dict(os.environ,{'CODEX_HOME':str(home),'FABRIC_FIXTURE_ARGS':str(log)}):
+            job=self.run_job('codex')
+            history.parent.mkdir(parents=True)
+            history.write_text(json.dumps({'timestamp':'2026-12-09T00:00:00Z','type':'response_item',
+                'payload':{'type':'message','content':'x'*(HISTORY_LIMIT+1000)}})+'\n')
+            digest=hashlib.sha256(history.read_bytes()).hexdigest()
+            original=json.loads(job.session_file.read_text())
+            conversation=[['You','Build an apartment from these references'],['Fabric','Prepared ten reference views.']]
+            conversation += [['You','Continue'],['Fabric',"This didn't finish: Reconnecting..."]]*20
+            job=self.run_job('codex',conversation=conversation)
+            self.assertEqual(hashlib.sha256(history.read_bytes()).hexdigest(),digest)
+            archived=job.session_file.with_suffix('.previous')/'fixture-thread.json'
+            self.assertEqual(json.loads(archived.read_text()),original)
+            self.assertIn('fixture-thread',json.loads(job.session_file.read_text())['previous_sessions'])
+            records=[json.loads(line) for line in log.read_text().splitlines()]
+            self.assertNotIn('resume',records[1]['args'])
+            self.assertIn('session_recovery',records[1]['prompt'])
+            self.assertIn('Prepared ten reference views.',records[1]['prompt'])
+            self.assertTrue(any(e['kind']=='activity' and 'Restoring agent context' in e['message'] for e in self.events))
 
     def acp_profile(self,protocol='antigravity'):
         from fabric_ui import local_profiles
@@ -253,6 +308,22 @@ class LocalAgents(unittest.TestCase):
         self.assertTrue(view['agents'][0]['enabled'])
         self.assertEqual(view['source'], 'local')
         self.assertNotIn('error', view)
+
+    def test_large_local_model_import_and_upload_use_paths_not_inline_bytes(self):
+        from fabric_ui import local_files
+        entry=local_files.command(self.root,'local_attachment_begin',{'sceneId':'large-scene','name':'large.glb','size':50_000_001})
+        part=local_files.folder(self.root,'large-scene',entry['local_file'])/'upload.part'
+        with part.open('r+b') as stream:stream.truncate(50_000_001)
+        entry=local_files.command(self.root,'local_attachment_finish',{'sceneId':'large-scene','local_file':entry['local_file']})
+        with patch.object(cloud,'find_cli',return_value=str(self.fixture)),patch.object(sessions,'emit'):
+            job=local.LocalJob({'jobId':'large','sceneId':'large-scene','agentBackend':'codex','attachments':[entry]},None,self.root)
+            path=local_files.resolve(self.root,'large-scene',entry)
+            with patch.object(job,'native',return_value={'objects':['Imported mesh']}) as native:
+                job.call('import_attachment',{'name':'large.glb'})
+                native.assert_called_once_with('import_asset',{'local_path':str(path)})
+            with patch.object(job.client,'upload_file',return_value={'id':'uploaded-model'}) as upload:
+                self.assertEqual(job.call('upload_artifact',{'name':'large.glb'})['id'],'uploaded-model')
+                self.assertEqual(upload.call_args.args[1],path)
 
     def test_native_render_waits_and_only_its_verified_export_can_be_displayed(self):
         from concurrent.futures import Future

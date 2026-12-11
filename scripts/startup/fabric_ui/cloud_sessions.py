@@ -83,6 +83,28 @@ class Client:
             raise response_error(error) from None
 
 
+    def upload_file(self, name, path, mime='application/octet-stream'):
+        """Retryable file iterator: never build a model-sized bytes/base64 value."""
+        from pathlib import Path
+        path=Path(path)
+        if not path.is_file() or not path.stat().st_size:raise ValueError('Upload file is empty or unavailable.')
+        if mime.startswith('image/') and path.stat().st_size>50_000_000:raise ValueError('Images must be 50 MB or smaller.')
+        if not isinstance(name,str) or not 1<=len(name)<=200 or re.search(r'[\x00-\x1f/\\]',name) or name in {'.','..'}:
+            raise ValueError('Invalid artifact filename.')
+        class Body:
+            def __iter__(self):
+                with path.open('rb') as stream:
+                    while chunk:=stream.read(1024*1024):yield chunk
+        try:
+            with self.open('/v1/artifacts?'+urlencode({'name':name}),Body(),'POST',
+                    {'Content-Type':mime,'Content-Length':str(path.stat().st_size),'Accept':'application/json'},1800) as response:
+                result=json.load(response)
+        except HTTPError as error:
+            from .cloud_auth import response_error
+            raise response_error(error) from None
+        if not isinstance(result,dict) or not isinstance(result.get('id'),str):raise ValueError('Cloud did not return an artifact ID.')
+        return result
+
     def upload_artifact(self, name, raw, mime='application/octet-stream'):
         if not isinstance(name,str) or not 1<=len(name)<=200 or re.search(r'[\x00-\x1f/\\]',name) or name in {'.','..'}:
             raise ValueError('Artifact name must be a filename of 1 to 200 characters.')
@@ -165,6 +187,8 @@ def hello(args, glb_extensions=()):
              'conversationEffort':'conversation_effort','stepTimeS':'step_time_s'}
     fields = {'prompt', 'agent', 'attachments', 'conversation', 'selection', 'tools', 'harness', 'reviewer'}
     result = {names.get(k, k): v for k, v in args.items() if k in names or k in fields}
+    if 'image_library' in result:
+        result['image_library']=[{k:v for k,v in item.items() if k not in {'data','base64','local_file','sceneId','ready'}} for item in result['image_library']]
     if result.get('reference_approval')=='every':result['reference_approval']='always'
     result={k:v for k,v in result.items() if v is not None}
     result['backend']='fabric_cloud'
@@ -316,6 +340,21 @@ class Job:
     def run(self):
         try:
             if self.stopped.is_set():return self.finish(stopped=True)
+            if self.args.get('attachments'):
+                from .local_files import resolve
+                files=[]
+                for item in self.args['attachments']:
+                    if item.get('local_file'):
+                        from . import wk_bridge
+                        path=resolve(wk_bridge.ui().STORE,self.args.get('sceneId'),item)
+                        artifact=self.client.upload_file(path.name,path)
+                    elif item.get('data'):
+                        import base64,mimetypes
+                        artifact=self.client.upload_artifact(item['name'],base64.b64decode(item['data'],validate=True),
+                            mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
+                    else:files.append(item);continue
+                    files.append({k:v for k,v in item.items() if k not in {'data','base64','local_file','sceneId','ready'}} | {'artifact':artifact['id']})
+                self.args={**self.args,'attachments':files}
             from .desktop_contract import VERSION,COMMANDS
             protocol=self.client.request('/v1/desktop/protocol')
             if type(protocol.get('version')) is not int or protocol['version']!=VERSION or protocol.get('python_execution') is not False or not set(COMMANDS)<=set(protocol.get('commands',{})):

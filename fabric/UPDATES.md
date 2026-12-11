@@ -1,4 +1,39 @@
-# macOS automatic updates
+# Automatic updates
+
+## Windows x64
+
+Windows releases from build 2026120905 include WinSparkle 0.9.4. Existing Preview 2
+users must install this updater-enabled release once. Help → Check for Fabric3D
+Updates checks manually. Help → Automatically Check for Updates controls background
+checks, with the user's choice retained in Windows Registry. WinSparkle asks for
+permission on the first run and checks every six hours when enabled.
+
+The public feed is `https://cloud.fabric3d.ai/updates/windows/x64/appcast.xml`.
+WinSparkle verifies Ed25519 archive signatures using the embedded Fabric3D public
+key before an installer can run. Signing uses the existing private update key in
+macOS Keychain; no private key is included in the app, DLL, repository, or feed.
+The cloud update route sends no account credentials.
+
+Clicking Install Update uses Fabric's normal checkpointed shutdown. The verified
+installer waits up to two minutes for the old app process to exit before writing
+files. Failed saves keep the app open and abort installation when the wait expires;
+the updater never kills Fabric3D. Setup then presents its normal installation UI.
+
+`fabric/tools/package_windows.py` overlays the current GUI onto an existing verified
+Windows engine, adds the pinned WinSparkle SDK and updater configuration, then
+builds the NSIS installer. This is appropriate for changes confined to Python and
+web resources. Native engine changes require a fresh native Windows build first.
+Use a new increasing build number for every release. The packaging tool never
+publishes, signs, pushes, or claims an interactive Windows upgrade test.
+
+Publish immutable installers before atomically replacing the appcast. Enclosures
+must include `sparkle:edSignature`, `sparkle:os="windows-x64"`, the increasing build
+version and a display version. Archive signatures provide updater trust; Windows
+Authenticode publisher signing is a separate step. Preview installers currently
+have no Authenticode signature. Validate a genuine older/newer pair on Windows
+before describing a release as production OTA tested.
+
+## macOS
 
 Fabric3D macOS releases use Sparkle 2.10.1. The app checks every six hours,
 downloads verified updates in the background, and installs when it closes.

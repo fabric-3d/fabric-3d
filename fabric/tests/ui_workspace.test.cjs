@@ -6,6 +6,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const readline = require('node:readline');
 const IPC = require('../ui/ipc-values.js');
+const Timeline = require('../ui/chat-timeline.js');
 
 function bridge(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-ui-store-'));
@@ -42,8 +43,9 @@ test('real Fabric serializer saves and reopens scene, history and image bytes th
   assert.equal(await api.load(), null);
   const picture = new File([new Uint8Array([0, 255, 128, 3])], 'reference.png', {type: 'image/png'});
   const item = {sceneId: 'scene-roundtrip', title: 'Fixture scene', sceneLoaded: true, detailLoaded: true,
-    createdAt: 123, messages: [['You', 'Keep this scene', 123]],
-    library: [], board: [{image: picture}], lastActivity: [],
+    createdAt: 123, messages: [Timeline.setMeta(['You', 'Keep this scene\nreference.png', 123],
+      {kind:'request',request:{text:'Keep this scene',files:[{id:'img1',name:'reference.png'}]}})],
+    library: [{id:'img1',file:picture}], board: [{image: picture}], lastActivity: [],
     asset: {native: 'B'.repeat(140000), meshes: [{name: 'Cube'}]},
     undo: [{label: 'Before move'}], redo: [], renders: new Map(), offline: new Set(['retained'])};
   await api.save([item], 0, {groups: [{id: 'group-one', name: 'Project'}]});
@@ -57,6 +59,10 @@ test('real Fabric serializer saves and reopens scene, history and image bytes th
   assert.equal(reopened.asset.native, item.asset.native);
   assert.deepEqual(reopened.asset.meshes, item.asset.meshes);
   assert.deepEqual(reopened.messages, item.messages);
+  const retry=Timeline.requestOf(reopened.messages,reopened.messages[0],reopened.library);
+  assert.equal(retry.text,'Keep this scene');
+  assert.deepEqual(retry.missing,[]);
+  assert.deepEqual([...new Uint8Array(await retry.files[0].arrayBuffer())],[0,255,128,3]);
   assert.deepEqual(reopened.undo, item.undo);
   assert.deepEqual([...reopened.offline], ['retained']);
   assert.deepEqual([...new Uint8Array(await reopened.board[0].image.arrayBuffer())], [0, 255, 128, 3]);

@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 
@@ -36,6 +37,13 @@ def sign(app, identity, source):
     if sys.platform != 'darwin':raise RuntimeError('macOS signing requires macOS.')
     app=Path(app).resolve();source=Path(source).resolve()
     if app.suffix!='.app' or not (app/'Contents/MacOS/Fabric3D').is_file():raise ValueError('Choose a staged Fabric3D.app.')
+    from check_macos_compatibility import audit, slices
+    info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
+    with (app/'Contents/MacOS'/info['CFBundleExecutable']).open('rb') as stream:
+        architectures=sorted({entry['architecture'] for entry in slices(stream)})
+    compatibility=audit(app,info['LSMinimumSystemVersion'],architectures)
+    if not compatibility['passed']:
+        raise ValueError('Bundle exceeds declared macOS/CPU support:\n'+'\n'.join(compatibility['errors']))
     identities=subprocess.check_output(['security','find-identity','-v','-p','codesigning'],text=True)
     matches=[line for line in identities.splitlines() if identity in line and 'Developer ID Application:' in line and 'CSSMERR' not in line]
     if len(matches)!=1:raise ValueError('Select exactly one valid Developer ID Application identity.')

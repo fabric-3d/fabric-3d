@@ -58,6 +58,16 @@ class ImageSources(unittest.TestCase):
         events=[];runtime=sources.RuntimeImages(Images(None,events.append))
         event={'type':'image_generation_call','result':base64.b64encode(IMAGE).decode()}
         runtime.item(event,'one');runtime.item(event,'one');self.assertEqual(len(events),1)
+    def test_recovered_session_retains_access_to_previous_runtime_images(self):
+        folder=sources.session_folder('previous-thread');folder.mkdir(parents=True)
+        original=folder/'generated.png';original.write_bytes(IMAGE)
+        identity=hashlib.sha256(b'chat-one').hexdigest()
+        config=self.root/'local-agents'/identity/'codex';config.mkdir(parents=True)
+        (config/'session-model.json').write_text(json.dumps({'id':'new-thread','previous_sessions':['previous-thread']}))
+        result=sources.recover_runtime_images(self.root,'chat-one')
+        self.assertEqual(len(result['images']),1)
+        self.assertEqual(base64.b64decode(result['images'][0]['base64']),IMAGE)
+        self.assertEqual(original.read_bytes(),IMAGE)
     def test_public_image_download_redirect_cache_and_http_error(self):
         opened=[]
         def open_image(url):
