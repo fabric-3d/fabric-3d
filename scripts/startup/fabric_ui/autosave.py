@@ -308,10 +308,33 @@ def recover():
                 remove_scene(old)
             loaded.name=record['name']
             scene_names[loaded]=record['name']
+            # Choose survivors before removing anything: checkpoint files from
+            # older builds can contain two Text IDs for one conversation.
+            # Removing an incoming ID while iterating target.texts invalidates
+            # the next StructRNA and aborts startup behind the splash screen.
+            survivors={}
+            def score(text):
+                try:payload=json.loads(text.as_string())
+                except ValueError:payload={}
+                return (text.get('fabric_scene')==loaded,len(payload.get('messages',[])),text.name==record.get('chat'))
             for text in texts:
                 identity_text=text.get('fabric_id')
-                existing=next((other for other in bpy.data.texts if other!=text and other.get('fabric_id')==identity_text),None)
-                if existing:bpy.data.texts.remove(existing)
+                if not identity_text:continue
+                previous=survivors.get(identity_text)
+                if previous is None or score(text)>score(previous):survivors[identity_text]=text
+            for identity_text,text in survivors.items():
+                for other in list(bpy.data.texts):
+                    if other==text or other.get('fabric_id')!=identity_text:continue
+                    raw=other.as_string().encode()
+                    if raw!=text.as_string().encode():
+                        # Retain conflicting histories, without creating more
+                        # scene files or altering the original checkpoints.
+                        import fabric_ui
+                        from .ui_commands import atomic_write
+                        digest=hashlib.sha256(raw).hexdigest()
+                        saved=fabric_ui.STORE/'recovery-records'/(digest+'.json')
+                        if not saved.exists():atomic_write(saved,raw)
+                    bpy.data.texts.remove(other)
                 text.name=record.get('chat') or text.name;text['fabric_scene']=loaded
                 loaded['fabric_chat']=text.name
             restored.append(loaded)

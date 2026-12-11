@@ -42,19 +42,31 @@ class SetupChecks(unittest.TestCase):
         self.manager=setup.Manager(self.temp.name);self.manager.run_id='setup-test';self.manager.agent='generalist'
         self.manager.still_owned=lambda:None
         self.manager.choices={'codex':{'choice':{'backend':'codex'}}}
-        self.manager.client=types.SimpleNamespace(request=lambda *a,**kw:{'name':setup.IMAGE_TOOL,'input_schema':{'properties':{'prompt':{'type':'string'}}}})
+        self.schema_requests=[]
+        def public_schema(route):
+            self.schema_requests.append(route)
+            if route!='/v1/tools/image.generate':raise RuntimeError('HTTP 404: Tool not found.')
+            return {'name':'image.generate','input_schema':{'properties':{'prompt':{'type':'string'}}}}
+        self.manager.client=types.SimpleNamespace(request=public_schema)
         FakeJob.instances=[];FakeJob.mode='image'
     def test_current_server_tool_is_allowed_once_and_other_writes_are_rejected(self):
-        self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'model.modal.generate_image','arguments':{'prompt':'circle'}}))
-        for phase,submitted,route,payload in [('text',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',True,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',False,'/v1/jobs',{'tool':'execute_blender_code'}),('image',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL,'input':{'prompt':'circle'}}),('image',False,'/v1/images',{}),('image',False,'/v1/jobs?retry=true',{'tool':setup.IMAGE_TOOL})]:
+        self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'image.generate','arguments':{'prompt':'circle'}}))
+        for phase,submitted,route,payload in [('text',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',True,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',False,'/v1/jobs',{'tool':'execute_blender_code'}),('image',False,'/v1/jobs',{'tool':'model.modal.generate_image','arguments':{'prompt':'circle'}}),('image',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL,'input':{'prompt':'circle'}}),('image',False,'/v1/images',{}),('image',False,'/v1/jobs?retry=true',{'tool':setup.IMAGE_TOOL})]:
             with self.subTest(route=route,phase=phase,submitted=submitted),self.assertRaises(ValueError):setup.approve_image_request(phase,submitted,route,'POST',payload)
     def test_codex_image_probe_accepts_actual_artifact_and_supplies_schema(self):
         with patch.object(agents,'LocalJob',FakeJob):self.manager.probe('codex','image','test-nonce',Path(self.temp.name))
         job=FakeJob.instances[-1]
-        self.assertEqual(len(job.calls),1);self.assertEqual(job.calls[0][1]['payload']['tool'],setup.IMAGE_TOOL)
+        self.assertEqual(self.schema_requests,['/v1/tools/image.generate'])
+        self.assertEqual(len(job.calls),1);self.assertEqual(job.calls[0][1]['payload']['tool'],'image.generate')
         self.assertIn('\"arguments\":',job.args['prompt']);self.assertNotIn('and input containing',job.args['prompt']);self.assertIn('Tool schema:',job.args['prompt']);self.assertEqual(job.args['turnTimeS'],180)
         self.assertIn('\"route\": \"/v1/jobs\"',job.args['prompt'])
         self.assertIn('\"payload\":',job.args['prompt'])
+    def test_cloud_image_probe_uses_the_same_public_capability(self):
+        self.manager.choices['fabric_cloud']={'choice':{'backend':'fabric_cloud'}}
+        with patch.object(setup.cloud_sessions,'Job',FakeJob):self.manager.probe('fabric_cloud','image','nonce',Path(self.temp.name))
+        self.assertEqual(self.schema_requests,['/v1/tools/image.generate'])
+        self.assertIn('Invoke image.generate exactly once',FakeJob.instances[-1].args['prompt'])
+        self.assertNotIn('model.modal.',FakeJob.instances[-1].args['prompt'])
     def test_rejected_cloud_request_keeps_its_real_error(self):
         FakeJob.mode='tool_error'
         with patch.object(agents,'LocalJob',FakeJob),patch.object(FakeJob,'call',side_effect=RuntimeError('Cloud rejected arguments: HTTP 422')):

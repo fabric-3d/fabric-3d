@@ -7,7 +7,7 @@ from bpy.app.handlers import persistent
 LAST_USED={}
 RESERVED_NAMES={}
 NEXT=0.0
-MIN_BYTES=32*1024*1024
+MIN_BYTES=0
 ARCHIVE='fabric_scene_archive'
 LAST_REFUSAL=None
 
@@ -175,6 +175,9 @@ def unload(scene,force=False):
 
 
 def ensure(scene):
+    if scene.get('fabric_file_pending'):
+        from .conversation_files import ensure_registered
+        return ensure_registered(scene)
     name=scene.get(ARCHIVE)
     if not name:return scene
     from . import autosave
@@ -209,6 +212,9 @@ def ensure(scene):
             if result is None:raise SceneUnavailable('The saved scene could not be recovered. Your conversation and recovery files have been kept.')
     finally:autosave.RESTORING=False
     autosave.mark_scene(result)
+    if result.get('fabric_file_pending'):
+        from .conversation_files import ensure_registered
+        return ensure_registered(result)
     return result
 
 
@@ -221,7 +227,7 @@ def tick():
     for scene in bpy.data.scenes:
         key=autosave.identity(scene)
         if protected(scene):LAST_USED[key]=time.monotonic();continue
-        if time.monotonic()-LAST_USED.setdefault(key,time.monotonic())<8:continue
+        if time.monotonic()-LAST_USED.setdefault(key,time.monotonic())<2:continue
         if unload(scene):break
 
 
@@ -232,6 +238,35 @@ def before_save(_):
     for scene in list(bpy.data.scenes):ensure(scene)
     restored=next((s for s in bpy.data.scenes if s.get('fabric_simple_id')==active),None)
     if restored and bpy.context.window:bpy.context.window.scene=restored
+    # Explicit workspace saves contain every conversation's portable history.
+    from .conversation_files import embed,detach_package
+    import fabric_ui as ui
+    index=[]
+    for scene in bpy.data.scenes:
+        text=bpy.data.texts.get(scene.get('fabric_chat',''))
+        if not text:continue
+        if scene.get('fabric_example_pending') and not json.loads(text.as_string()).get('messages'):continue
+        index.append({'scene':scene.name,'title':text.name[8:]})
+        path=ui.STORE/'ui-workspace/scenes'/str(scene.get('fabric_simple_id'))/'conversation.json'
+        detail=json.loads(path.read_text()) if path.is_file() else {}
+        if not detail.get('messages'):
+            detail['messages']=[[m.get('role','Fabric'),m.get('text',''),m.get('time',0)*1000] for m in json.loads(text.as_string()).get('messages',[])]
+        detach_package(scene)
+        embed(scene,detail,text.name[8:],ui.STORE/'ui-workspace/blobs')
+    metadata=bpy.data.texts.get('.fabric-workspace-index')
+    if index:
+        metadata=metadata or bpy.data.texts.new('.fabric-workspace-index')
+        metadata.use_fake_user=True;metadata.clear();metadata.write(json.dumps({'version':1,'conversations':index}))
+    elif metadata:bpy.data.texts.remove(metadata)
+
+
+@persistent
+def after_save(_):
+    # Packages are serialized in the workspace; keeping their base64 Text IDs
+    # resident would prevent inactive geometry from being released.
+    from .conversation_files import detach_package
+    for scene in bpy.data.scenes:detach_package(scene)
+
 
 
 def reset():

@@ -218,6 +218,28 @@
     return names.length && names.every(name => FILE_NAME.test(name)) ? names : [];
   }
 
+  // Retry resolves durable library IDs instead of guessing from filenames.
+  // Older messages keep their filename-based attachment lookup.
+  function requestOf(messages, turn, library = []) {
+    for (let index = messages.indexOf(turn); index >= 0; index--) {
+      const found = messages[index];
+      if (found[0] !== 'You' || traceText(found[1])) continue;
+      const saved = metaOf(found)?.request;
+      const attached = attachmentsOf(found, library);
+      const descriptors = Array.isArray(saved?.files) ? saved.files : fileNamesOf(found).map(name => ({name}));
+      const files = [], missing = [];
+      for (const descriptor of descriptors) {
+        const entry = descriptor.id ? library.find(item => item.id === descriptor.id)
+          : library.find(item => item.message === index && item.file?.name === descriptor.name)
+            ?? library.find(item => item.file?.name === descriptor.name);
+        if (entry?.file) files.push(entry.file);
+        else missing.push(descriptor.name);
+      }
+      return {turn: found, text: typeof saved?.text === 'string' ? saved.text : displayText(found, {kind: 'user', attachments: attached, files: descriptors}), files, missing};
+    }
+    return null;
+  }
+
   // Scene objects a message talks about, by the names the user sees, so the
   // message can offer to show them ("Show Fish Tail"). `meta.focus` (an
   // object name, set by Fabric) comes first.
@@ -745,8 +767,7 @@
 
   // One dialog for every picture in the chat: large, with its neighbours.
   // A picture may carry a `note` (an older card kept only its preview);
-  // `options.actions(shown)` gives the buttons for the shown picture (Save to
-  // Storyboard, Export image).
+  // `options.actions(shown)` gives the reference and export actions for the shown picture.
   let lightbox = null;
   function openPictures(document, pictures, index, options = {}) {
     if (!pictures.length || typeof document.querySelector !== 'function') return;
@@ -1178,10 +1199,11 @@
     if (question) {
       const box = block('Fabric is waiting for your answer', options.length ? 'Pick one, or type your own answer below.' : 'Type your answer below.');
       if (options.length) {
-        const list = el(document, 'div', 'tl-options');
-        options.forEach((label, index) => {
-          const option = button(document, 'tl-option', undefined, () => reply?.(label));
-          option.append(el(document, 'span', 'tl-option-number', String(index + 1)), el(document, 'span', null, label));
+        const list = el(document, 'div', 'chat-request-actions');
+        list.setAttribute('role', 'group');
+        list.setAttribute('aria-label', 'Answer this request');
+        options.forEach(label => {
+          const option = button(document, null, label, () => reply?.(label));
           list.append(option);
         });
         box.append(list);
@@ -1212,7 +1234,7 @@
 
   const api = {META, metaOf, setMeta, referenceDecisionTurn, sketchDecisionTurn, composerBlocked, groups, workLabel, plainChat, captionOf, fileNamesOf, focusTargets, approvalTurn, kindOf, plan, signature, outcomeOf, resultParts, parseOptions, traceText, displayText, attachmentsOf, plainError,
     sketchLine, conversationState, lastActivityAt, ago, paidGenerations, pictureOf, shownTitle, formatRun, versionText, activityLine, senderLabel,
-    decorate, arrange, renderDock, resultCard, sourceOf, openPictures, linkObjects, rated, LIST_THUMB_PX, pictureKey, listThumb, makeThumb};
+    decorate, arrange, renderDock, resultCard, sourceOf, openPictures, linkObjects, rated, LIST_THUMB_PX, pictureKey, listThumb, makeThumb, requestOf};
   if (node) module.exports = api;
   else root.FabricChatTimeline = api;
 })(typeof window === 'undefined' ? globalThis : window);

@@ -73,6 +73,16 @@ def begin(request):
             source='glb';title=args.get('title') or 'Scene'
         else:raise ValueError('The conversation has no mesh to export.')
         PENDING[identity]['source']=source
+        if format=='blend':
+            import fabric_ui as ui
+            if scene==bpy.context.scene:ui.persist()
+            detail_path=ui.STORE/'ui-workspace/scenes'/str(args.get('sceneId'))/'conversation.json'
+            detail=json.loads(detail_path.read_text()) if detail_path.is_file() else {}
+            if scene:
+                text=bpy.data.texts.get(scene.get('fabric_chat',''))
+                if text and not detail.get('messages'):
+                    detail['messages']=[[m.get('role','Fabric'),m.get('text',''),m.get('time',0)*1000] for m in json.loads(text.as_string()).get('messages',[])]
+            (folder/'conversation.json').write_text(json.dumps({'title':title,'detail':detail,'blob_root':str(ui.STORE/'ui-workspace/blobs')}))
         filename=(re.sub(r'[\x00-\x1f/\\:*?"<>|]','_',title).strip() or 'Scene')[:100]+'.'+format
         result=bpy.ops.fabric.export_file('INVOKE_DEFAULT',request_id=identity,format=format,
                                           filepath=str(Path.home()/'Documents'/filename),filter_glob='*.'+format)
@@ -162,6 +172,10 @@ def export_to_path(folder,options):
         from fabric_ui.material_bake import _restore_unsaved_images
         _restore_unsaved_images(folder)
     if format=='blend':
+        if (folder/'conversation.json').is_file():
+            from fabric_ui.conversation_files import embed
+            package=json.loads((folder/'conversation.json').read_text())
+            embed(scene,package['detail'],package['title'],package['blob_root'])
         for image in bpy.data.images:
             if image.has_data and image.source in {'FILE','GENERATED'}:
                 try:image.pack()

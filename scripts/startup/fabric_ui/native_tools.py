@@ -244,13 +244,23 @@ def _execute_primitive(name, args, scene):
         if name == 'stage_asset':return stage(args), False
         if name == 'stage_image':return stage(args, image=True), False
         if name == 'import_asset':
-            staged = stage(args)
+            if args.get('local_path'):
+                path=Path(args['local_path'])
+                if not path.is_file():raise ValueError('Scene attachment is unavailable.')
+                staged={'path':str(path),'format':path.suffix.lower().lstrip('.')}
+            else:staged = stage(args)
             before = set(scene.objects)
             fmt = staged['format']
             if fmt in {'glb', 'gltf'}:bpy.ops.import_scene.gltf(filepath=staged['path'])
             elif fmt == 'fbx':bpy.ops.import_scene.fbx(filepath=staged['path'])
             elif fmt == 'obj':bpy.ops.wm.obj_import(filepath=staged['path'])
-            else:raise ValueError('Native import currently supports GLB, glTF, FBX and OBJ.')
+            elif fmt == 'stl':bpy.ops.wm.stl_import(filepath=staged['path'])
+            elif fmt == 'ply':bpy.ops.wm.ply_import(filepath=staged['path'])
+            elif fmt in {'blend','blender'}:
+                with bpy.data.libraries.load(staged['path'],link=False) as (source,target):target.objects=source.objects
+                for obj in target.objects:
+                    if obj is not None:scene.collection.objects.link(obj)
+            else:raise ValueError('Unsupported native scene/model format.')
             added = [o.name for o in scene.objects if o not in before]
             return {'objects': added}, True
         if name == 'export_asset':

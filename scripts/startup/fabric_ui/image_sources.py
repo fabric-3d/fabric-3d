@@ -120,16 +120,17 @@ def recover_runtime_images(root, scene_id):
     result, known = [], set()
     for config in folder.glob('session-*.json'):
         try:
-            identity = json.loads(config.read_text()).get('id')
-            source = session_folder(identity)
-            if not source.is_dir():continue
-            for path in sorted(source.iterdir(), key=lambda p: p.stat().st_mtime):
-                if path.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.webp'}:continue
-                try:item = read_runtime_file(path, [source])
-                except (OSError, ValueError):continue
-                if item['id'] not in known:
-                    result.append({**item, 'reference': False, 'role': 'generated'})
-                    known.add(item['id'])
+            saved = json.loads(config.read_text())
+            for identity in [saved.get('id'), *saved.get('previous_sessions', [])]:
+                source = session_folder(identity)
+                if not source.is_dir():continue
+                for path in sorted(source.iterdir(), key=lambda p: p.stat().st_mtime):
+                    if path.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.webp'}:continue
+                    try:item = read_runtime_file(path, [source])
+                    except (OSError, ValueError):continue
+                    if item['id'] not in known:
+                        result.append({**item, 'reference': False, 'role': 'generated'})
+                        known.add(item['id'])
         except (OSError, ValueError):
             continue
     return {'images': result}

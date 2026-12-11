@@ -26,12 +26,13 @@
  window.__fabricDeliver=message=>{
   message=FabricIPC.decode(message);
   if(message.localAgentsChanged){window.__fabricLocalAgentsChanged?.(message.localAgentSelected);return;}
+  if(message.conversationReloaded){window.__fabricConversationReloaded?.(message.conversationReloaded);return;}
   if(message.sceneError){window.__fabricSceneError?.(message.sceneError);return;}
   if(message.closeRequested){void window.__fabricPrepareClose?.();return;}
   if(message.closeFailed){window.__fabricCloseFailed?.(message.closeFailed);return;}
   if(message.accountRequested){window.FabricAccount?.open();return;}
+  if(message.exampleRequested){if(window.FabricExamples)void window.FabricExamples.open(message.exampleRequested);else window.__fabricPendingExample=message.exampleRequested;return;}
   if(message.setupRequested){window.FabricSetup?.open();return;}
-  if(message.storyboardRequested){window.__fabricOpenStoryboard?.();return;}
   if(message.retryAllowance){window.FabricAccount?.retry();return;}
   if(message.channel){
    channels.get(message.channel)?.onmessage?.(message.event);
@@ -138,7 +139,7 @@
    const names=JSON.stringify(layout.conversations);
    if(names!==conversationNames){conversationNames=names;window.__fabricConversationsChanged?.()}
   }
-  if(layout.sceneId)window.__fabricSceneId=layout.sceneId;
+  if(layout.sceneId){window.__fabricSceneId=layout.sceneId;window.FabricCloudQuestions?.select(layout.sceneId);}
   if(layout.theme){window.__fabricTheme=layout.theme;window.__fabricHostTheme?.(layout.theme);}
   if(layout.conversationNonce&&layout.conversationNonce!==conversationNonce){
    conversationNonce=layout.conversationNonce;window.__fabricConversationChanged?.();

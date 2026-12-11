@@ -56,7 +56,6 @@
       ?'API keys are stored in Windows Credential Manager.'
       :'API keys are stored in your desktop keyring (Secret Service).';
   }
-  const askBoardAgent=find('[data-ask-board-agent]');
   const send=find('.composer button[type=submit]');
   const sendLabel=find('[data-send-label]');
   const {invoke,Channel}=window.__TAURI__.core;
@@ -141,7 +140,7 @@
     Rose:['#ffe1dc','#eccbc6','#8b4d47','#5f3431','#8a5854','#3d2d2b','#503c39','#e4b0aa','#f7e6e2','#e2c8c3'],
     Stone:['#dedede','#c9c9c9','#4b4b4b','#2f2f2f','#555555','#2c2c2c','#3b3b3b','#d0d0d0','#f0f0f0','#c9c9c9']
   };
-  const newChat=()=>({sceneId:newId(),createdAt:Date.now(),sceneLoaded:true,title:'Untitled scene',customTitle:false,lastRun:null,draft:'',attachments:[],pendingReference:null,pendingClarification:null,references:[],library:[],libraryNext:1,rejectedReferences:0,messages:[],lastActivity:[],view:'main',board:[],boardSelection:-1,boardReferences:new Set(),boardNotes:new Map(),axis:null,angle:.68,tilt:.42,zoom:1,panX:0,panY:0,asset:null,selection:[],points:[],pose:{},animationClip:null,animationRendered:false,renderShot:'scene',renders:new Map(),undo:[],redo:[],tools:[],job:null,busy:false,status:'',display:'Textured',shading:'studio',lightIntensity:100,textures:true,agentChoice:null});
+  const newChat=()=>({sceneId:newId(),createdAt:Date.now(),sceneLoaded:true,title:'Untitled scene',customTitle:false,lastRun:null,draft:'',attachments:[],pendingReference:null,pendingClarification:null,references:[],library:[],libraryNext:1,rejectedReferences:0,messages:[],lastActivity:[],view:'main',axis:null,angle:.68,tilt:.42,zoom:1,panX:0,panY:0,asset:null,selection:[],points:[],pose:{},animationClip:null,animationRendered:false,renderShot:'scene',renders:new Map(),undo:[],redo:[],tools:[],job:null,busy:false,status:'',display:'Textured',shading:'studio',lightIntensity:100,textures:true,agentChoice:null});
   // A new conversation is not saved until it has something in it (conversation-start.js).
   const blankChat=()=>FabricStart.blank(newChat());
   const chats=[blankChat()];
@@ -473,9 +472,14 @@
     return thumb?{base64:thumb.base64,mime:thumb.mime,key}:null;
   }
 
-  // A conversation's messages, picture library, activity and Storyboard are
+  // A conversation's messages, picture library, activity  are
   // read from its own file when it opens, or while the app is idle.
   const detailLoads=new WeakMap();
+  window.__fabricConversationReloaded=identity=>{
+    const target=chats.find(item=>item.sceneId===identity);if(!target)return;
+    target.messages=[];target.library=[];target.references=[];target.detailLoaded=false;detailLoads.delete(target);
+    void ensureDetail(target).then(()=>{if(chat()===target)renderChat()});
+  };
   function ensureDetail(target){
     if(!target||target.detailLoaded!==false)return Promise.resolve(true);
     if(!detailLoads.has(target)){
@@ -662,7 +666,6 @@
     if(!chats.includes(target))return;
     target.view='main';
     const previous=chat();
-    if(previous!==target&&storyboardDialog.open)storyboardDialog.close();
     if(!fromNative&&previous===target&&target.sceneLoaded&&page==='scene'&&transcriptRows.target===target){
       if(focusInput)input.focus();
       return;
@@ -758,10 +761,10 @@
     saveWorkspace();
   }
   // `imageFile`: the first attached image, sent to the title model as the
-  // user attached it (attachments are 5 MB at most).
+  // user attached it (image uploads are 50 MB at most).
   async function requestAiTitle(target,{imageFile,...request}){
     let image=null;
-    if(imageFile){try{image={data:(await readFile(imageFile,5_000_000)).data}}catch(error){console.warn('Title image unreadable',error)}}
+    if(imageFile){try{image={data:(await readFile(imageFile,50_000_000)).data}}catch(error){console.warn('Title image unreadable',error)}}
     const applied=await FabricWorkspace.aiTitle(target,chats,{...request,image,ask:sent=>invoke('conversation_title',sent)});
     if(applied){renderConversations();if(chat()===target)renderChat();saveWorkspace()}
   }
@@ -800,7 +803,7 @@
   }
   async function libraryHash(entry){
     if(!entry.hash){
-      const payload=await readFile(entry.file,5_000_000);
+      const payload=await readFile(entry.file,50_000_000);
       const digest=await crypto.subtle.digest('SHA-256',FabricRigGLB.decode(payload.data));
       entry.hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
     }
@@ -817,16 +820,16 @@
     libraryStored.set(target,stored);
     const unknown=[];
     for(const entry of target.library??[]){
-      if(!(entry.file instanceof Blob)||entry.kind==='model'||entry.file.size>5_000_000||!/\.(png|jpe?g|webp)$/i.test(entry.name))continue;
+      if(!(entry.file instanceof Blob)||entry.kind==='model'||entry.file.size>50_000_000||!/\.(png|jpe?g|webp)$/i.test(entry.name))continue;
       const name=await libraryHash(entry)+'.'+libraryExtension(entry.name);
       if(!stored.has(name))unknown.push([entry,name]);
     }
     if(!unknown.length)return;
     const held=new Set(await invoke('conversation_library_has',{conversationId:target.sceneId,files:unknown.map(([,name])=>name)}));
     const missing=unknown.filter(([,name])=>held.has(name)?(stored.add(name),false):true);
-    for(let start=0;start<missing.length;start+=8){
-      const files=await Promise.all(missing.slice(start,start+8).map(async([entry])=>
-        ({data:(await readFile(entry.file,5_000_000)).data,extension:libraryExtension(entry.name)})));
+    for(let start=0;start<missing.length;start++){
+      const files=await Promise.all(missing.slice(start,start+1).map(async([entry])=>
+        ({data:(await readFile(entry.file,50_000_000)).data,extension:libraryExtension(entry.name)})));
       for(const name of await invoke('conversation_library_put',{conversationId:target.sceneId,files}))stored.add(name);
     }
   }
@@ -841,8 +844,8 @@
     const missing=[];
     const values=await Promise.all(metadata.map(async entry=>{
       const source=target.library.find(item=>item.id===entry.id);
-      if(entry.kind==='model')return entry;
-      try{return {...entry,data:(await readFile(source.file,5_000_000)).data}}
+      if(entry.kind==='model')return FabricUploads.isLocal(source.file)?{...entry,local_file:source.file.local_file}:entry;
+      try{return {...entry,data:(await readFile(source.file,50_000_000)).data}}
       catch(error){if(error instanceof MissingImageError){missing.push(entry.name);return entry}throw error}
     }));
     target.unavailableImageNames=missing;
@@ -1174,8 +1177,8 @@
     deleteDetail.textContent=!deleting.length
       ?'Every selected conversation is running. Wait for them to finish, then delete.'
       :group
-        ?'Delete these conversations and their chats, scenes, and Storyboards from Fabric 3D?'
-        :'Delete “'+deleting[0].title+'” and its chat, scene, and Storyboard from Fabric 3D?';
+        ?'Delete these conversations and their chats, scenes, s from Fabric 3D?'
+        :'Delete “'+deleting[0].title+'” and its chat, scene,  from Fabric 3D?';
     const shown=group?deleting.slice(0,5):[];
     deleteNames.replaceChildren(...shown.map(item=>{
       const line=document.createElement('li');
@@ -2358,10 +2361,10 @@
   function restoreSharedReferences(references){
     if(!Array.isArray(references))return null;
     return references.slice(0,3).flatMap(item=>{
-      if(!sharedImageTypes.has(item?.mime)||typeof item.base64!=='string'||item.base64.length>4*Math.ceil(5_000_000/3))return [];
+      if(!sharedImageTypes.has(item?.mime)||typeof item.base64!=='string'||item.base64.length>4*Math.ceil(50_000_000/3))return [];
       try{
         const file=new File([FabricRigGLB.decode(item.base64)],String(item.name||'Shared reference').slice(0,120),{type:item.mime});
-        return isImage(file)&&file.size<=5_000_000?[{file,source:validSource(item.source)}]:[];
+        return isImage(file)&&file.size<=50_000_000?[{file,source:validSource(item.source)}]:[];
       }catch{return []}
     });
   }
@@ -4589,111 +4592,6 @@
   }
   new ResizeObserver(resizePrompt).observe(find('.chat'));
 
-  const board = new FabricStoryboard.Storyboard(find('[data-view-storyboard]'),chat,()=>{board.render();saveWorkspace()},
-    addBoardFiles,handle=>{
-      if(chat().job)return;
-      chat().draft='@'+handle+' '+chat().draft;
-      renderChat();
-      input.focus();
-    },syncBoardNotes,showContextMenu);
-
-  // Reference boards stay available without a second 3D workspace.
-  const storyboardDialog=document.createElement('dialog');
-  storyboardDialog.className='native-storyboard';
-  storyboardDialog.setAttribute('aria-label','Storyboard');
-  const storyboardHeader=document.createElement('header');
-  const storyboardTitle=document.createElement('strong');storyboardTitle.textContent='Storyboard';
-  const storyboardClose=document.createElement('button');
-  storyboardClose.type='button';storyboardClose.textContent='Close';
-  storyboardClose.onclick=()=>storyboardDialog.close();
-  storyboardHeader.append(storyboardTitle,storyboardClose);
-  storyboardDialog.append(storyboardHeader,find('[data-view-storyboard]'));
-  root.append(storyboardDialog);
-  function openNativeStoryboard(){
-    find('[data-view-storyboard]').hidden=false;board.render();
-    if(!storyboardDialog.open)storyboardDialog.showModal();
-  }
-  storyboardDialog.addEventListener('close',()=>{find('[data-view-storyboard]').hidden=true;saveWorkspace()});
-  storyboardDialog.addEventListener('click',event=>{if(event.target===storyboardDialog)storyboardDialog.close()});
-  window.__fabricOpenStoryboard=openNativeStoryboard;
-
-  async function addBoardFiles(files,target){
-    const images=files.filter(file=>file.type.startsWith('image/')||isImage(file));
-    const converted=await Promise.allSettled(images.map(imageAttachment));
-    const cards=converted.flatMap(item=>{
-      if(item.status!=='fulfilled'||item.value.size>5_000_000)return [];
-      return [{title:item.value.name,note:'',file:item.value}];
-    });
-    board.append(target,cards);
-    if(cards.length!==files.length){
-      target.status='Storyboard references must be images up to 5 MB each.';
-      if(chat()===target)renderChat();
-    }
-  }
-
-  function boardBrief(card){
-    return 'Storyboard reference: '+(card.title||'Untitled note');
-  }
-
-  function useStoryboardInEditor(target){
-    if(target.busy)return;
-    syncBoardNotes();
-    if(storyboardDialog.open)storyboardDialog.close();
-    setView('main');
-    input.focus();
-  }
-
-  function syncBoardNotes(){
-    const target=chat();
-    if(!target.job){
-      let draft=target.draft;
-      for(const [card,note] of target.boardNotes){
-        if(target.boardReferences.has(card))continue;
-        if(note){
-          const shared=[...target.boardReferences].find(other=>String(other.note??'').trim()===note);
-          if(shared)target.boardNotes.set(shared,note);
-          else{
-            const padded='\n\n'+draft+'\n\n';
-            const block='\n\n'+note+'\n\n';
-            if(padded.includes(block))draft=padded.replace(block,'\n\n').trim();
-          }
-        }
-        target.boardNotes.delete(card);
-      }
-      for(const card of target.boardReferences){
-        if(target.boardNotes.has(card))continue;
-        const note=String(card.note??'').trim();
-        const insert=note&&!draft.includes(note)?note:'';
-        if(insert)draft=[draft.trimEnd(),insert].filter(Boolean).join('\n\n');
-        target.boardNotes.set(card,insert);
-      }
-      if(target.draft!==draft){
-        target.draft=draft;
-        input.value=draft;
-        closeMentions();
-        resizePrompt();
-      }
-    }
-    renderBoardContext();
-    renderComposerActions();
-  }
-
-  function renderBoardContext(){
-    const target=chat();
-    const cards=[...target.boardReferences];
-    const label=find('[data-chat-board]');
-    label.textContent=cards.length+' Storyboard '+(cards.length===1?'reference':'references');
-    label.title=cards.map(card=>card.title||'Untitled note').join('\n');
-    find('[data-clear-board]').disabled=target.busy;
-    find('[data-board-context]').hidden=!cards.length;
-  }
-  find('[data-chat-board]').onclick=()=>setView('storyboard');
-  find('[data-clear-board]').onclick=()=>{
-    chat().boardReferences.clear();
-    syncBoardNotes();
-    if(chat().view==='storyboard')board.render();
-  };
-
   const transcriptRows=new FabricTranscript();
   async function decodeChatImage(result,prompt,stem='Concept-'+Date.now()){
     const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[result.mime];
@@ -4822,7 +4720,7 @@
     }
     let actions=null,actionState=null;
     row.refreshImageActions=()=>{
-      const state=[target.busy,target.pendingReference,target.pendingReference?.candidates?.length,target.board.length];
+      const state=[target.busy,target.pendingReference,target.pendingReference?.candidates?.length];
       if(actionState&&state.every((value,index)=>value===actionState[index]))return;
       const updated=chatImageActions(target,{file,prompt});
       if(actions)actions.replaceWith(updated);else row.append(updated);
@@ -4854,22 +4752,16 @@
         if(chat()===target){target.status=String(error);renderChat()}
       }
     };
-    const save=document.createElement('button');
-    save.type='button';
-    const saved=()=>target.board.some(card=>card.file===file);
-    const update=()=>{save.disabled=saved();save.textContent=save.disabled?'Saved to Storyboard':'Save to Storyboard'};
-    save.onclick=()=>{
-      if(!saved())board.append(target,[{title:prompt.replace(/\s+/g,' ').slice(0,100),note:prompt.slice(0,1800),file}]);
-      update();
-    };
-    update();
     const exportImage=document.createElement('button');
     exportImage.type='button';
-    exportImage.textContent='Export image…';
+    exportImage.className='image-export';
+    exportImage.title='Export image';
+    exportImage.setAttribute('aria-label','Export image');
+    exportImage.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7"/></svg>';
     exportImage.onclick=async()=>{
       exportImage.disabled=true;
       try{
-        if(await invoke('save_generated_image',{base64:(await readFile(file,36_000_000)).data})&&chat()===target){
+        if(await invoke('save_generated_image',{base64:(await readFile(file,50_000_000)).data})&&chat()===target){
           target.status='Image exported.';
           markMentions(find('[data-work-status]'),target.status);
         }
@@ -4882,7 +4774,7 @@
     // A quick draft: build from it, iterate on it, or make the final reference.
     const draft=!candidate&&target.library?.find(entry=>entry.file===file&&entry.origin==='draft');
     if(draft)actions.append(...draftActions(target,draft),exportImage);
-    else if(!candidate)actions.append(use,save,exportImage);
+    else if(!candidate)actions.append(use,exportImage);
     else{
       // A proposed view: approve it (or the whole set) from here. The proposal
       // is final, so a running turn only delays the build (see queueApproval).
@@ -4897,7 +4789,7 @@
       // The picture's own card never approves: that is the decision above the
       // composer. Saving and exporting stay here.
       void choose;
-      actions.append(save,exportImage);
+      actions.append(exportImage);
       // Reject one image of a set; the rest stay for one approval together.
       if(count>1){
         const drop=document.createElement('button');
@@ -4907,7 +4799,7 @@
         drop.onclick=()=>dropCandidate(target,pending,candidate);
         actions.append(drop);
       }
-      actions.append(save,exportImage);
+      actions.append(exportImage);
     }
 
     return actions;
@@ -4916,17 +4808,15 @@
   function setView(view){
     if(nativeOnly){
       chat().view='main';
-      if(view==='storyboard')openNativeStoryboard();
       renderComposerActions();return;
     }
     const target=chat();
     target.view=view;
     saveWorkspace();
     const animation=view==='animation';
-    const preparing=view==='storyboard';
     all('[data-view]').forEach(button=>button.setAttribute('aria-pressed',button.dataset.view===view));
     const display=find('[data-display]');
-    find('[data-viewer-actions]').hidden=animation||preparing;
+    find('[data-viewer-actions]').hidden=animation;
     const asset=displayedAsset(target);
     display.disabled=!asset;
     display.options[2].disabled=!asset?.bones?.length;
@@ -4934,26 +4824,21 @@
     display.value=target.display;
     refreshDropdown(display);
     find('[data-view-animation]').hidden=!animation;
-    find('[data-view-storyboard]').hidden=!preparing;
-    find('.stage').hidden=preparing;
-    if(preparing)board.render();
+    find('.stage').hidden=false;
     setAxis(target.axis);
     renderComposerActions();
   }
 
   function renderComposerActions(){
     const target=chat(),job=target.job;
-    const preparing=target.view==='storyboard';
-    const action=job?'Send message':preparing?'Use in 3D Editor':'Send prompt';
+    const action=job?'Send message':'Send prompt';
     send.setAttribute('aria-label',action);
     sendLabel.hidden=action==='Send prompt';
     sendLabel.textContent=sendLabel.hidden?'':action;
     const hasText=!!input.value.trim();
     send.disabled=!target.sceneLoaded||(target.busy
       ? !!job?.stopping||!job||!hasText
-      : !preparing&&!hasText&&!target.attachments.length);
-    askBoardAgent.hidden=!preparing||!FabricAgents.mentions(input.value,agents).some(id=>agents.isDesign(id)&&agents.isEnabled(id));
-    askBoardAgent.disabled=!target.sceneLoaded||target.busy;
+      : !hasText&&!target.attachments.length);
   }
   const conversationList=find('.conversation-list');
   const conversationSearch=find('.conversation-search');
@@ -5125,7 +5010,7 @@
     projectDeleteSubmit.disabled=busy;
     projectDeleteDetail.textContent=busy
       ?'Wait for the running conversations to finish before deleting “'+project.name+'”.'
-      :'Delete “'+project.name+'” and its '+count+' '+(count===1?'conversation':'conversations')+'? This also deletes their scenes and Storyboards.';
+      :'Delete “'+project.name+'” and its '+count+' '+(count===1?'conversation':'conversations')+'? This also deletes their scenes.';
     projectDeleteDialog.showModal();
   }
 
@@ -5679,13 +5564,7 @@
   // The user's request a turn belongs to, as they typed it (without the
   // attached file names).
   function requestOf(target,turn){
-    for(let index=target.messages.indexOf(turn);index>=0;index--){
-      const found=target.messages[index];
-      if(found[0]!=='You'||FabricChatTimeline.traceText(found[1]))continue;
-      const attached=FabricChatTimeline.attachmentsOf(found,target.library);
-      return {turn:found,text:FabricChatTimeline.displayText(found,{kind:'user',attachments:attached})};
-    }
-    return null;
+    return FabricChatTimeline.requestOf(target.messages,turn,target.library??[]);
   }
   // "Restore to before this request" on each of the user's messages. This
   // one function is the whole affordance: it steps the scene's undo history
@@ -5728,7 +5607,15 @@
     },
     retry(turn){
       const target=chat(),request=requestOf(target,turn);
-      if(request&&!target.busy){window.FabricAccount?.event(target.sceneId,'regenerated');buildScene(target,request.text,[]);}
+      if(!request||target.busy)return;
+      if(request.missing.length){
+        target.draft=request.text;
+        target.attachments=[...new Set([...target.attachments,...request.files])];
+        target.status='Reattach '+request.missing.join(', ')+' and send this request again.';
+        saveWorkspace();renderChat();return;
+      }
+      window.FabricAccount?.event(target.sceneId,'regenerated');
+      buildScene(target,request.text,request.files);
     },
     // "Finish the rest": continue the unfinished part of that request from
     // the scene as it is, not resend the request (owner, Nov 24: it pasted the
@@ -5934,6 +5821,7 @@
   };
 
   function renderChat(){
+    window.FabricCloudQuestions?.select(chat()?.sceneId);
     scheduleKeyHints();
     reportFocus();
     saveWorkspace();
@@ -6048,7 +5936,6 @@
     resizePrompt();
     find('[data-attach]').disabled=!!job||blocked;
     renderAgentChoice();
-    renderBoardContext();
     syncExportButton(chat());
     undoButton.disabled=chat().busy||chat().deleting||(!chat().undo.length&&moveQueue.idle(chat())&&!vertexSaving(chat()));
     redoButton.disabled=chat().busy||chat().deleting||!chat().redo.length;
@@ -6108,19 +5995,32 @@
     if(!event.isComposing)suggestMentions();
   };
   find('[data-attach]').onclick=()=>{chat().attachOwn=null;fileInput.click()};
-  function addAttachments(files){
+  async function prepareModelFiles(target,files){
+    if(!window.__fabricEmbedded)return files;
+    const result=[];
+    for(const file of files){
+      if(isModelFile(file)&&file.size>maxModelAttachmentBytes&&!FabricUploads.isLocal(file)){
+        target.status='Attaching '+file.name+'…';if(chat()===target)renderChat();
+        result.push(await FabricUploads.stage(file,target.sceneId,invoke));
+      }else result.push(file);
+    }
+    return result;
+  }
+  async function addAttachments(files){
     const target=chat();
     if(target.busy)return;
+    try{files=await prepareModelFiles(target,files)}catch(error){target.status=String(error.message??error);renderChat();return}
+    if(target!==chat()||target.busy)return;
     const pending=[...target.attachments];
     let error='';
     for(const file of files){
       if(pending.some(existing=>fileIdentity(existing)===fileIdentity(file)))continue;
       const image=isImage(file);
-      if(image&&file.size>5_000_000){
-        error='Reference images must be 5 MB or smaller.';
+      if(image&&file.size>50_000_000){
+        error='Reference images must be 50 MB or smaller.';
         continue;
       }
-      if(file.size>maxModelAttachmentBytes){
+      if(!isModelFile(file)&&file.size>maxModelAttachmentBytes){
         error=file.name+' exceeds 50 MB.';
         continue;
       }
@@ -6135,7 +6035,7 @@
     renderChat();
   }
 
-  fileInput.onchange=()=>{
+  fileInput.onchange=async()=>{
     const target=chat(),own=target.attachOwn;
     target.attachOwn=null;
     // "Attach my own instead" while the reference is still generating.
@@ -6150,8 +6050,9 @@
       }
       return;
     }
-    addAttachments([...fileInput.files]);
+    const picked=[...fileInput.files];
     fileInput.value='';
+    await addAttachments(picked);
     // "Attach my own" on a proposed reference: the picked image replaces it.
     const request=own&&own===target.pendingReference&&!target.busy&&!target.status
       ?FabricReferences.attachOwnReference(own,target.attachments):null;
@@ -6185,7 +6086,7 @@
     let pending=project.pendingReference??null;
     if(pending?.image&&!pending.candidates)pending={...pending,candidates:[{image:pending.image,reference:pending.reference}],generated:true};
     // Conversations saved before the image library get one built from their messages.
-    const saved=Array.isArray(project.library)?project.library.filter(entry=>entry?.file instanceof Blob&&typeof entry.id==='string'):null;
+    const saved=Array.isArray(project.library)?project.library.filter(entry=>(entry?.file instanceof Blob||FabricUploads.isLocal(entry?.file))&&typeof entry.id==='string'):null;
     const rebuilt=saved?null:FabricReferences.buildLibrary(project.messages,references,pending);
     const library=saved??rebuilt.library;
     // Pictures the library missed (renders, check views) are added, the
@@ -6196,7 +6097,7 @@
   }
 
   async function fitReference(file){
-    if(file.size<=5_000_000)return file;
+    if(file.size<=50_000_000)return file;
     const url=URL.createObjectURL(file);
     try{
       const image=new Image();
@@ -6208,7 +6109,7 @@
       canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
       canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-      if(!blob||blob.size>5_000_000)throw new Error('Could not resize the reference to 5 MB.');
+      if(!blob||blob.size>50_000_000)throw new Error('Could not resize the reference to 50 MB.');
       return new File([blob],file.name.replace(/\.[^.]+$/,'.png'),{type:'image/png',lastModified:file.lastModified});
     }finally{URL.revokeObjectURL(url)}
   }
@@ -6223,7 +6124,7 @@
     ));
     if(target!==chat()||page!=='scene'||target.busy)return;
     const ready=converted.filter(item=>item.status==='fulfilled').map(item=>item.value);
-    addAttachments(ready);
+    await addAttachments(ready);
     if(!ready.length||ready.length!==converted.length){
       target.status='Some files could not be used. Try a PNG, JPEG, or WebP image.';
       renderChat();
@@ -6232,7 +6133,7 @@
 
   const fileDrag=event=>Array.from(event.dataTransfer?.types??[]).includes('Files');
   // Where a file drop goes (drop-import.js): the 3D viewport imports into the scene, the
-  // Storyboard takes cards, anywhere else attaches to the chat. The highlight says which.
+  // Other drops attach to the chat. The highlight says which.
   const dropZone=event=>FabricDropImport.zone(event.target,{page,view:chat().view});
   const showDropZone=where=>{
     if(where)root.setAttribute('data-drop-zone',where);else root.removeAttribute('data-drop-zone');
@@ -6259,8 +6160,7 @@
     showDropZone(null);
     const files=[...event.dataTransfer.files];
     const where=dropZone(event);
-    if(where==='storyboard')addBoardFiles(files,chat());
-    else if(where==='viewport')dropIntoScene(files,event.clientX,event.clientY);
+    if(where==='viewport')dropIntoScene(files,event.clientX,event.clientY);
     else receiveFiles(files,false);
   });
   // Files dropped on the viewport: imported where they land, as one undo step.
@@ -6328,6 +6228,7 @@
     constructor(file){super('Reference image unavailable: '+file.name);this.files=[file]}
   }
   async function readFile(file,limit=maxModelAttachmentBytes){
+    if(FabricUploads.isLocal(file))return {...file};
     const meta=FabricFiles.info(file);
     if(meta.size>limit)throw new Error(file.name+' exceeds '+limit/1_000_000+' MB.');
     const cached=FabricFiles.bytes(file);
@@ -6645,7 +6546,7 @@
       });return;
     }
     if(event.kind==='cloud_question'){
-      queueRuntimeImages(target,job,event.images,()=>{
+      queueRuntimeImages(target,job,event.images).then(()=>{
         if(!FabricRenderImages.active(job,target.job))return;
         FabricCloudQuestions.show(job.id,event,{
           answer:async(answer,decision={})=>{
@@ -6657,7 +6558,7 @@
           },
           preview:image=>{const key=FabricReferences.contentKey(image.base64);const entry=target.library?.find(entry=>entry.key===key);if(entry)previewFile(target,entry.file,image.name);},
           stop:()=>invoke('stop_scene',{jobId:job.id})
-        });
+        },target.sceneId);
       });
       return;
     }
@@ -7470,6 +7371,7 @@
   async function buildScene(target, text, files, {approved=false,declined=false,partImages=false,buildBrief=text,followup=false,continuation=null,drop=null,retry=false}={}){
     if(target.deleting)await deletionWork.get(target)?.catch(()=>{});
     if(!target.sceneLoaded||target.busy)return;
+    try{files=await prepareModelFiles(target,files)}catch(error){target.status=String(error.message??error);if(chat()===target)renderChat();return}
     // The agents start from the scene with every gizmo move in it.
     await moveQueue.settle(target);
     if(!target.sceneLoaded||target.busy)return;
@@ -7482,7 +7384,6 @@
     // `drop`: files dropped on the viewport, with where they land and which images become planes.
     const planes=drop?.images??new Set();
     const importing=!text&&(files.some(isModelFile)||files.some(file=>planes.has(file)));
-    const preparing=target.view==='storyboard';
     if(!agentsLoaded){
       await agentsReady;
       if(target.busy)return;
@@ -7504,7 +7405,7 @@
     const routed=partImages
       ?{handle:(agents.withRole('2d-designer')??agents.withRole('sketch-artist'))?.id,
         error:'Enable a design agent on the Agents page to generate a separate image for each part.'}
-      :FabricAgents.route(text,agents,{preparing,resume:question?.agent});
+      :FabricAgents.route(text,agents,{resume:question?.agent});
     if(!routed.handle&&!importing){
       target.status=routed.error;
       if(chat()===target)renderChat();
@@ -7512,7 +7413,7 @@
     }
     const handle=routed.handle??agents.enabled[0]?.id??agents.fallback();
     const designAgent=!importing&&agents.isDesign(handle);
-    const pending=!importing&&!preparing&&!designAgent&&!approved&&!files.some(isImage)?target.pendingReference:null;
+    const pending=!importing&&!designAgent&&!approved&&!files.some(isImage)?target.pendingReference:null;
     const reviewing=!!pending?.candidates.length;
     if(reviewing){
       // A typed reply is never an approval by its wording ("Yes" may answer
@@ -7521,7 +7422,6 @@
       buildBrief=pending.text;
     }
 
-    const cards=text?[...target.boardReferences]:[];
     const job={started:performance.now(),id:crypto.getRandomValues(new Uint32Array(4)).join('-'),agent:handle,focus:null,stopping:false,canSteer:false,note:'',sending:false,buildBrief,requestFiles:[...files],
       // The conversation's effort beats each agent's Config effort (agent-choice.js).
       efforts:!importing?FabricAgentChoice.requestEfforts(agentEfforts,FabricAgentChoice.effective(target,defaultAgentChoice()),agents.agents.map(agent=>agent.id)):undefined,
@@ -7556,7 +7456,7 @@
     const imageReferences=partImages?partImageReferences(target,text,files):null;
     // A follow-up of notes is already in the chat as the user's own messages.
     if(!approved&&!followup&&!retry)record(target,'You',[text,files.filter(file=>!imageReferences||!isImage(file)).map(file=>file.name).join(', '),
-      cards.length?'Storyboard: '+cards.map(card=>card.title||'Untitled note').join(', '):''].filter(Boolean).join('\n'));
+      ''].filter(Boolean).join('\n'));
     if(imageReferences?.length)target.messages.at(-1)[6]=imageReferences.map(reference=>reference.label);
     // The user's pins go with this request and are cleared; the message shows them.
     const sentPoints=!approved&&!followup&&!importing&&!designAgent?[...(target.points??[])]:[];
@@ -7573,23 +7473,24 @@
       pointsChanged(target);
     }
     target.rejectedNow=false;
-    if(!approved)for(const file of files.filter(file=>isImage(file)&&!planes.has(file)))libraryAdd(target,file,{title:'Attached · '+file.name,origin:'attached',approved:true});
-    if(!approved)for(const file of files.filter(file=>!isImage(file)))libraryAdd(target,file,{title:'Attached · '+file.name,origin:'attached',kind:'model'});
+    const requestEntries=new Map();
+    if(!approved)for(const file of files.filter(file=>isImage(file)&&!planes.has(file)))requestEntries.set(file,libraryAdd(target,file,{title:'Attached · '+file.name,origin:'attached',approved:true}));
+    if(!approved)for(const file of files.filter(file=>!isImage(file)))requestEntries.set(file,libraryAdd(target,file,{title:'Attached · '+file.name,origin:'attached',kind:'model'}));
+    if(!approved&&!followup&&!retry){
+      const requestTurn=target.messages.at(-1);
+      FabricChatTimeline.setMeta(requestTurn,{...FabricChatTimeline.metaOf(requestTurn),request:{text,files:files.map(file=>{
+        const entry=requestEntries.get(file)??target.library?.find(item=>item.file===file);
+        return {id:entry?.id??null,name:file.name};
+      })}});
+    }
     if(chat()===target)renderChat();
     let outcome='Finished';
     try{
       const sendFiles=reviewing?pending.candidates.map(candidate=>candidate.reference):[...files];
-      for(const card of cards){
-        const reference=await FabricStoryboard.reference(card);
-        if(reference){
-          const file=await fitReference(reference);
-          if(!sendFiles.some(existing=>fileIdentity(existing)===fileIdentity(file)))sendFiles.push(file);
-        }
-      }
       // The conversation's active reference: the newest images the user attached,
       // or the reference they approved. It is sent with every scene request, and
       // so reaches every specialist, until the user removes or replaces it.
-      const standing=!importing&&!preparing&&!designAgent;
+      const standing=!importing&&!designAgent;
       const attachedImages=standing?files.filter(isImage):[];
       if(standing&&!declined&&!sendFiles.some(isImage))sendFiles.push(...target.references.map(reference=>reference.file));
       if(imageReferences){
@@ -7597,7 +7498,7 @@
         sendFiles.splice(0,sendFiles.length,...files.filter(file=>!isImage(file)),...imageReferences.map(reference=>reference.file),...cardFiles);
       }
       if(attachedImages.length)target.pendingReference=null;
-      if(!importing&&sendFiles.filter(isImage).length>6)throw new Error('Use up to six images across attachments and Storyboard references.');
+      if(!importing&&sendFiles.filter(isImage).length>6)throw new Error('Use up to six images per request.');
       if(sendFiles.length>20)throw new Error('Use up to 20 files per request.');
       if(attachedImages.length){
         target.references=attachedImages.map(file=>({file,source:null}));
@@ -7628,7 +7529,7 @@
         ...(question.answers??[]).flatMap(([q,a])=>['Earlier question: '+q,'Earlier answer: '+a]),
         'Latest question: '+question.question,'User reply: '+text
       ].join('\n'):(continuation??text);
-      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,!importing&&preparing&&handle===agents.coordinator?.id?'Storyboard preparation only.':null,followup?FOLLOWUP_NOTE:null,partImages?'Generate images only. Identify the requested parts from the source and conversation. Return one image_requests item per part, each isolated and matched to its design. The part list determines how many images to create.':null,resumed,...cards.map(boardBrief)].filter(Boolean).join('\n\n');
+      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,followup?FOLLOWUP_NOTE:null,partImages?'Generate images only. Identify the requested parts from the source and conversation. Return one image_requests item per part, each isolated and matched to its design. The part list determines how many images to create.':null,resumed].filter(Boolean).join('\n\n');
       if(job.stopping)throw new Error('Scene request stopped.');
       await backendReady;
       const choice=FabricAgentChoice.pin(target,defaultAgentChoice());
@@ -7680,7 +7581,6 @@
         }else record(target,'Fabric 3D','The viewport preset library is full.');
       }
       if(Array.isArray(result.tools))target.tools=result.tools;
-      if(Array.isArray(result.storyboard_cards))board.append(target,result.storyboard_cards);
       if(result.editor_action)job.editorAction=result.editor_action;
       if(!result.messageOnly){
         const previousClips=new Map((before.asset?.animation??[]).map(clip=>[clip.name,JSON.stringify(clip)]));
@@ -8217,8 +8117,6 @@
       // A running conversation never starts a second scene request: the
       // message goes to the agent at work, which answers it (no canned reply).
       if(FabricChatPending.messageRoute(job)==='reply')sendRunningMessage(target,job,text);
-    }else if(target.view==='storyboard'){
-      useStoryboardInEditor(target);
     }else if(text||target.attachments.length){
       const partImages=FabricReferences.requestsPartImages(text);
       // A message typed while the sketch card is open answers it: none is
@@ -8229,11 +8127,6 @@
       if(warning)confirmAgent(warning.heading,warning.detail,warning.label,start);
       else start();
     }
-  };
-  askBoardAgent.onclick=()=>{
-    const target=chat();
-    const text=input.value.trim();
-    if(text&&!target.busy&&target.view==='storyboard')buildScene(target,text,[...target.attachments]);
   };
   const exportDialog=find('.export-dialog');
   const exportForm=exportDialog.querySelector('form');
@@ -8676,7 +8569,6 @@
     agentColors.textContent=FabricAgents.colorRules(agents.agents);
     agentsStatus.textContent=view?.error??'';
     renderAgentList();
-    renderBoardAgents();
     renderChat();
   }
 
@@ -8700,28 +8592,6 @@
 
   function renderAgent(){
     return agents.withRole('renderer')?.id??agents.agents.find(agent=>agent.role==='renderer')?.id??'renderer';
-  }
-
-  // Storyboard shortcuts for the enabled design agents.
-  function renderBoardAgents(){
-    const holder=find('.board-agents');
-    holder.replaceChildren();
-    for(const agent of agents.enabled.filter(agent=>agents.isDesign(agent.id))){
-      const button=document.createElement('button');
-      button.type='button';
-      button.dataset.boardAgent=agent.id;
-      button.dataset.agentColor=agent.id;
-      button.textContent='@'+agent.id;
-      button.title=agent.description||agent.name;
-      button.onclick=()=>{
-        if(chat().job)return;
-        chat().draft='@'+agent.id+' '+chat().draft;
-        renderChat();
-        input.focus();
-      };
-      holder.append(button);
-    }
-    holder.hidden=!holder.children.length;
   }
 
   function roleLabel(role){

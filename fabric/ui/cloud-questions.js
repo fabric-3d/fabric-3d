@@ -1,50 +1,58 @@
-/* Questions stay attached to their cloud run until answered or explicitly stopped. */
+/* Input requests stay in their conversation, without modal windows or focus stealing. */
 (()=>{
- const waiting=[];
- let active=null;
- function next(){
-  if(active||!waiting.length)return;
-  active=waiting.shift();
-  const entry=active,dialog=document.createElement('dialog');
-  dialog.dataset.cloudQuestion=entry.event.id;
-  const title=document.createElement('h2');title.textContent='@'+(entry.event.agent||'Fabric');
-  const text=document.createElement('p');text.textContent=entry.event.question;
+ const entries=new Map();let selected=null,host=null;
+ function mount(){
+  if(host?.isConnected)return host;
+  const composer=document.querySelector('#fabric-review .composer');if(!composer)return null;
+  host=document.createElement('section');host.className='chat-input-prompts';host.setAttribute('aria-label','Input requests');host.hidden=true;composer.before(host);return host;
+ }
+ function select(sceneId){
+  selected=sceneId;const container=mount();if(!container)return;
+  let visible=0;
+  for(const entry of entries.values()){
+   if(entry.node.parentElement!==container)container.append(entry.node);
+   entry.node.hidden=!!entry.sceneId&&entry.sceneId!==selected;
+   if(!entry.node.hidden)visible++;
+  }
+  container.hidden=!visible;
+ }
+ function finish(entry){entries.delete(entry.key);entry.node.remove();select(selected)}
+ function show(job,event,handlers,sceneId){
+  const key=job+':'+event.id;if(entries.has(key))return;
+  const entry={key,job,event,handlers,sceneId:sceneId||window.__fabricSceneId};
+  const node=document.createElement('article');node.className='chat-input-request';node.dataset.cloudQuestion=event.id;entry.node=node;
+  const title=document.createElement('strong');title.textContent=event.title||'Needs input · @'+(event.agent||'Fabric');
+  const text=document.createElement('p');text.textContent=event.question;
   const pictures=document.createElement('div');pictures.className='cloud-question-images';
-  for(const image of entry.event.images??[]){
+  for(const image of event.images??[]){
    if(!['image/png','image/jpeg','image/webp'].includes(image.mime)||typeof image.base64!=='string')continue;
    const button=document.createElement('button');button.type='button';button.setAttribute('aria-label','Preview '+(image.name||'reference'));
-   const img=document.createElement('img');img.src='data:'+image.mime+';base64,'+image.base64;img.alt=image.name||'Reference for review';button.append(img);button.onclick=()=>entry.handlers.preview?.(image);pictures.append(button);
+   const img=document.createElement('img');img.src='data:'+image.mime+';base64,'+image.base64;img.alt=image.name||'Reference for review';button.append(img);button.onclick=()=>handlers.preview?.(image);pictures.append(button);
   }
-  const input=document.createElement('textarea');input.placeholder='Or type a reply…';input.setAttribute('aria-label','Reply to cloud agent');
+  const input=document.createElement('textarea');input.placeholder='Or type a reply…';input.setAttribute('aria-label','Reply to agent');input.hidden=event.allowFreeText===false;
   const error=document.createElement('p');error.setAttribute('role','alert');
-  const buttons=document.createElement('div');buttons.className='cloud-question-options';
+  const status=document.createElement('p');status.setAttribute('role','status');status.dataset.inputStatus='';entry.status=status;
+  const progress=document.createElement('progress');progress.max=1;progress.hidden=true;entry.progress=progress;
+  const buttons=document.createElement('div');buttons.className='cloud-question-options chat-request-actions';buttons.setAttribute('role','group');buttons.setAttribute('aria-label','Answer this request');
   async function send(answer,decision={}){
-   for(const button of dialog.querySelectorAll('button'))button.disabled=true;
-   error.textContent='';
-   try{await entry.handlers.answer(answer,decision);finish(entry);}
-   catch(reason){error.textContent=String(reason);for(const button of dialog.querySelectorAll('button'))button.disabled=false;}
+   for(const button of node.querySelectorAll('button'))if(button!==stop)button.disabled=true;input.disabled=true;error.textContent='';
+   try{await handlers.answer(answer,decision);finish(entry)}
+   catch(reason){error.textContent=reason.message||String(reason);for(const button of node.querySelectorAll('button'))button.disabled=false;input.disabled=false;progress.hidden=true}
   }
-  for(const option of entry.event.options??[]){
-   const button=document.createElement('button');button.textContent=String(option);button.onclick=()=>void send(String(option),{
-    referenceApproved:!!entry.event.images?.some(image=>image.reference)&&/^(use (?:as )?reference|approve(?: reference)?|use these references)$/i.test(String(option)),
-    referenceDeclined:!!entry.event.images?.some(image=>image.reference)&&/^(build without reference|reject(?: reference)?)$/i.test(String(option))
+  for(const option of event.options??[]){
+   const button=document.createElement('button');button.type='button';button.textContent=String(option);button.onclick=()=>void send(String(option),{
+    referenceApproved:!!event.images?.some(image=>image.reference)&&/^(use (?:as )?reference|approve(?: reference)?|use these references)$/i.test(String(option)),
+    referenceDeclined:!!event.images?.some(image=>image.reference)&&/^(build without reference|reject(?: reference)?)$/i.test(String(option))
    });buttons.append(button);
   }
-  const reply=document.createElement('button');reply.textContent='Send reply';reply.onclick=()=>{if(input.value.trim())void send(input.value.trim());};
-  const stop=document.createElement('button');stop.textContent='Stop request';
-  stop.onclick=()=>{stop.disabled=true;Promise.resolve(entry.handlers.stop()).then(()=>finish(entry)).catch(reason=>{error.textContent=String(reason);stop.disabled=false;});};
-  dialog.addEventListener('cancel',event=>event.preventDefault());
-  dialog.append(title,text,pictures,buttons,input,reply,stop,error);
-  document.getElementById('fabric-review').append(dialog);
-  entry.dialog=dialog;
-  dialog.showModal();
+  const reply=document.createElement('button');reply.type='button';reply.textContent='Send reply';reply.hidden=event.allowFreeText===false;reply.onclick=()=>{if(input.value.trim())void send(input.value.trim())};
+  const stop=document.createElement('button');stop.type='button';stop.textContent=event.stopLabel||'Stop request';
+  stop.onclick=()=>{stop.disabled=true;Promise.resolve(handlers.stop()).then(()=>finish(entry)).catch(reason=>{error.textContent=reason.message||String(reason);stop.disabled=false})};
+  buttons.append(reply,stop);
+  node.append(title,text,pictures,input,buttons,progress,status,error);entries.set(key,entry);select(selected||window.__fabricSceneId);
  }
- function finish(entry){if(active!==entry)return;if(active){active.dialog?.close();active.dialog?.remove();active=null;}next();}
- window.FabricCloudQuestions={
-  show(job,event,handlers){
-   if(active?.job===job&&active.event.id===event.id||waiting.some(e=>e.job===job&&e.event.id===event.id))return;
-   waiting.push({job,event,handlers});next();
-  },
-  close(job){for(let i=waiting.length-1;i>=0;i--)if(waiting[i].job===job)waiting.splice(i,1);if(active?.job===job)finish(active);}
+ window.FabricCloudQuestions={show,select,
+  close(job){for(const entry of [...entries.values()])if(entry.job===job)finish(entry)},
+  update(job,{received,total,status}={}){for(const entry of entries.values())if(entry.job===job){if(total){entry.progress.hidden=false;entry.progress.value=received/total}if(status)entry.status.textContent=status}},
  };
 })();

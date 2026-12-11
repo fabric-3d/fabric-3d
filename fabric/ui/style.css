@@ -630,11 +630,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
   outline:2px solid var(--accent);outline-offset:-3px;background:var(--soft);
 }
 #fabric-review[data-drag-files][data-drop-zone=chat] .chat,
-#fabric-review[data-drag-files][data-drop-zone=viewport] .stage,
-#fabric-review[data-drag-files][data-drop-zone=storyboard] .storyboard{position:relative}
+#fabric-review[data-drag-files][data-drop-zone=viewport] .stage{position:relative}
 #fabric-review[data-drag-files][data-drop-zone=chat] .chat::after,
-#fabric-review[data-drag-files][data-drop-zone=viewport] .stage::after,
-#fabric-review[data-drag-files][data-drop-zone=storyboard] .storyboard::after{
+#fabric-review[data-drag-files][data-drop-zone=viewport] .stage::after{
   content:var(--drop-hint,"");position:absolute;inset:6px;z-index:40;pointer-events:none;
   display:flex;align-items:flex-start;justify-content:center;padding-top:14px;
   border:2px dashed var(--accent);border-radius:0;background:color-mix(in srgb,var(--accent) 8%,transparent);
@@ -849,25 +847,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
 
 #fabric-review [data-agent-color="sketch-artist"]{--agent-color:light-dark(#80531e,#efc28b)}
 #fabric-review [data-agent-color="2d-designer"]{--agent-color:light-dark(#3c5194,#b6c8ff)}
-#fabric-review .storyboard{min-height:0;overflow:auto;padding:12px;flex:1;border-top:1px solid var(--line)}
-#fabric-review :is(.storyboard-actions,.board-agents,.board-detail-actions){display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-#fabric-review .storyboard-actions button{border:1px solid var(--line)}
-#fabric-review .board-agents{margin-left:auto}
-#fabric-review .board-agents button,#fabric-review .board-card small{color:var(--agent-color,var(--muted))}
-#fabric-review .board-empty{border:1px dashed var(--line);padding:16px;margin-top:12px;color:var(--muted)}
-#fabric-review .board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;margin-top:10px}
-#fabric-review .board-tile{min-width:0}
-#fabric-review .board-card{display:grid;grid-template-rows:118px 1.4em 1.2em;align-content:start;gap:4px;min-width:0;width:100%;border:1px solid var(--line);padding:5px}
-#fabric-review .board-use{display:flex;align-items:center;gap:5px;padding:4px 0;color:var(--muted);font-size:10px}
-#fabric-review .board-use input{accent-color:var(--accent)}
-#fabric-review .board-card[aria-pressed=true]{border-color:var(--accent)}
-#fabric-review .board-card :is(img,canvas,.board-excerpt){display:block;width:100%;height:118px;object-fit:contain;background:var(--soft)}
-#fabric-review .board-excerpt{box-sizing:border-box;padding:6px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
-#fabric-review .board-card :is(.board-card-title,small){min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#fabric-review .board-detail{margin-top:12px;border-top:1px solid var(--line);padding-top:9px;display:grid;gap:6px}
-#fabric-review .board-detail label{display:grid;gap:3px}
-#fabric-review .board-detail-actions{justify-content:space-between}
-
 #fabric-review [data-toggle-textures]{font-size:10px;padding:3px 6px}
 
 #fabric-review .review-stack{position:absolute;right:14px;top:44px;z-index:4;max-width:calc(100% - 28px);font-size:11px;display:grid;justify-items:end;gap:7px;pointer-events:none}

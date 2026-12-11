@@ -12,7 +12,8 @@ import webbrowser
 from . import cloud_auth,cloud_connection
 
 EXECUTOR=ThreadPoolExecutor(max_workers=2,thread_name_prefix='FabricAccount')
-KINDS={'foreground','native_action','accepted','regenerated','undo','deleted','exported','positive_feedback','negative_feedback','upgrade_viewed'}
+KINDS={'foreground','native_action','editor_action','example_downloaded','guest_chosen','accepted','regenerated','undo','deleted','exported','positive_feedback','negative_feedback','upgrade_viewed'}
+LAST_EDITOR_OPERATOR=None
 PRIVACY={};LOCK=threading.Lock();LAST_FOREGROUND=0;FOREGROUND_ID=None
 PRESENTATION={'loading':True};CHECKED=0;FETCHING=False
 REFRESH_AGAIN=False
@@ -169,7 +170,8 @@ def dispatch(command,args):
     auth=session()
     if command=='account_snapshot':return snapshot()
     if command=='account_usage':return {'me':auth.me()}
-    if command=='account_guest':auth.token();auth.welcomed();return snapshot()
+    if command=='account_guest':
+        auth.token();auth.welcomed();event('account','guest_chosen');return snapshot()
     if command=='account_browser':
         from .account_browser import begin
         config=auth.public_request('/v1/auth/config')
@@ -221,9 +223,24 @@ def handle(request):
     EXECUTOR.submit(work);return True
 
 
+def editor_operator(conversation,identity,agent_active=False):
+    """One event per completed operator-history entry, excluding agent edits."""
+    global LAST_EDITOR_OPERATOR
+    previous=LAST_EDITOR_OPERATOR;LAST_EDITOR_OPERATOR=identity
+    if previous is not None and identity is not None and identity!=previous and not agent_active:
+        event(conversation,'editor_action')
+
+
 def foreground(scene):
     """Called by the native main-thread pump in both views, at bounded cadence."""
     global LAST_FOREGROUND,FOREGROUND_ID
+    try:
+        import bpy
+        from . import cloud_sessions
+        operators=bpy.context.window_manager.operators
+        operator=operators[-1] if operators else None
+        editor_operator(scene.get('fabric_simple_id'),operator.as_pointer() if operator else None,bool(cloud_sessions.JOBS))
+    except (AttributeError,IndexError,ReferenceError,RuntimeError):pass
     now=time.monotonic()
     if now-LAST_FOREGROUND<30:return
     try:

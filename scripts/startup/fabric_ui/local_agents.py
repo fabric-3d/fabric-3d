@@ -52,6 +52,11 @@ and waits without blocking the GUI. Do not call bpy.ops.render.render from a
 Python edit; first finish the camera, lights and render setup in the live scene,
 then call render_scene. Its completed output is connected to Rendering and can
 be displayed in chat with show_image. A cancelled/failed render is not success.
+Keep inspection images small. Use inspect_image for saved/runtime image paths
+or artifact IDs, and view_attachment for attached references. These return
+bounded previews; originals remain available through upload_artifact. Do not
+emit full-resolution images or image batches through code-mode image()/exec
+outputs: they accumulate in runtime history and can break later requests.
 '''
 
 
@@ -77,6 +82,7 @@ TOOLS = [
     tool('fetch_reference_image', 'Download and verify a public reference image, display it in Fabric and return its artifact ID. An HTTP error means it was not retrieved.', {'url': {'type': 'string'}, 'source_page': {'type': 'string'}, 'name': {'type': 'string'}}, ['url']),
     tool('show_image', 'Display an image produced in this local session. Use the real output file path, including Codex image-generation output paths.', {'path': {'type': 'string'}, 'name': {'type': 'string'}, 'reference': {'type': 'boolean'}}, ['path']),
     tool('view_attachment', 'View an image attached to this request by its exact name.', {'name': {'type': 'string'}}, ['name']),
+    tool('inspect_image', 'Inspect a small preview of one saved attachment, artifact or runtime image. Originals are preserved for display and upload.', {'name': {'type':'string'}, 'artifact': {'type':'string'}, 'path': {'type':'string'}}),
     tool('import_attachment', 'Import an attached GLB, glTF, FBX or OBJ into the owning live scene.', {'name': {'type': 'string'}}, ['name']),
     tool('upload_artifact', 'Upload actual attachment/library/runtime file bytes to Fabric Cloud. name is the destination filename, including its extension. Use artifact for a retained image/binary handle or path for a file generated in this local session; omit both to upload an attachment/library entry by its exact name or ID.', {'name': {'type': 'string'}, 'artifact': {'type': 'string'}, 'path': {'type': 'string'}}, ['name']),
     tool('fabric_cloud_request', 'Use Fabric Cloud model/tool/job APIs. Read schemas with GET before submitting a job. Provider credentials remain on the server. Binary outputs are retained as artifact handles.', {'route': {'type': 'string'}, 'method': {'type': 'string', 'enum': ['GET', 'POST']}, 'payload': {'type': 'object'}}, ['route']),
@@ -220,6 +226,11 @@ class LocalJob(cloud_sessions.Job):
         self.stream_turn = 0
         self.next_stream_turn = False
         self.gemini_complete = False
+        self.codex_complete = False
+        self.codex_error = None
+        self.previous_sessions = []
+        from .agent_images import AgentImages
+        self.agent_images = AgentImages(self.folder / '.agent-previews')
         self.adapter_ready = threading.Event()
         self.adapter_complete = False
         from .image_sources import RuntimeImages
@@ -274,6 +285,16 @@ class LocalJob(cloud_sessions.Job):
         return next((item for item in self.args.get('attachments', []) + self.args.get('imageLibrary', [])
                      if item.get('name') == name or item.get('id') == name), None)
 
+    def runtime_roots(self):
+        from .image_sources import session_folder
+        return [self.folder] + [session_folder(identity) for identity in [self.session, *self.previous_sessions] if identity]
+
+    def save_session(self, launch_model):
+        from .ui_commands import atomic_write
+        if self.session:
+            atomic_write(self.session_file, json.dumps({'id':self.session, 'model':self.model,
+                'runtime_model':launch_model, 'previous_sessions':self.previous_sessions}).encode())
+
     def call(self, name, args):
         if self.backend=='fabric' and not self.adapter_ready.wait(timeout=5):raise RuntimeError('Local adapter handshake is incomplete.')
         if self.stopped.is_set():raise RuntimeError('Request stopped.')
@@ -303,17 +324,28 @@ class LocalJob(cloud_sessions.Job):
             return {'artifact': value['id'], 'mime': value['mime'], 'name': value['name'], 'displayed': True}
         if name == 'show_image':
             from .image_sources import read_runtime_file, session_folder
-            roots = [self.folder]
-            if self.session:roots.append(session_folder(self.session))
+            roots = self.runtime_roots()
             rendered=Path(args['path']).expanduser().resolve()
             if rendered in self.render_outputs:roots.append(rendered.parent)
             item = read_runtime_file(args['path'], roots)
             value = self.images.register(base64.b64decode(item['base64']), item['mime'], args.get('name') or item['name'],
                 'reference' if args.get('reference') else 'generated', createdAt=item['createdAt'])
             return {'artifact': value['id'], 'mime': value['mime'], 'displayed': True}
+        if name == 'inspect_image':
+            if sum(bool(args.get(key)) for key in ['name','artifact','path']) != 1:
+                raise ValueError('Choose one attachment name, artifact ID or runtime path.')
+            if args.get('name'):return self.call('view_attachment', {'name':args['name']})
+            if args.get('artifact'):return self.images.resolve([args['artifact']])[0]
+            from .image_sources import read_runtime_file
+            return read_runtime_file(args['path'], self.runtime_roots())
         if name in {'view_attachment', 'import_attachment'}:
             item = self.attachment(args.get('name'))
             if not item:raise ValueError('No attached file has that exact name.')
+            if item.get('local_file'):
+                from .local_files import resolve
+                path=resolve(self.folder.parents[2],self.args.get('sceneId'),item)
+                if name=='view_attachment':raise ValueError('This attachment is a scene/model. Use import_attachment.')
+                return self.native('import_asset',{'local_path':str(path)})
             data = item.get('data') or item.get('base64')
             base64.b64decode(data, validate=True)
             if name == 'view_attachment':
@@ -333,17 +365,21 @@ class LocalJob(cloud_sessions.Job):
                     raw=base64.b64decode(item['base64'],validate=True);mime=item['mime']
             elif args.get('path'):
                 from .image_sources import session_folder
-                path=Path(args['path']);roots=[self.folder]
-                if self.session:roots.append(session_folder(self.session))
+                path=Path(args['path']);roots=self.runtime_roots()
                 if path.is_symlink() or not any(path.resolve().is_relative_to(root.resolve()) for root in roots):
                     raise ValueError('Only files produced in this runtime session can be uploaded by path.')
                 if path.suffix.lower() not in {'.png','.jpg','.jpeg','.webp','.glb','.gltf','.fbx','.obj','.blend','.stl','.ply'}:
                     raise ValueError('Choose an image or mesh file produced in this session.')
-                if path.stat().st_size>50_000_000:raise ValueError('Artifact exceeds 50 MB.')
+                if path.stat().st_size>50_000_000:
+                    return self.client.upload_file(path.name,path,mimetypes.guess_type(path.name)[0] or mime)
                 raw=path.read_bytes();mime=mimetypes.guess_type(path.name)[0] or mime
             else:
                 item=self.attachment(filename)
                 if not item:raise ValueError('No attached or library file has that exact name or ID.')
+                if item.get('local_file'):
+                    from .local_files import resolve
+                    path=resolve(self.folder.parents[2],self.args.get('sceneId'),item)
+                    return self.client.upload_file(path.name,path,mimetypes.guess_type(path.name)[0] or mime)
                 raw=base64.b64decode(item.get('data') or item.get('base64') or '',validate=True)
                 # Library IDs are source selectors; use the real filename on upload.
                 filename=item.get('name') or filename
@@ -401,7 +437,7 @@ class LocalJob(cloud_sessions.Job):
                             # Capture results have a single base64 image nested in result.
                             picture = result.get('result', result) if isinstance(result, dict) else {}
                             if isinstance(picture, dict) and picture.get('mime', '').startswith('image/') and picture.get('base64'):
-                                content = [{'type': 'image', 'mimeType': picture['mime'], 'data': picture['base64']}]
+                                content = owner.agent_images.content(base64.b64decode(picture['base64'], validate=True), picture.get('name', 'Image'))
                             value = {'content': content, 'isError': bool(isinstance(result, dict) and result.get('error'))}
                         except Exception as error:value = {'content': [{'type': 'text', 'text': str(error)}], 'isError': True}
                     else:raise ValueError('Unknown MCP request.')
@@ -460,12 +496,20 @@ class LocalJob(cloud_sessions.Job):
                 except (OSError, ValueError) as error:
                     cloud_sessions.emit(self.channel, {'kind': 'image_error', 'message': str(error)})
             if kind == 'turn.completed':
+                self.codex_complete = True
+                self.codex_error = None
                 usage = event.get('usage') or {}
                 incoming, outgoing = usage.get('input_tokens', 0), usage.get('output_tokens', 0)
                 self.usage = {'total_tokens': incoming + outgoing, 'cached_input_tokens': usage.get('cached_input_tokens', 0)}
             if kind in {'error', 'turn.failed'}:
                 error = event.get('error')
-                raise RuntimeError(str(error.get('message') if isinstance(error, dict) else error or event.get('message') or 'Codex turn failed.'))
+                message = str((error.get('message') if isinstance(error, dict) else error) or event.get('message') or self.codex_error or 'Codex turn failed.')
+                if kind == 'turn.failed':raise RuntimeError(message)
+                # codex exec emits reconnect notices as top-level error events
+                # while its turn is still running. Let the CLI own its retries;
+                # only a terminal turn/exit can decide whether the request failed.
+                self.codex_error = message
+                cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': message[:500]})
         elif self.backend == 'gemini':
             if kind == 'message' and event.get('role') == 'assistant':
                 if self.next_stream_turn:
@@ -527,7 +571,21 @@ class LocalJob(cloud_sessions.Job):
             launch_model = self.model or (codex_default_model(self.executable,self.profile['args'] if self.profile else ()) if self.backend == 'codex' else None)
             if self.session_file.is_file():
                 saved = json.loads(self.session_file.read_text())
+                self.previous_sessions = [identity for identity in saved.get('previous_sessions', [])
+                    if isinstance(identity,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',identity)]
                 if saved.get('model') == self.model and saved.get('runtime_model') == launch_model:resume = saved.get('id')
+            recovered = False
+            if self.backend == 'codex' and resume:
+                from .local_context import history_size, HISTORY_LIMIT
+                size = history_size(resume)
+                if size is not None and size > HISTORY_LIMIT:
+                    archive = self.session_file.with_suffix('.previous') / (resume + '.json')
+                    archive.parent.mkdir(exist_ok=True, mode=0o700)
+                    if not archive.exists():atomic_write(archive, json.dumps(saved).encode())
+                    self.previous_sessions = list(dict.fromkeys([*self.previous_sessions, resume]))
+                    resume = None;recovered = True
+                    cloud_sessions.emit(self.channel, {'kind':'activity','agent':self.args.get('agent'),
+                        'message':'Restoring agent context from saved chat; original images and scene preserved.'})
             if self.backend == 'codex' and resume:self.runtime_images.prime(resume)
             images = []
             for item in self.args.get('attachments', []) + self.args.get('imageLibrary', []):
@@ -543,13 +601,24 @@ class LocalJob(cloud_sessions.Job):
                 raw = base64.b64decode(item['data'], validate=True)
                 if len(raw) > 50000000:raise ValueError('Image attachment is too large.')
                 image = self.folder / (hashlib.sha256(raw).hexdigest() + suffix)
-                atomic_write(image, raw);images.append(image)
+                atomic_write(image, raw)
+                from .agent_images import preview, TURN_BYTES
+                small, mime = preview(raw, self.agent_images.folder)
+                encoded_size = 4 * ((len(small) + 2) // 3)
+                if self.agent_images.bytes + encoded_size > TURN_BYTES:continue
+                self.agent_images.bytes += encoded_size
+                image = self.agent_images.folder / (hashlib.sha256(small).hexdigest() + ('.png' if mime=='image/png' else '.jpg'))
+                if not image.exists():atomic_write(image, small)
+                if image not in images:images.append(image)
             if self.backend in {'fabric','antigravity','acp'}:command=[self.executable,*self.profile['args']]
             else:
                 command = launch_args(self.backend,self.executable,self.folder,mcp_config if self.backend=='claude' else config,
                                       launch_model,self.effort,resume,images)
                 if self.profile:command=[command[0],*self.profile['args'],*command[1:]]
-            prompt = INSTRUCTIONS + '\nCurrent request context:\n' + json.dumps({k: self.args.get(k) for k in ['conversation', 'selection', 'renderView', 'referenceApproved', 'referenceDeclined']})
+            from .local_context import request_context
+            context = request_context(self.args, recovered) if self.backend == 'codex' else json.dumps({
+                key:self.args.get(key) for key in ['conversation','selection','renderView','referenceApproved','referenceDeclined']})
+            prompt = INSTRUCTIONS + '\nCurrent request context:\n' + context
             prompt += '\nAttachments: ' + json.dumps([{'name': a.get('name')} for a in self.args.get('attachments', [])]) + '\nUser request:\n' + self.args.get('prompt', '')
             env = dict(os.environ)
             env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
@@ -557,7 +626,7 @@ class LocalJob(cloud_sessions.Job):
             if self.backend in {'antigravity','acp'}:
                 from . import local_acp
                 value=local_acp.run(self,mcp_config,prompt,images,env,resume)
-                if self.session:atomic_write(self.session_file,json.dumps({'id':self.session,'model':self.model,'runtime_model':launch_model}).encode())
+                self.save_session(launch_model)
                 return self.finish(stopped=True) if value.get('stopped') else self.finish(value)
             if self.backend == 'gemini':
                 # Gemini loads workspace settings before parsing CLI trust flags.
@@ -602,12 +671,17 @@ class LocalJob(cloud_sessions.Job):
                 try:event = json.loads(line)
                 except ValueError:continue
                 self.parse(event)
+                if self.backend == 'codex' and event.get('type') == 'thread.started' and self.session:
+                    # Keep the new session even if this turn later disconnects.
+                    self.save_session(launch_model)
             try:code = self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 signal_process(self.process, signal.SIGKILL);code = self.process.wait(timeout=3)
-            if self.session:atomic_write(self.session_file, json.dumps({'id': self.session, 'model': self.model, 'runtime_model': launch_model}).encode())
+            self.save_session(launch_model)
             if self.stopped.is_set():return self.finish(stopped=True)
-            if code:raise RuntimeError(self.backend.title() + ' stopped: ' + ''.join(stderr)[-2000:])
+            if code:raise RuntimeError(self.backend.title() + ' stopped: ' + (self.codex_error or ''.join(stderr)[-2000:] or 'The local agent exited unsuccessfully.'))
+            if self.backend == 'codex' and not self.codex_complete:
+                raise RuntimeError(self.codex_error or 'Codex disconnected before confirming completion. Native changes are kept.')
             if self.backend == 'gemini' and not self.gemini_complete:raise RuntimeError('Gemini exited before confirming completion. Check its CLI sign-in.')
             if self.backend=='fabric' and not self.adapter_complete:raise RuntimeError('Local adapter exited without confirming completion.')
             if not self.summary:raise RuntimeError(self.backend.title() + ' exited without a reply. Check its CLI sign-in.')
