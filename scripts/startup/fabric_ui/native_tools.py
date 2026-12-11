@@ -194,6 +194,9 @@ def _execute_cloud(name,args,scene,expected_revision=None):
 def _execute_primitive(name, args, scene):
     import fabric_ui
     with context(scene, args):
+        if name == 'mesh_cleanup':
+            from .native_mesh_cleanup import cleanup
+            return cleanup(scene,args)
         if name in {'get_scene_info', 'get_object_info'}:
             target = args.get('object') or args.get('name') or args.get('object_name')
             objects = [scene.objects[target]] if target else list(scene.objects)

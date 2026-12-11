@@ -63,7 +63,7 @@ class FakeCloud:
             def do_GET(self):
                 if not self.allowed():return
                 if self.path == '/v1/desktop/protocol':
-                    return self.respond({'version':1,'python_execution':False,'commands':dict.fromkeys(['get_scene_info','get_object_info','blender_ui_info','blender_operator_info','blender_operator','blender_ui','capture_viewport','import_asset','export_asset'],{})})
+                    return self.respond({'version':1,'python_execution':False,'commands':dict.fromkeys(['mesh_cleanup','get_scene_info','get_object_info','blender_ui_info','blender_operator_info','blender_operator','blender_ui','capture_viewport','import_asset','export_asset'],{})})
                 if self.path == '/v1/jobs/image-fixture/result':return self.respond({'data': {}, 'artifacts': [{'role':'reference_image','artifact':{'id':'image-fixture','name':'Fixture reference.png','media_type':'image/png','size':len(IMAGE)}}]})
                 if self.path == '/v1/artifacts/image-fixture/content':
                     self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(IMAGE)));self.end_headers();self.wfile.write(IMAGE);return

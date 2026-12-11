@@ -54,6 +54,16 @@ class DesktopContract(unittest.TestCase):
                           ('export_asset',{'objects':['Cube'],'selection_only':True})]:
             contract.validate_event(self.request(name,args))
 
+    def test_mesh_cleanup_is_typed_and_scoped(self):
+        args={'object':'Pilot','mode':'apply','merge_distance':0.000001,'clear_custom_normals':True}
+        contract.validate_event(self.request('mesh_cleanup',args))
+        for changes in [{'merge_distance':-1},{'merge_distance':0.1},{'merge_distance':True},
+                        {'merge_distance':float('nan')},{'mode':'script'},{'object':'../Pilot'},{'code':'bad'}]:
+            with self.subTest(changes=changes),self.assertRaises(contract.ContractError):
+                contract.validate_event(self.request('mesh_cleanup',{**args,**changes}))
+        with self.assertRaises(contract.ContractError):
+            contract.validate_event(self.request('mesh_cleanup',{'object':'Pilot'}))
+
     def test_asset_data_is_embedded_and_extra_metadata_is_removed(self):
         raw=fixture_glb()
         length=struct.unpack_from('<I',raw,12)[0];doc=json.loads(raw[20:20+length])

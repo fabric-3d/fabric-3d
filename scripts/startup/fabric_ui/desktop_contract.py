@@ -28,6 +28,7 @@ OPERATORS = {
 VIEW = {'workspace': ('name',), 'editor': ('enum', EDITORS), 'area_id': ('pattern', r'[0-9]{1,24}'),
         'area_index': ('int',0,100), 'region': ('enum', {'WINDOW','UI','HEADER'})}
 COMMANDS = {
+    'mesh_cleanup': {'object': ('name',), 'mode': ('enum',{'preview','apply'}), 'merge_distance': ('bounded_number',0,0.01), 'clear_custom_normals': ('bool',), 'recalculate_normals': ('bool',)},
     'get_scene_info': {'object': ('name',)}, 'get_object_info': {'object': ('name',)},
     'blender_ui_info': {}, 'blender_operator_info': {'operator': ('enum',set(OPERATORS))},
     'blender_operator': {**VIEW,'operator': ('enum',set(OPERATORS)), 'properties': ('dict',)},
@@ -39,7 +40,7 @@ COMMANDS = {
     'export_asset': {'objects': ('names',1000),'selection_only': ('bool',)},
     'import_asset': {'base64': ('text',1,70_000_000),'format': ('enum',{'glb','fbx'}),'name': ('name',)},
 }
-MUTATING = {'blender_operator','blender_ui','import_asset'}
+MUTATING = {'mesh_cleanup','blender_operator','blender_ui','import_asset'}
 
 
 class ContractError(ValueError):
@@ -57,6 +58,7 @@ def field(value,spec,path):
     if kind=='bool':valid=type(value) is bool
     elif kind=='dict':valid=type(value) is dict
     elif kind=='number':valid=type(value) in {int,float} and math.isfinite(value) and -1_000_000<=value<=1_000_000
+    elif kind=='bounded_number':valid=type(value) in {int,float} and math.isfinite(value) and spec[1]<=value<=spec[2]
     elif kind=='int':valid=type(value) is int and spec[1]<=value<=spec[2]
     elif kind=='enum':valid=isinstance(value,str) and value in spec[1]
     elif kind=='text':valid=isinstance(value,str) and spec[1]<=len(value)<=spec[2]
@@ -83,7 +85,7 @@ def fields(value,schema,required=(),path='arguments'):
 def validate_command(name,args):
     if not isinstance(name,str) or name not in COMMANDS:
         raise ContractError('Unsupported cloud desktop operation.','unsupported_operation')
-    required={'blender_operator':('operator',),'blender_operator_info':('operator',),
+    required={'mesh_cleanup':('object','mode'),'blender_operator':('operator',),'blender_operator_info':('operator',),
               'import_asset':('base64','format')}.get(name,())
     fields(args,COMMANDS[name],required)
     if name=='blender_operator':

@@ -298,7 +298,7 @@ class Job:
             if self.stopped.is_set():return {'error':'Request stopped; no tool was executed.'}
             try:
                 from . import native_tools
-                if name in {'execute_blender_code','blender_operator','blender_ui','import_asset'}:
+                if name in {'execute_blender_code','blender_operator','blender_ui','import_asset','mesh_cleanup'}:
                     from . import autosave
                     autosave.mark_scene(self.scene)
                 self.visual.update(agent=agent or self.visual['agent'],active=True)
