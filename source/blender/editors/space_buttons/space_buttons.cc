@@ -155,7 +155,7 @@ void ED_buttons_ensure_regions(ScrArea *area)
   }
 }
 
-void ED_buttons_position_navigation(ScrArea *area)
+void ED_buttons_position_navigation(const bScreen *screen, ScrArea *area)
 {
   if (area->spacetype != SPACE_PROPERTIES) return;
   ARegion *nav = BKE_area_find_region_type(area, RGN_TYPE_NAV_BAR);
@@ -165,6 +165,27 @@ void ED_buttons_position_navigation(ScrArea *area)
   if (area->totrct.xmin < width + gap) return;
   nav->winrct.xmax = area->totrct.xmin - gap - 1;
   nav->winrct.xmin = nav->winrct.xmax - width + 1;
+  /* Keep the floating chat tabs below the adjacent viewport navigation controls,
+   * even when a saved layout places the Properties editor near the window top. */
+  for (const ScrArea &other : screen->areabase) {
+    if (other.spacetype != SPACE_VIEW3D) {
+      continue;
+    }
+    const ARegion *view = BKE_area_find_region_type(&other, RGN_TYPE_WINDOW);
+    if (!view || nav->winrct.xmax < view->winrct.xmin ||
+        nav->winrct.xmin > view->winrct.xmax)
+    {
+      continue;
+    }
+    const View3D *v3d = reinterpret_cast<const View3D *>(other.spacedata.first());
+    if (v3d->gizmo_flag & (V3D_GIZMO_HIDE | V3D_GIZMO_HIDE_NAVIGATE)) {
+      continue;
+    }
+    const float axis_offset = (10.0f + U.gizmo_size_navigate_v3d / 2.0f) * 2.2f;
+    const int navigation_height = int((axis_offset + 5 * 30.0f + 8.0f) * UI_SCALE_FAC);
+    nav->winrct.ymax = std::min(nav->winrct.ymax,
+                              std::max(nav->winrct.ymin, view->winrct.ymax - navigation_height));
+  }
   nav->overlap = true;
   nav->winx = width;
   nav->winy = BLI_rcti_size_y(&nav->winrct) + 1;

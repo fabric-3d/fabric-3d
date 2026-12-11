@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from . import account_services,cloud_connection,cloud_sessions,local_profiles
 
 VERSION=3
-IMAGE_TOOL='model.modal.generate_image'
+IMAGE_TOOL='image.generate'
 IMAGE_TIMEOUT=180
 KEYS=('account','cloud_connection','agent_connection','text','cloud_call','image')
 MANAGERS={}

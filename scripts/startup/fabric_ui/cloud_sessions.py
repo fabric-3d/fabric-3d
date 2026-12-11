@@ -75,7 +75,8 @@ class Client:
             with self.open(route,json.dumps(body).encode() if body is not None else None,method,
                            {'Accept':'application/json','Content-Type':'application/json'},timeout) as response:
                 data = json.load(response)
-                if not isinstance(data, dict):raise ValueError('Invalid cloud API response.')
+                if not isinstance(data, dict) and not (route=='/v1/tools' and isinstance(data,list)):
+                    raise ValueError('Invalid cloud API response.')
                 return data
         except HTTPError as error:
             from .cloud_auth import CloudError,response_error

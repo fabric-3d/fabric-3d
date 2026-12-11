@@ -1142,7 +1142,7 @@ static void wm_draw_window_offscreen(bContext *C, wmWindow *win, bool stereo)
   for (ScrArea &area : screen->areabase) {
     if (embedded_activity && area.spacetype == SPACE_VIEW3D &&
         !BKE_area_find_region_type(&area, RGN_TYPE_CHANNELS)) ED_area_init(C, win, &area);
-    if (area.spacetype == SPACE_PROPERTIES) ED_buttons_position_navigation(&area);
+    if (area.spacetype == SPACE_PROPERTIES) ED_buttons_position_navigation(screen, &area);
   }
 
   /* Draw screen areas into their own frame buffer. Status bar and spreadsheet is drawn

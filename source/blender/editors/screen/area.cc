@@ -2311,7 +2311,7 @@ void ED_area_update_region_sizes(wmWindowManager *wm, wmWindow *win, ScrArea *ar
   rcti rect = area->totrct;
   rcti overlap_rect = rect;
   region_rect_recursive(area, area->regionbase.first(), &rect, &overlap_rect, 0);
-  ED_buttons_position_navigation(area);
+  ED_buttons_position_navigation(screen, area);
 
   /* Dynamically sized regions may have changed region sizes, so we have to force azone update. */
   area_azone_init(win, screen, area);
@@ -2442,7 +2442,7 @@ void ED_area_init(bContext *C, const wmWindow *win, ScrArea *area)
   rcti rect = area->totrct;
   rcti overlap_rect = rect;
   region_rect_recursive(area, area->regionbase.first(), &rect, &overlap_rect, 0);
-  ED_buttons_position_navigation(area);
+  ED_buttons_position_navigation(screen, area);
   area->flag &= ~AREA_FLAG_REGION_SIZE_UPDATE;
 
   /* default area handlers */

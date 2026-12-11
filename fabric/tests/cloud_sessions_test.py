@@ -36,6 +36,15 @@ class CloudSessions(unittest.TestCase):
         self.server.close()
         cloud.configure()
 
+    def test_tool_catalog_accepts_list_without_relaxing_session_responses(self):
+        import io
+        catalog=b'[{"name":"image.generate"}]'
+        client=sessions.Client()
+        with patch.object(client,'open',side_effect=lambda *a,**kw:io.BytesIO(catalog)):
+            self.assertEqual(client.request('/v1/tools'),[{'name':'image.generate'}])
+            with self.assertRaisesRegex(ValueError,'Invalid cloud API response'):
+                client.request('/v1/sessions')
+
     def test_discovery_tracks_agents_and_filters_private_resources(self):
         self.assertTrue(cloud.probe()['agents'])
         view = sessions.registry()

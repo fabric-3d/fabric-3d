@@ -15,7 +15,7 @@
 namespace blender {
 
 void ED_buttons_ensure_regions(struct ScrArea *area);
-void ED_buttons_position_navigation(struct ScrArea *area);
+void ED_buttons_position_navigation(const struct bScreen *screen, struct ScrArea *area);
 struct ScrArea *ED_buttons_navigation_area_at_xy(const struct bScreen *screen, const int xy[2]);
 
 struct ScrArea;

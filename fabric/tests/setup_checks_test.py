@@ -45,7 +45,7 @@ class SetupChecks(unittest.TestCase):
         self.manager.client=types.SimpleNamespace(request=lambda *a,**kw:{'name':setup.IMAGE_TOOL,'input_schema':{'properties':{'prompt':{'type':'string'}}}})
         FakeJob.instances=[];FakeJob.mode='image'
     def test_current_server_tool_is_allowed_once_and_other_writes_are_rejected(self):
-        self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'model.modal.generate_image','arguments':{'prompt':'circle'}}))
+        self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'image.generate','arguments':{'prompt':'circle'}}))
         for phase,submitted,route,payload in [('text',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',True,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',False,'/v1/jobs',{'tool':'execute_blender_code'}),('image',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL,'input':{'prompt':'circle'}}),('image',False,'/v1/images',{}),('image',False,'/v1/jobs?retry=true',{'tool':setup.IMAGE_TOOL})]:
             with self.subTest(route=route,phase=phase,submitted=submitted),self.assertRaises(ValueError):setup.approve_image_request(phase,submitted,route,'POST',payload)
     def test_codex_image_probe_accepts_actual_artifact_and_supplies_schema(self):
