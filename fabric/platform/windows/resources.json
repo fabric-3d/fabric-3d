@@ -34,8 +34,8 @@
       "windows_sha256": "e3a63faf26bcf1dbab45f5977f4bc4ec26e441c3fde366c6b1b3494302e5c823"
     },
     "fabric/ui/app.js": {
-      "base_sha256": "65be250ea78c2d8c38117efef1eb3bba599c7515ceaebf8f15758dfd1cadd244",
-      "windows_sha256": "2f747be2b02c2f976589dce091c3686b5ef7149bd69ea86d328cefcb26b420e9"
+      "base_sha256": "d37a6e1fb1eb7f01ba44f3abf5f4208c177aa5522b958b21a611150d85e79f88",
+      "windows_sha256": "9a1174268da6593b5dfed00bfa18517000f51a59f914c59b69a07f017c2c77b2"
     },
     "fabric/ui/native-bridge.js": {
       "base_sha256": "d8c4426a4ec36fb9d7ad14c83bad4b1343d007d68d2003dc9ef7cf9541111cad",

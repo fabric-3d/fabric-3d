@@ -540,7 +540,7 @@ diff --git a/scripts/startup/fabric_ui/wk_bridge.py b/scripts/startup/fabric_ui/
 diff --git a/fabric/ui/app.js b/fabric/ui/app.js
 --- a/fabric/ui/app.js
 +++ b/fabric/ui/app.js
-@@ -6202,7 +6202,8 @@
+@@ -6203,7 +6203,8 @@
    }
    let nativePastePending=false;
    window.__fabricPasteClipboard=()=>{

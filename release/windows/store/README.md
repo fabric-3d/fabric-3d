@@ -5,7 +5,7 @@ Status: latest-code release requested; submit only the verified release artifact
 - Product: Fabric3D; Store ID `9PFPPW3P2K20`.
 - Package identity and publisher are recorded from Partner Center in `product.json`.
 - Initial MSIX version: `5.4.1.0`; increase the third component for later releases and leave the final component zero.
-- Application resources use latest local main `65f77f85c7e8ed1525f8474004bb0b5992d7377a`, including browser access, rich chat and durable Cloud task recovery. The verified native runtime comes from CI run 48906016464. Every binary input has a pinned SHA256. The reviewed Windows overlay preserves these common features.
+- Application resources use latest local main `a1017c244223b4695b0e4e8716d807eabd45d48f`, including the wide required Google account and agent setup, browser access, rich chat and durable Cloud task recovery. The verified native runtime comes from CI run 48906016464. Every binary input has a pinned SHA256. The reviewed Windows overlay preserves these common features.
 - The offline WebView2 runtime is bundled so first launch does not need a separate prerequisite installer. Its license was approved for this preparation.
 - The Store-only launcher selects the bundled runtime and a writable per-user browser profile.
 - The Store variant removes WinSparkle and the direct EXE update feed. Its Help menu opens its Store page; the Store manages application updates.
