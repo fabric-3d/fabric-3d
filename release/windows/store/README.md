@@ -22,7 +22,7 @@ Title: Fabric3D
 
 Short description: Create, edit and animate 3D scenes with Fabric3D.
 
-Description: Fabric3D brings a conversational workflow to 3D creation. Describe changes to your scene, refine geometry and materials, and work with modeling and animation tools. Cloud features require connectivity and may require a Fabric account and paid usage.
+Description: Fabric3D brings a conversational workflow to 3D creation. Describe changes to your scene, refine geometry and materials, and work with modeling and animation tools. Setup requires Google sign-in to a Fabric account and a verified agent selection. Cloud features require connectivity and may require paid usage.
 
 Features:
 - Conversational editing of 3D scenes.
