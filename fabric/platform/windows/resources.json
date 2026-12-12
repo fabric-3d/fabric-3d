@@ -40,6 +40,10 @@
     "fabric/ui/native-bridge.js": {
       "base_sha256": "d8c4426a4ec36fb9d7ad14c83bad4b1343d007d68d2003dc9ef7cf9541111cad",
       "windows_sha256": "556174bc9d9c692c8f81784e68f333be67699ce00002066a7b3adc3d3e94ffc2"
+    },
+    "scripts/startup/fabric_ui/browser_worker.py": {
+      "base_sha256": "5a02e2974fa7031998e3714b192f42d881865ee8f678efbc5ff93efd1b2d60bc",
+      "windows_sha256": "c9f83e9e667c2d7f22e695ae503bac7d686fbfb520cbd3d2e5f8d0b584a9defd"
     }
   }
 }

@@ -592,3 +592,32 @@ diff --git a/fabric/ui/native-bridge.js b/fabric/ui/native-bridge.js
     const shell=root.querySelector('.shell');shell.inert=false;shell.removeAttribute('aria-hidden');
     if(changed)window.__fabricModeChanged?.(simple);
     // The first native layout can arrive before this document has loaded.
+diff --git a/scripts/startup/fabric_ui/browser_worker.py b/scripts/startup/fabric_ui/browser_worker.py
+--- a/scripts/startup/fabric_ui/browser_worker.py
++++ b/scripts/startup/fabric_ui/browser_worker.py
+@@ -65,6 +65,16 @@
+     if len(DNS)>=256:DNS.clear()
+     DNS[host]=(time.monotonic(),allowed)
+     return allowed
++
++
++class PreviewHTTPServer(ThreadingHTTPServer):
++    def server_bind(self):
++        if os.name == 'nt':
++            # Windows SO_REUSEADDR permits another listener on an occupied
++            # port. A conversation preview must own its stable origin.
++            self.allow_reuse_address = False
++            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
++        super().server_bind()
+ 
+ 
+ class PreviewServer:
+@@ -97,7 +107,7 @@
+         try:port=int(port_file.read_text())
+         except (OSError,ValueError):port=0
+         if port and not 1024<=port<=65535:raise ValueError('The saved preview port is invalid.')
+-        try:self.server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
++        try:self.server=PreviewHTTPServer(('127.0.0.1',port),Handler)
+         except OSError:raise RuntimeError('This conversation’s preview port is in use. Close its other browser test and retry; saved game storage has been preserved.') from None
+         port_file.write_text(str(self.server.server_port));self.server.daemon_threads=True
+         threading.Thread(target=self.server.serve_forever,daemon=True).start()
