@@ -235,9 +235,6 @@
 #fabric-review .chat-markdown .md-link:hover{text-decoration-color:currentColor}
 #fabric-review .chat-markdown .md-link:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
 #fabric-review .chat-markdown .md-image{display:block;max-width:100%;max-height:320px;object-fit:contain;border:1px solid var(--line)}
-#fabric-review .fabric-setup .setup-browser{text-align:center;margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
-#fabric-review .fabric-setup .setup-browser .setup-status{margin:0 0 8px;min-height:0}
-#fabric-review .fabric-setup .setup-browser button{font-size:11px;padding:3px 10px}
 /* The pending turn while an agent works. */
 #fabric-review .chat-pending-line{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);white-space:normal}
 #fabric-review .chat-pending-line .running-spinner{flex:none;width:11px;height:11px;border-width:1.5px}

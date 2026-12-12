@@ -2318,7 +2318,8 @@
     },
     closeSelect:()=>closeMenu(),
     currentChoice:()=>agentChoiceReady?FabricAgentChoice.effective(chat(),defaultAgentChoice()):null,
-    signIn:()=>window.FabricAccount?.open(),
+    signIn:()=>window.FabricAccount?.signin('google'),
+    manageAccount:()=>window.FabricAccount?.open(),
     onConnection:connection=>{if(serviceStatus&&JSON.stringify(serviceStatus.cloud)!==JSON.stringify(connection)){serviceStatus.cloud=connection;renderAgentChoice();}},
     onChoice:choice=>{
       agentBackend.value=choice.backend;chosenBackend=choice.backend;savedAgentBackend=choice.backend;
@@ -2331,7 +2332,7 @@
   async function refreshFabricAccount(){
     find('[data-room-create]').disabled=true;find('[data-room-join]').disabled=true;
     roomHint.hidden=false;roomHint.textContent='Collaboration rooms are unavailable with this cloud server.';
-    await window.FabricAccount?.refresh({welcome:true});
+    await window.FabricAccount?.refresh();
   }
   afterStartup(()=>void refreshFabricAccount());
   let collaboration;

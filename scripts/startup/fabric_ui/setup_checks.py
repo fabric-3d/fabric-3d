@@ -93,8 +93,7 @@ class Manager:
         try:
             self.check('account','running')
             me=self.auth.me()
-            with self.auth.store.locked():record=self.auth.store.read()
-            if me.get('guest') and not record.get('welcomed'):raise ValueError('Sign in or choose Continue as guest first.')
+            if me.get('guest') is not False:raise ValueError('Sign in with Google before choosing an agent.')
             owner=self.identity(me,self.auth.url)
             if owner!=self.owner:self.value.update(checks=clean_checks(),complete=False,selected=None,error=None)
             self.owner=owner;self.update(account_id=me['id'])
@@ -181,7 +180,9 @@ class Manager:
 
     def still_owned(self):
         if self.cancelled.is_set():raise RuntimeError('Setup checks stopped.')
-        if self.identity(self.auth.me(),self.auth.url)!=self.owner or cloud_connection.connection()[0]!=self.auth.url:
+        me=self.auth.me()
+        if me.get('guest') is not False:raise RuntimeError('Sign in with Google to complete setup.')
+        if self.identity(me,self.auth.url)!=self.owner or cloud_connection.connection()[0]!=self.auth.url:
             raise RuntimeError('The account or server changed. Run setup again.')
 
     def probe(self,key,phase,nonce,folder):

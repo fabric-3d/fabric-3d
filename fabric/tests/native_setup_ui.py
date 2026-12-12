@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).parent))
 from account_fixture import Accounts
 assert os.environ.get('BLENDER_USER_CONFIG')
 server=Accounts();auth=cloud_auth.Session(server.url,server.store);cloud_auth._SESSIONS[server.url]=auth
-cloud_connection.configure(server.url);auth.token();auth.welcomed()
+cloud_connection.configure(server.url);auth.token();server.guest=False;auth.welcomed()
 fabric_ui.STORE.mkdir(parents=True,exist_ok=True);(fabric_ui.STORE/'preferences.json').write_text(json.dumps({'cloud_url':server.url}))
 manager=setup_checks.manager(fabric_ui.STORE)
 choices=[{'key':k,'name':k.title(),'choice':{'backend':k}} for k in ['codex','claude']]
@@ -83,8 +83,8 @@ def tick():
    if value.get('state')!='running':return .2
    assert value['label']=='Codex' and value['visible'] and value['themed'],value
    assert value['animation']=='fabric-setup-spin' and not value['oldControls'],value
-   assert value['finishText']=='Use agent' and value['finish'] is True,value
-   checked.append('Compact modal automatically checks selected Codex; one animated status and one Use agent action')
+   assert value['finishText'].startswith('Continue') and value['finish'] is True,value
+   checked.append('Required modal checks selected Codex; one animated agent status and a disabled Continue action')
    manager.check('text','passed');manager.check('cloud_call','passed');manager.check('image','running');phase=1;next_at=time.monotonic()+1.2
   elif phase==1:
    if 'image generation' not in value.get('text',''):return .2
@@ -102,7 +102,7 @@ def tick():
   elif phase==4:
    if value.get('state')!='passed' or value.get('finish') is not False:return .2
    assert 'Agent ready' in value['text'],value
-   checked.append('Verified completion turns green and enables Use agent; polling does not repeat checks')
+   checked.append('Verified completion turns green and enables Continue; polling does not repeat checks')
    assert runs==['codex','claude'],runs
    evaluate('window.FabricSetup.close()')
    from fabric_ui.ui_commands import dispatch
