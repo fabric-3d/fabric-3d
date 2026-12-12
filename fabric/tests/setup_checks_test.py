@@ -53,6 +53,26 @@ class SetupChecks(unittest.TestCase):
         self.assertTrue(setup.approve_image_request('image',False,'/v1/jobs','POST',{'tool':'image.generate','arguments':{'prompt':'circle'}}))
         for phase,submitted,route,payload in [('text',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',True,'/v1/jobs',{'tool':setup.IMAGE_TOOL}),('image',False,'/v1/jobs',{'tool':'execute_blender_code'}),('image',False,'/v1/jobs',{'tool':'model.modal.generate_image','arguments':{'prompt':'circle'}}),('image',False,'/v1/jobs',{'tool':setup.IMAGE_TOOL,'input':{'prompt':'circle'}}),('image',False,'/v1/images',{}),('image',False,'/v1/jobs?retry=true',{'tool':setup.IMAGE_TOOL})]:
             with self.subTest(route=route,phase=phase,submitted=submitted),self.assertRaises(ValueError):setup.approve_image_request(phase,submitted,route,'POST',payload)
+    def test_welcomed_guest_cannot_complete_required_account_setup(self):
+        auth=types.SimpleNamespace(me=lambda:{'id':'guest','guest':True},url='https://example.test')
+        with patch.object(setup.account_services,'session',return_value=auth):state=self.manager.discover()
+        self.assertFalse(state['complete']);self.assertEqual(state['checks']['account']['state'],'failed')
+        self.assertIn('Sign in with Google',state['error']);self.assertEqual(state['choices'],[])
+        self.manager.auth=auth
+        with self.assertRaisesRegex(RuntimeError,'Sign in with Google'):setup.Manager.still_owned(self.manager)
+    def test_finish_revalidates_signed_in_account_even_with_saved_complete_checks(self):
+        me={'id':'member','guest':False};url='https://example.test'
+        self.manager.auth=types.SimpleNamespace(me=lambda:me,url=url)
+        self.manager.owner=self.manager.identity(me,url)
+        del self.manager.still_owned
+        self.manager.update(selected='codex',complete=True)
+        for key in setup.KEYS:self.manager.check(key,'passed')
+        with patch.object(setup.cloud_connection,'connection',return_value=(url,None)):
+            self.assertEqual(self.manager.finish(),{'backend':'codex'})
+            me['id']='another-account'
+            with self.assertRaisesRegex(RuntimeError,'account or server changed'):self.manager.finish()
+            me.update(id='member',guest=True)
+            with self.assertRaisesRegex(RuntimeError,'Sign in with Google'):self.manager.finish()
     def test_codex_image_probe_accepts_actual_artifact_and_supplies_schema(self):
         with patch.object(agents,'LocalJob',FakeJob):self.manager.probe('codex','image','test-nonce',Path(self.temp.name))
         job=FakeJob.instances[-1]

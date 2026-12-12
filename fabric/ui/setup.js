@@ -1,19 +1,50 @@
-// One status line, an agent choice, and a verified handoff to the prompt.
+// Required account and agent setup, with an optional browser-tools check.
 (root=>{
   const CHECKS=['account','cloud_connection','agent_connection','text','cloud_call','image'];
   const RUNNING={account:'Checking account…',cloud_connection:'Checking cloud connection…',agent_connection:'Connecting to agent…',text:'Checking text response…',cloud_call:'Checking cloud tools…',image:'Checking image generation…'};
   const FAILED={account:'Account check failed',cloud_connection:'Cloud connection failed',agent_connection:'Agent connection failed',text:'Text check failed',cloud_call:'Cloud tools check failed',image:'Image check failed'};
-  function create({invoke,document=root.document,onChoice=()=>{},onConnection=()=>{},currentChoice=()=>null,signIn=()=>{},mountSelect=()=>()=>{},closeSelect=()=>{}}){
-    let state={checks:{},choices:[]},shown=false,eligible=false,identity=null,discovering=null,timer=null,wanted=null;
+  function create({invoke,document=root.document,onChoice=()=>{},onConnection=()=>{},currentChoice=()=>null,signIn=()=>invoke('account_browser',{mode:'google'}),manageAccount=()=>{},mountSelect=()=>()=>{},closeSelect=()=>{}}){
+    let state={checks:{},choices:[]},eligible=false,identity=null,discovering=null,discoveryEpoch=-1,timer=null,wanted=null;
+    let accountState=null,accountSeen=false,signingIn=false,signinError=null,finishing=null;
     let pending=null,runner=null,epoch=0,queued=false;
     let browser={state:'pending',message:'Browser testing · optional',installed:false,busy:false};
     const attempted=new Set();
     const dialog=document.createElement('dialog');dialog.className='fabric-account fabric-setup';dialog.setAttribute('aria-labelledby','fabric-setup-heading');
-    dialog.innerHTML='<header><h2 id="fabric-setup-heading">Set up Fabric3D</h2><button type="button" data-setup-close aria-label="Close setup">×</button></header><div class="setup-status" data-setup-status role="status" aria-live="polite"><span class="setup-check-icon" data-setup-icon aria-hidden="true"></span><span data-setup-text></span></div><section data-setup-agents><label class="setup-agent-label" for="fabric-setup-agent">Agent</label><select id="fabric-setup-agent" data-setup-agent data-native-select data-allow-reselect aria-label="Setup agent" title="Selecting an agent runs text and image checks and may use allowance."></select></section><footer><button type="button" data-setup-finish>Use agent</button></footer>';
+    dialog.setAttribute('closedby','none');
+    const lock='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>';
+    dialog.innerHTML=`
+      <header class="setup-header">
+        <div class="setup-wordmark"><span>FABRIC3D</span><span class="setup-required">${lock}<span data-setup-required>Setup required</span></span></div>
+        <h2 id="fabric-setup-heading">Set up Fabric3D</h2>
+        <p class="setup-intro">Connect your account and choose an agent to start creating.</p>
+      </header>
+      <div class="setup-content">
+        <div class="setup-columns">
+          <section class="setup-column" aria-labelledby="setup-account-heading">
+            <div class="setup-section-heading"><span class="setup-step" data-account-step aria-hidden="true">1</span><h3 id="setup-account-heading">Fabric account</h3></div>
+            <p class="setup-description">Sign in to access your cloud tools and usage.</p>
+            <button type="button" class="setup-google" data-setup-signin><img src="icons/google-g.png" alt="" width="16" height="16">Sign in with Google</button>
+            <div class="setup-identity" data-setup-identity hidden><span class="setup-success" aria-hidden="true">✓</span><span data-setup-account></span></div>
+            <button type="button" class="setup-text-action" data-setup-account-manage hidden>Manage account</button>
+            <p class="setup-account-status" data-setup-account-status role="status" aria-live="polite"></p>
+          </section>
+          <section class="setup-column" data-setup-agents aria-labelledby="setup-agent-heading">
+            <div class="setup-section-heading"><span class="setup-step" data-agent-step aria-hidden="true">2</span><h3 id="setup-agent-heading">Your agent</h3></div>
+            <p class="setup-description">Choose who you want to work with in Fabric.</p>
+            <label class="setup-agent-label" for="fabric-setup-agent">Agent</label>
+            <select id="fabric-setup-agent" data-setup-agent data-native-select data-allow-reselect aria-label="Setup agent" aria-describedby="setup-agent-status setup-allowance" title="Selecting an agent runs text and image checks and may use allowance."></select>
+            <div id="setup-agent-status" class="setup-status" data-setup-status role="status" aria-live="polite"><span class="setup-check-icon" data-setup-icon aria-hidden="true"></span><span data-setup-text></span></div>
+            <button type="button" class="setup-text-action" data-setup-retry hidden>Check again</button>
+            <p id="setup-allowance" class="setup-allowance">Connection checks may use your allowance.</p>
+          </section>
+        </div>
+        <details class="setup-browser-tools">
+          <summary><span class="setup-disclosure" aria-hidden="true">›</span><span>Browser tools</span><span class="setup-optional">Optional</span><span class="setup-browser-summary" data-browser-summary></span></summary>
+          <div class="setup-browser-detail"><div><p>Preview and test pages your agent creates. You can change this later.</p><div class="setup-status" data-browser-status role="status"><span class="setup-check-icon" data-browser-icon aria-hidden="true"></span><span data-browser-text></span></div></div><button type="button" data-browser-check>Install browser</button></div>
+        </details>
+      </div>
+      <footer class="setup-footer"><div class="setup-footer-status" role="status" aria-live="polite"><span data-setup-lock>${lock}</span><span data-setup-hint>Account and agent required</span></div><button type="button" data-setup-finish disabled>Continue<span aria-hidden="true">→</span></button></footer>`;
     document.querySelector('#fabric-review').append(dialog);
-    const browserSection=document.createElement('section');browserSection.className='setup-browser';
-    browserSection.innerHTML='<div class="setup-status" data-browser-status role="status"><span class="setup-check-icon" data-browser-icon aria-hidden="true"></span><span data-browser-text>Browser testing · optional</span></div><button type="button" data-browser-check>Install browser</button>';
-    dialog.querySelector('footer').before(browserSection);
     const find=s=>dialog.querySelector(s),select=find('[data-setup-agent]');
     const refreshSelect=mountSelect(select);
     const keyOf=choice=>choice?.backend==='custom_local'?'profile:'+choice.provider:choice?.backend;
@@ -22,6 +53,7 @@
       status.title=browser.error||'';status.setAttribute('aria-description',browser.error||'');
       find('[data-browser-icon]').textContent={passed:'✓',failed:'×',pending:'–',installed:'–',not_installed:'–'}[browser.state]||'';
       find('[data-browser-text]').textContent=browser.error||browser.message||'Browser testing · optional';
+      find('[data-browser-summary]').textContent=browser.busy?'Checking…':browser.state==='passed'?'✓ Ready':browser.installed?'Installed':browser.state==='failed'?'Check failed':'Not installed';
       const button=find('[data-browser-check]');button.disabled=browser.busy;
       button.textContent=browser.busy?'Checking…':browser.installed?'Check browser':'Install browser';
     }
@@ -35,7 +67,7 @@
       catch(error){browser={...browser,state:'failed',busy:false,error:String(error.message||error)};renderBrowser()}
     };
     function status(){
-      if(!eligible)return {state:'pending',text:'Sign in to continue'};
+      if(!eligible)return {state:'pending',text:'Sign in to choose an agent'};
       if(discovering)return {state:'running',text:RUNNING[CHECKS.find(key=>state.checks?.[key]?.state==='running')||'account']};
       if(queued||pending||state.busy&&state.selected!==select.value)return {state:'running',text:RUNNING.agent_connection};
       const same=state.selected===select.value;
@@ -48,8 +80,11 @@
       if(same&&state.complete)return {state:'passed',text:state.checks?.image?.state==='skipped'?'Agent ready · image not verified':'Agent ready'};
       return {state:'pending',text:select.value?'Ready to check agent':'Choose an agent'};
     }
+    function ready(){
+      return eligible&&!!select.value&&state.complete&&state.selected===select.value&&!state.busy&&!queued&&!pending&&!runner;
+    }
     function render(){
-      const previous=wanted||select.value||state.selected||keyOf(currentChoice());
+      const previous=wanted||select.value||state.selected;
       const options=(state.choices||[]).map(item=>[item.key,item.name]);
       if(JSON.stringify(options)!==select.dataset.options){
         select.replaceChildren(...[['','Choose an agent'],...options,['connect','Connect a local agent…']].map(([key,name])=>{const o=document.createElement('option');o.value=key;o.textContent=name;return o}));select.dataset.options=JSON.stringify(options);
@@ -62,17 +97,30 @@
       container.setAttribute('aria-description',line.detail||'');
       find('[data-setup-icon]').textContent={passed:'✓',failed:'×',pending:'–'}[line.state]||'';
       find('[data-setup-text]').textContent=line.text;
-      const finish=find('[data-setup-finish]');finish.textContent=eligible?'Use agent':'Sign in';
-      finish.disabled=eligible&&(!state.complete||state.selected!==select.value||state.busy||queued||!!pending||!!runner);
+      find('[data-setup-retry]').hidden=!eligible||state.busy||!!runner||!!discovering||line.state!=='failed';
+      find('[data-account-step]').textContent=eligible?'✓':'1';find('[data-account-step]').dataset.state=eligible?'passed':'pending';
+      find('[data-agent-step]').textContent=line.state==='passed'?'✓':'2';find('[data-agent-step]').dataset.state=line.state;
+      find('[data-setup-signin]').hidden=eligible;find('[data-setup-signin]').disabled=signingIn;
+      find('[data-setup-identity]').hidden=!eligible;find('[data-setup-account-manage]').hidden=!eligible;
+      find('[data-setup-account]').textContent=accountState?.me?.email||'Account connected';
+      const accountError=signinError||accountState?.signin?.error||accountState?.auth_error?.message||accountState?.signin_error;
+      find('[data-setup-account-status]').textContent=eligible?'':accountError||((signingIn||accountState?.signin?.state==='waiting')?'Complete sign-in in your browser.':'');
+      find('[data-setup-account-status]').dataset.state=accountError?'failed':'pending';
+      const complete=ready();
+      find('[data-setup-required]').textContent=complete?'Ready to continue':'Setup required';
+      find('[data-setup-lock]').hidden=complete;
+      find('[data-setup-hint]').textContent=complete?'Everything is ready':!eligible?'Account and agent required':!select.value?'Choose an agent to continue':line.state==='failed'?'Check the agent connection to continue':line.text;
+      const finish=find('[data-setup-finish]');finish.disabled=!complete||finishing;finish.firstChild.textContent=finishing?'Finishing…':'Continue';
       if(state.connection)onConnection(state.connection);
     }
-    function update(value){state=value||state;render()}
+    function update(value){if(value?.account_id&&value.account_id!==identity)return;state=value||state;render()}
     function cancel(){return invoke('setup_cancel').catch(()=>{})}
     async function discover(){
-      if(discovering)return discovering;
+      if(discovering&&discoveryEpoch===epoch)return discovering;
       const generation=epoch;
-      discovering=invoke('setup_discover').then(value=>{if(generation===epoch)update(value)}).catch(error=>{if(generation===epoch)update({...state,error:String(error.message||error)})}).finally(()=>{discovering=null;render()});
-      render();return discovering;
+      const previous=discovering;discoveryEpoch=generation;
+      const request=Promise.resolve(previous).then(()=>generation===epoch?invoke('setup_discover'):null).then(value=>{if(generation===epoch&&value)update(value)}).catch(error=>{if(generation===epoch)update({...state,error:String(error.message||error)})}).finally(()=>{if(discovering===request)discovering=null;render()});
+      discovering=request;render();return request;
     }
     async function drain(){
       while(pending&&dialog.open&&eligible){
@@ -117,12 +165,15 @@
       },800);
     }
     async function open(){
-      shown=true;wanted=keyOf(currentChoice())||state.selected;
+      wanted=wanted||select.value||state.selected;
       if(!dialog.open)dialog.showModal();render();poll();
       void refreshBrowser();
       if(eligible){await discover();if(state.busy)attempted.add(state.selected);check(select.value)}
     }
-    function close(){pending=null;queued=false;epoch++;if(state.busy||runner)void cancel();if(browser.busy)void invoke('browser_setup_cancel').catch(()=>{});closeSelect();dialog.close();clearTimeout(timer)}
+    function close(){
+      if(!ready())return false;
+      pending=null;queued=false;epoch++;if(browser.busy)void invoke('browser_setup_cancel').catch(()=>{});closeSelect();dialog.close();clearTimeout(timer);return true;
+    }
     select.onchange=()=>{
       const key=select.value;
       if(key==='connect'){
@@ -131,23 +182,40 @@
       }
       check(key,{force:true});
     };
-    find('[data-setup-close]').onclick=close;
-    dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
+    find('[data-setup-signin]').onclick=async()=>{
+      if(signingIn||eligible)return;
+      signingIn=true;signinError=null;render();
+      try{await signIn()}catch(error){signinError=String(error.message||error)}
+      finally{signingIn=false;render()}
+    };
+    find('[data-setup-account-manage]').onclick=manageAccount;
+    find('[data-setup-retry]').onclick=async()=>{await discover();check(select.value,{force:true})};
+    dialog.addEventListener('cancel',event=>{event.preventDefault();find('[data-setup-hint]').textContent=ready()?'Select Continue to finish setup.':'Complete account and agent setup to continue.'});
     find('[data-setup-finish]').onclick=async()=>{
-      if(!eligible){signIn();return}
-      try{const choice=await invoke('setup_finish');onChoice(choice);close()}
+      if(!ready()||finishing)return;
+      const generation=epoch,request={generation};finishing=request;render();
+      try{const choice=await invoke('setup_finish');if(generation===epoch&&ready()){onChoice(choice);close()}}
       catch(error){update({...state,error:String(error.message||error)})}
+      finally{if(finishing===request)finishing=null;render()}
     };
     render();renderBrowser();
     return {open,close,isOpen:()=>dialog.open,
       async account(value){
-        const next=value?.me?.id||null,allowed=!!next&&(value.me.guest===false||value.welcomed===true);
+        // A failed balance/account read is not a sign-out. Keep an established
+        // setup usable offline; first launch and explicit guest/sign-out states
+        // still require an account, and setup_finish revalidates it natively.
+        if(accountSeen&&eligible&&!value?.me&&(value?.account_unavailable||value?.auth_error))return;
+        const first=!accountSeen;accountSeen=true;accountState=value;signinError=null;
+        const next=value?.me?.id||null,allowed=!!next&&value.me.guest===false;
         const changed=next!==identity||allowed!==eligible;identity=next;eligible=allowed;
-        if(changed){
-          epoch++;pending=null;queued=false;attempted.clear();if(state.busy||runner)await cancel();if(runner)await runner;
+        if(changed||first){
+          const generation=++epoch;pending=null;queued=false;wanted=null;finishing=null;attempted.clear();select.value='';
+          if(state.busy||runner)await cancel();if(runner)await runner;
+          if(generation!==epoch)return;
           state={checks:{},choices:[],complete:false};render();
-          if(eligible){await discover();if(!state.complete&&!shown)void open();else if(dialog.open)check(select.value)}
-        }
+          if(eligible){await discover();if(generation!==epoch)return;if(!state.complete&&!dialog.open)void open();else if(dialog.open)check(select.value)}
+          else if(!dialog.open)void open();
+        }else render();
       },
       async localAgentsChanged(id){if(dialog.open){wanted=id?'profile:'+id:null;await discover();check(select.value)}},
     };

@@ -30,14 +30,13 @@
     }
     function open(){invoke('open_preferences',{section:'ACCOUNT'}).catch(error=>message(String(error.message||error)))}
     async function signin(mode){
-      try{
-        if(mode==='email'){
-          await invoke('open_preferences',{section:'ACCOUNT',email:true});dialog.close();
-        }else{await invoke('account_browser',{mode});message('Continue in your browser.')}
-      }catch(error){message(String(error.message||error))}
+      if(mode==='email'){
+        await invoke('open_preferences',{section:'ACCOUNT',email:true});dialog.close();
+      }else{await invoke('account_browser',{mode});message('Continue in your browser.');await refresh()}
     }
     find('[data-account-close]').onclick=()=>dialog.close();
-    find('[data-account-google]').onclick=()=>signin('google');find('[data-account-email]').onclick=()=>signin('email');
+    const beginSignin=mode=>signin(mode).catch(error=>message(String(error.message||error)));
+    find('[data-account-google]').onclick=()=>beginSignin('google');find('[data-account-email]').onclick=()=>beginSignin('email');
     find('[data-account-guest]').onclick=async()=>{
       try{await invoke('account_guest');dialog.close();await refresh()}catch(error){message(String(error.message||error))}
     };
@@ -47,13 +46,13 @@
     const poll=()=>{clearTimeout(timer);timer=setTimeout(async()=>{
       const working=active(),finished=wasActive&&!working;wasActive=working;
       if(!document.hidden&&state){
-        if(dialog.open)await refresh();
+        if(dialog.open||state.signin?.state==='waiting')await refresh();
         else if(!pending&&(finished||Date.now()-lastUsage>=(working?5000:30000))){
           lastUsage=Date.now();
           // A single lightweight GET; no catalog, auth configuration or generation retry.
           pending=(async()=>{
             try{const value=await invoke('account_usage');state={...state,me:value.me};onRefresh(state)}
-            catch(error){onRefresh({...state,me:null})}
+            catch(error){onRefresh({...state,me:null,account_unavailable:true})}
             finally{pending=null}
           })();
           await pending;
@@ -62,7 +61,7 @@
       poll();
     },5000)};
     poll();
-    return {open,refresh,
+    return {open,refresh,signin,
       exhausted(request){retry=request;invoke('account_retry_state',{available:true}).catch(()=>{});open();},
       retry(){const request=retry;retry=null;invoke('account_retry_state',{available:false}).catch(()=>{});request?.();},
       message(conversation,role,content,stamp,id){
