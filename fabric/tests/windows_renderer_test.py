@@ -25,10 +25,14 @@ class WindowsRenderer(unittest.TestCase):
         records=json.loads(manifest.read_text())['files']
         for name in [*records,'scripts/startup/fabric_ui/windows_updater.py']:
             target=ROOT/name;target.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copy2(original/name,target)
+            target.write_bytes((original/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
         spec=importlib.util.spec_from_file_location('windows_release_fixture',original/'fabric/tools/windows_signing.py')
         helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
-        helper.apply_resources(ROOT,manifest,original/'fabric/platform/windows/resources.patch')
+        # Exercise the actual CI failure: both source and patch checked out
+        # with Windows CRLF, including blank unified-diff context lines.
+        patch_file=ROOT/'resources.patch'
+        patch_file.write_bytes((original/'fabric/platform/windows/resources.patch').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
+        helper.apply_resources(ROOT,manifest,patch_file)
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))

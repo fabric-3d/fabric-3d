@@ -120,3 +120,6 @@ scripts/modules/_bpy_internal/assets/remote_library/*_openapi.py linguist-genera
 
 # Preserve vendored renderer/shader source exactly as distributed.
 /fabric/ui/vendor/* -whitespace
+
+# Unified-diff context lines intentionally contain a leading space.
+/fabric/platform/windows/*.patch text eol=lf -whitespace

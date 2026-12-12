@@ -57,6 +57,8 @@ jobs:
           python -m pip install --disable-pip-version-check Pillow==12.1.0
           python fabric/tests/windows_store_test.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python fabric/tests/windows_renderer_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and validate unpublished Store artifact
         shell: pwsh
         env:

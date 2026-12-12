@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -45,8 +46,13 @@ def apply_resources(destination, manifest=None, patch=None):
         else:raise ValueError('Unreviewed Windows resource change: '+name)
     if set(states)=={'windows'}:return
     if set(states)!={'base'}:raise ValueError('Partially applied Windows resource overlay.')
-    subprocess.run(['git','-C',str(destination),'apply','--check','--ignore-space-change',str(Path(patch).resolve())],check=True)
-    subprocess.run(['git','-C',str(destination),'apply','--ignore-space-change',str(Path(patch).resolve())],check=True)
+    # Git for Windows may check out patch files with CRLF line endings. Feed
+    # canonical patch bytes so blank context lines remain valid unified diffs.
+    with tempfile.TemporaryDirectory(prefix='fabric-resource-patch-') as folder:
+        canonical=Path(folder)/'resources.patch'
+        canonical.write_bytes(Path(patch).read_bytes().replace(b'\r\n',b'\n'))
+        subprocess.run(['git','-C',str(destination),'apply','--check','--ignore-space-change',str(canonical)],check=True)
+        subprocess.run(['git','-C',str(destination),'apply','--ignore-space-change',str(canonical)],check=True)
     for name,record in records.items():
         assert hashlib.sha256((destination/name).read_bytes().replace(b'\r\n',b'\n')).hexdigest()==record['windows_sha256'],name
 
