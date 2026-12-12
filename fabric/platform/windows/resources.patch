@@ -1,15 +1,14 @@
 diff --git a/scripts/startup/fabric_ui/__init__.py b/scripts/startup/fabric_ui/__init__.py
-index 0e2d3ef..e767b9f 100644
 --- a/scripts/startup/fabric_ui/__init__.py
 +++ b/scripts/startup/fabric_ui/__init__.py
-@@ -1956,9 +1956,13 @@ def register():
+@@ -1956,9 +1956,13 @@
      if not bpy.app.background:
          DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(draw_viewport, (), 'WINDOW', 'POST_PIXEL')
          bpy.app.timers.register(initialize, first_interval=.3, persistent=True)
 +        from . import windows_updater
 +        bpy.app.timers.register(windows_updater.start, first_interval=3, persistent=True)
- 
- 
+
+
  def unregister():
 +    from . import windows_updater
 +    windows_updater.shutdown()
@@ -17,12 +16,11 @@ index 0e2d3ef..e767b9f 100644
      examples.shutdown()
      from . import native_render
 diff --git a/scripts/startup/fabric_ui/account_services.py b/scripts/startup/fabric_ui/account_services.py
-index 570eba5..21161ce 100644
 --- a/scripts/startup/fabric_ui/account_services.py
 +++ b/scripts/startup/fabric_ui/account_services.py
-@@ -12,8 +12,7 @@ import webbrowser
+@@ -12,8 +12,7 @@
  from . import cloud_auth,cloud_connection
- 
+
  EXECUTOR=ThreadPoolExecutor(max_workers=2,thread_name_prefix='FabricAccount')
 -KINDS={'foreground','native_action','editor_action','example_downloaded','guest_chosen','accepted','regenerated','undo','deleted','exported','positive_feedback','negative_feedback','upgrade_viewed'}
 -LAST_EDITOR_OPERATOR=None
@@ -30,7 +28,7 @@ index 570eba5..21161ce 100644
  PRIVACY={};LOCK=threading.Lock();LAST_FOREGROUND=0;FOREGROUND_ID=None
  PRESENTATION={'loading':True};CHECKED=0;FETCHING=False
  REFRESH_AGAIN=False
-@@ -170,8 +169,7 @@ def dispatch(command,args):
+@@ -170,8 +169,7 @@
      auth=session()
      if command=='account_snapshot':return snapshot()
      if command=='account_usage':return {'me':auth.me()}
@@ -40,10 +38,10 @@ index 570eba5..21161ce 100644
      if command=='account_browser':
          from .account_browser import begin
          config=auth.public_request('/v1/auth/config')
-@@ -223,24 +221,9 @@ def handle(request):
+@@ -223,24 +221,9 @@
      EXECUTOR.submit(work);return True
- 
- 
+
+
 -def editor_operator(conversation,identity,agent_active=False):
 -    """One event per completed operator-history entry, excluding agent edits."""
 -    global LAST_EDITOR_OPERATOR
@@ -66,10 +64,9 @@ index 570eba5..21161ce 100644
      if now-LAST_FOREGROUND<30:return
      try:
 diff --git a/scripts/startup/fabric_ui/cloud_sessions.py b/scripts/startup/fabric_ui/cloud_sessions.py
-index 596b3c6..d19c447 100644
 --- a/scripts/startup/fabric_ui/cloud_sessions.py
 +++ b/scripts/startup/fabric_ui/cloud_sessions.py
-@@ -88,7 +88,8 @@ class Client:
+@@ -88,7 +88,8 @@
              with self.open(route,json.dumps(body).encode() if body is not None else None,method,
                             {'Accept':'application/json','Content-Type':'application/json',**(headers or {})},timeout) as response:
                  data = json.load(response)
@@ -80,19 +77,18 @@ index 596b3c6..d19c447 100644
          except HTTPError as error:
              from .cloud_auth import CloudError,response_error
 diff --git a/scripts/startup/fabric_ui/example_downloads.py b/scripts/startup/fabric_ui/example_downloads.py
-index 8ed47b4..9caa663 100644
 --- a/scripts/startup/fabric_ui/example_downloads.py
 +++ b/scripts/startup/fabric_ui/example_downloads.py
-@@ -17,7 +17,7 @@ def cached(root,item):
+@@ -17,7 +17,7 @@
      except (OSError,ValueError,KeyError):return False
- 
- 
+
+
 -def prepare(root,item,progress=lambda *_:None,cancel=None,on_download=None):
 +def prepare(root,item,progress=lambda *_:None,cancel=None):
      root=Path(root);folder=root/item['key']/item['sha256'];root.mkdir(parents=True,exist_ok=True)
      def stopped():
          if cancel and cancel.is_set():raise RuntimeError('Example download cancelled.')
-@@ -60,7 +60,4 @@ def prepare(root,item,progress=lambda *_:None,cancel=None,on_download=None):
+@@ -60,7 +60,4 @@
          try:os.replace(destination,folder)
          except OSError:
              if not cached(root,item) or not validate(folder):raise
@@ -101,10 +97,9 @@ index 8ed47b4..9caa663 100644
 -        except Exception:pass  # Analytics must not fail a verified download.
      return folder
 diff --git a/scripts/startup/fabric_ui/examples.py b/scripts/startup/fabric_ui/examples.py
-index 12737a7..33fed3f 100644
 --- a/scripts/startup/fabric_ui/examples.py
 +++ b/scripts/startup/fabric_ui/examples.py
-@@ -130,9 +130,7 @@ def handle(request):
+@@ -130,9 +130,7 @@
          if time.monotonic()-last[0]>.2 or received==total:
              last[0]=time.monotonic();cloud_sessions.emit(channel,{'received':received,'total':total})
      if EXECUTOR is None:EXECUTOR=ThreadPoolExecutor(max_workers=1,thread_name_prefix='fabric-example')
@@ -116,19 +111,18 @@ index 12737a7..33fed3f 100644
      def finish():
          if not future.done():return .15
 diff --git a/scripts/startup/fabric_ui/local_acp.py b/scripts/startup/fabric_ui/local_acp.py
-index a25e030..6807074 100644
 --- a/scripts/startup/fabric_ui/local_acp.py
 +++ b/scripts/startup/fabric_ui/local_acp.py
-@@ -9,6 +9,8 @@ import subprocess
+@@ -9,6 +9,8 @@
  import threading
  import time
- 
+
 +from .local_runtime import FORCE_STOP, launch_agent
 +
- 
+
  class Stopped(Exception):pass
- 
-@@ -17,8 +19,8 @@ class Client:
+
+@@ -17,8 +19,8 @@
      def __init__(self,job,command,env):
          self.job=job;self.serial=0;self.live=False;self.turn_pending=False
          self.queue=queue.Queue(maxsize=16);self.stderr=[];self.readers=[]
@@ -139,8 +133,8 @@ index a25e030..6807074 100644
          def output():
              try:
                  while True:
-@@ -102,10 +104,9 @@ class Client:
- 
+@@ -102,10 +104,9 @@
+
      def close(self):
          from .local_agents import signal_process
 -        import signal
@@ -152,10 +146,9 @@ index a25e030..6807074 100644
          while True:
              try:self.queue.get_nowait()
 diff --git a/scripts/startup/fabric_ui/local_agents.py b/scripts/startup/fabric_ui/local_agents.py
-index efda5db..61cdfd9 100644
 --- a/scripts/startup/fabric_ui/local_agents.py
 +++ b/scripts/startup/fabric_ui/local_agents.py
-@@ -16,13 +16,13 @@ import queue
+@@ -16,13 +16,13 @@
  import re
  import secrets
  import shutil
@@ -164,24 +157,24 @@ index efda5db..61cdfd9 100644
  import threading
  import time
  from urllib.request import Request
- 
+
  from . import cloud_connection, cloud_sessions
 +from .local_runtime import FORCE_STOP, launch_agent, signal_agent as signal_process
- 
+
  INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
  Use the fabric MCP tools to inspect and edit the owning live scene. Keep the
-@@ -83,6 +83,7 @@ clearly distinguish unverified visuals from completed input checks.
+@@ -83,6 +83,7 @@
  '''
- 
- 
+
+
 +
  def tool(name, description, properties=None, required=None):
      return {'name': name, 'description': description,
              'inputSchema': {'type': 'object', 'properties': properties or {}, 'required': required or []}}
-@@ -133,21 +134,10 @@ def python_executable():
+@@ -133,21 +134,10 @@
      return bundled()
- 
- 
+
+
 -def signal_process(process, sig=signal.SIGTERM):
 -    if process.poll() is not None:return
 -    try:os.killpg(process.pid, sig)
@@ -202,7 +195,7 @@ index efda5db..61cdfd9 100644
      events = queue.Queue()
      def read():
          for line in process.stdout:events.put(line)
-@@ -176,7 +166,7 @@ def codex_default_model(executable, extra_args=()):
+@@ -176,7 +166,7 @@
          signal_process(process)
          try:process.wait(timeout=2)
          except subprocess.TimeoutExpired:
@@ -210,8 +203,8 @@ index efda5db..61cdfd9 100644
 +            signal_process(process, FORCE_STOP);process.wait(timeout=2)
          reader.join(timeout=.5)
          process.stdin.close();process.stdout.close()
- 
-@@ -696,8 +686,8 @@ class LocalJob(cloud_sessions.Job):
+
+@@ -696,8 +686,8 @@
                  # Gemini loads workspace settings before parsing CLI trust flags.
                  # This override exists only in the child, in our private cwd.
                  env['GEMINI_CLI_TRUST_WORKSPACE'] = 'true'
@@ -222,7 +215,7 @@ index efda5db..61cdfd9 100644
              if self.backend == 'claude':
                  parts = [{'type': 'image', 'source': {'type': 'base64', 'media_type': mimetypes.guess_type(str(image))[0], 'data': base64.b64encode(image.read_bytes()).decode()}} for image in images]
                  parts.append({'type': 'text', 'text': prompt})
-@@ -740,7 +730,7 @@ class LocalJob(cloud_sessions.Job):
+@@ -740,7 +730,7 @@
                      self.save_session(launch_model)
              try:code = self.process.wait(timeout=3)
              except subprocess.TimeoutExpired:
@@ -231,7 +224,7 @@ index efda5db..61cdfd9 100644
              self.save_session(launch_model)
              if self.stopped.is_set():return self.finish(stopped=True)
              if code:raise RuntimeError(self.backend.title() + ' stopped: ' + (self.codex_error or ''.join(stderr)[-2000:] or 'The local agent exited unsuccessfully.'))
-@@ -766,7 +756,7 @@ class LocalJob(cloud_sessions.Job):
+@@ -766,7 +756,7 @@
                  signal_process(self.process)
                  try:self.process.wait(timeout=2)
                  except subprocess.TimeoutExpired:
@@ -241,10 +234,9 @@ index efda5db..61cdfd9 100644
                  for reader in locals().get('readers', []):reader.join(timeout=.5)
                  for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
 diff --git a/scripts/startup/fabric_ui/local_profiles.py b/scripts/startup/fabric_ui/local_profiles.py
-index 95704fa..c44aca7 100644
 --- a/scripts/startup/fabric_ui/local_profiles.py
 +++ b/scripts/startup/fabric_ui/local_profiles.py
-@@ -6,11 +6,12 @@ import os
+@@ -6,10 +6,11 @@
  from pathlib import Path
  import re
  import secrets
@@ -252,24 +244,23 @@ index 95704fa..c44aca7 100644
  import subprocess
  import tempfile
  import threading
- 
-+from .local_runtime import FORCE_STOP, launch_agent, signal_agent as terminate
 +
++from .local_runtime import FORCE_STOP, launch_agent, signal_agent as terminate
+
  PROTOCOL = 'fabric-local-agent-v1'
  PROTOCOLS = {'fabric', 'codex', 'claude', 'gemini', 'antigravity', 'acp'}
- LOCK = threading.RLock()
-@@ -20,6 +21,7 @@ PROBE_TIMEOUT = 8
+@@ -18,6 +19,7 @@
+ ACTIVE_PROBE = None
+ PROBE_TIMEOUT = 8
  KEYS = {'id', 'name', 'protocol', 'executable', 'args', 'model', 'enabled'}
- 
- 
 +
+
+
  def normalize(value):
-     if not isinstance(value, dict) or set(value)-KEYS:raise ValueError('Unknown local agent fields.')
-     if any(key in value and not isinstance(value[key],str) for key in ['id','name','protocol','executable','model']):raise ValueError('Local agent fields must be text.')
-@@ -103,13 +105,6 @@ def environment(program):
+@@ -103,13 +105,6 @@
      return env
- 
- 
+
+
 -def terminate(process, sig=signal.SIGTERM):
 -    try:os.killpg(process.pid,sig)
 -    except ProcessLookupError:pass
@@ -280,7 +271,7 @@ index 95704fa..c44aca7 100644
  def probe(value):
      global ACTIVE_PROBE
      profile=normalize(value);program=executable(profile)
-@@ -125,8 +120,8 @@ def probe(value):
+@@ -125,8 +120,8 @@
                  if profile['protocol']=='antigravity':command+=['acp']
                  payload=(json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':1,'clientCapabilities':{},'clientInfo':{'name':'fabric3d','version':'1.0'}}})+'\n').encode()
              elif profile['protocol']!='fabric':command+=['--version']
@@ -291,7 +282,7 @@ index 95704fa..c44aca7 100644
              with LOCK:ACTIVE_PROBE=process
              output=bytearray();overflow=threading.Event()
              def read():
-@@ -165,8 +160,8 @@ def probe(value):
+@@ -165,8 +160,8 @@
                      if ACTIVE_PROBE is process:ACTIVE_PROBE=None
                  terminate(process)
                  try:process.wait(timeout=1)
@@ -302,17 +293,16 @@ index 95704fa..c44aca7 100644
                  reader.join(timeout=1)
                  if not reader.is_alive():process.stdout.close()
                  if not process.stdin.closed:process.stdin.close()
-@@ -175,4 +170,4 @@ def probe(value):
- 
+@@ -175,4 +170,4 @@
+
  def shutdown():
      with LOCK:process=ACTIVE_PROBE
 -    if process is not None:terminate(process,signal.SIGKILL)
 +    if process is not None:terminate(process,FORCE_STOP)
 diff --git a/scripts/startup/fabric_ui/local_runtime.py b/scripts/startup/fabric_ui/local_runtime.py
-index 3597b1a..a3a1218 100644
 --- a/scripts/startup/fabric_ui/local_runtime.py
 +++ b/scripts/startup/fabric_ui/local_runtime.py
-@@ -1,10 +1,78 @@
+@@ -1,8 +1,76 @@
  # SPDX-License-Identifier: GPL-2.0-or-later
  """Locate Fabric's shipped Python, independent of shell PATH or system Python."""
  from pathlib import Path
@@ -322,8 +312,8 @@ index 3597b1a..a3a1218 100644
 +import signal
 +import subprocess
  import sys
- 
- 
++
++
 +FORCE_STOP = getattr(signal, 'SIGKILL', signal.SIGTERM)
 +NPM_PACKAGES = {'codex': '@openai/codex', 'claude': '@anthropic-ai/claude-code',
 +                'gemini': '@google/gemini-cli'}
@@ -386,25 +376,22 @@ index 3597b1a..a3a1218 100644
 +                process.send_signal(sig)
 +            except ProcessLookupError:
 +                pass
-+
-+
+
+
  def python_executable(resource_root=None):
-     root=Path(resource_root) if resource_root is not None else Path(__file__).resolve().parents[3]
-     names=['python.exe',f'python{sys.version_info.major}.{sys.version_info.minor}','python3']
 diff --git a/scripts/startup/fabric_ui/native_render.py b/scripts/startup/fabric_ui/native_render.py
-index 8a02cfd..c427b60 100644
 --- a/scripts/startup/fabric_ui/native_render.py
 +++ b/scripts/startup/fabric_ui/native_render.py
-@@ -6,6 +6,8 @@ import time
+@@ -5,6 +5,8 @@
+ import time
  import uuid
  import bpy
- 
-+from . import wk_bridge
 +
++from . import wk_bridge
+
  JOBS={};DISPLAYS={};EXTERNAL={};RENDERING_SCENES=set()
  ACTIVE={'running','finishing','cancelling'}
- 
-@@ -22,7 +24,7 @@ def public(job):
+@@ -22,7 +24,7 @@
      value={key:job.get(key) for key in ('id','state','path','message','bytes')}
      value['elapsed_seconds']=round(job.get('ended',time.monotonic())-job['started'],2)
      if job['state']=='running':
@@ -413,7 +400,7 @@ index 8a02cfd..c427b60 100644
          progress.argtypes=[ctypes.c_void_p];progress.restype=ctypes.c_float
          value['progress']=float(progress(job['scene'].as_pointer()))
      else:value['progress']=1.0 if job['state']=='complete' else 0.0
-@@ -81,7 +83,7 @@ def command(name,args,scene):
+@@ -81,7 +83,7 @@
      job=JOBS.get(args.get('id'))
      if not job or job['scene']!=scene:raise ValueError('That render does not belong to this conversation.')
      if name=='cancel_render' and job['state'] in ACTIVE:
@@ -422,8 +409,8 @@ index 8a02cfd..c427b60 100644
          cancel.argtypes=[ctypes.c_void_p];cancel.restype=None;cancel(scene.as_pointer())
          job.update(state='cancelling',message='Cancelling render')
      tick()
-@@ -156,7 +158,7 @@ def unregister():
- 
+@@ -156,7 +158,7 @@
+
  def cancel_all():
      if not bpy.app.is_job_running('RENDER'):return
 -    cancel=ctypes.CDLL(None).ED_fabric_render_cancel
@@ -432,13 +419,12 @@ index 8a02cfd..c427b60 100644
      for job in JOBS.values():
          if job['state'] in ACTIVE:job.update(state='cancelling',message='Cancelling render')
 diff --git a/scripts/startup/fabric_ui/setup_checks.py b/scripts/startup/fabric_ui/setup_checks.py
-index e1eb5c4..0aa0f5e 100644
 --- a/scripts/startup/fabric_ui/setup_checks.py
 +++ b/scripts/startup/fabric_ui/setup_checks.py
-@@ -12,8 +12,7 @@ import time
+@@ -12,8 +12,7 @@
  from urllib.parse import urlsplit
  from . import account_services,cloud_connection,cloud_sessions,local_profiles
- 
+
 -VERSION=4
 -# Use the public capability for both schema discovery and job submission.
 +VERSION=3
@@ -446,10 +432,9 @@ index e1eb5c4..0aa0f5e 100644
  IMAGE_TIMEOUT=180
  KEYS=('account','cloud_connection','agent_connection','text','cloud_call','image')
 diff --git a/scripts/startup/fabric_ui/wk_bridge.py b/scripts/startup/fabric_ui/wk_bridge.py
-index 5e623aa..6419cd8 100644
 --- a/scripts/startup/fabric_ui/wk_bridge.py
 +++ b/scripts/startup/fabric_ui/wk_bridge.py
-@@ -6,6 +6,8 @@ Blender owns the scene and native tools; web chat and the titlebar stay on top.
+@@ -6,6 +6,8 @@
  import ctypes
  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
  import json
@@ -458,7 +443,7 @@ index 5e623aa..6419cd8 100644
  import mimetypes
  import os
  from pathlib import Path
-@@ -21,7 +23,7 @@ READY=False
+@@ -21,7 +23,7 @@
  NEXT_START=0
  SIMPLE=False
  LIBRARY=None
@@ -466,9 +451,9 @@ index 5e623aa..6419cd8 100644
 +PORT=int(os.environ.get('FABRIC_UI_PORT', '0' if sys.platform == 'win32' else '28471'))
  LAST_LAYOUT=None
  LAST_THREAD_STATES=None
- 
-@@ -62,22 +64,31 @@ def app():
- 
+
+@@ -62,22 +64,31 @@
+
  def ui_root():
      root = app()
 -    packaged = root / 'Contents/Resources/fabric-simple-ui' if root else None
@@ -477,15 +462,15 @@ index 5e623aa..6419cd8 100644
      if packaged and (packaged / 'index.html').is_file():
          return packaged
      return Path(__file__).resolve().parents[3] / 'fabric/ui'
- 
- 
+
+
  def available():
 -    import sys
 -    return (sys.platform == 'darwin' and (ui_root() / 'index.html').is_file()
 +    return (sys.platform in {'darwin', 'win32'} and (ui_root() / 'index.html').is_file()
              and not os.environ.get('FABRIC_UI_NATIVE_ONLY'))
- 
- 
++
++
 +def executable_library():
 +    if sys.platform != 'win32':
 +        return ctypes.CDLL(None)
@@ -493,8 +478,8 @@ index 5e623aa..6419cd8 100644
 +    get_module.argtypes = [ctypes.c_wchar_p]
 +    get_module.restype = ctypes.c_void_p
 +    return ctypes.CDLL(None, handle=get_module(None))
-+
-+
+
+
  def library():
      global LIBRARY
      if LIBRARY is None:
@@ -503,7 +488,7 @@ index 5e623aa..6419cd8 100644
          LIBRARY.GHOST_FabricEmbeddedView.argtypes=[ctypes.c_char_p,ctypes.c_bool]
          LIBRARY.GHOST_FabricEmbeddedView.restype=ctypes.c_bool
          LIBRARY.GHOST_FabricNextWebRequest.argtypes=[]
-@@ -96,6 +107,15 @@ def library():
+@@ -96,6 +107,15 @@
          LIBRARY.ED_fabric_thread_status_redraw.restype=None
          LIBRARY.ED_fabric_mesh_face_counts.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_int64)]
          LIBRARY.ED_fabric_mesh_face_counts.restype=None
@@ -517,9 +502,9 @@ index 5e623aa..6419cd8 100644
 +            LIBRARY.GHOST_FabricWebShutdown.argtypes = []
 +            LIBRARY.GHOST_FabricWebShutdown.restype = None
      return LIBRARY
- 
- 
-@@ -116,6 +136,9 @@ def static_server():
+
+
+@@ -116,6 +136,9 @@
              if not path.is_relative_to(root.resolve()) or not path.is_file():
                  self.send_error(404);return
              data=path.read_bytes()
@@ -529,7 +514,7 @@ index 5e623aa..6419cd8 100644
              self.send_response(200)
              self.send_header('Content-Type',mimetypes.guess_type(str(path))[0] or 'application/octet-stream')
              self.send_header('Content-Length',str(len(data)))
-@@ -172,8 +195,18 @@ def update_layout(force=False):
+@@ -172,8 +195,18 @@
                    'w':content.width/ratio,'h':content.height/ratio}
      view=max((a for a in window.screen.areas if a.type=='VIEW_3D'),key=lambda a:a.width*a.height,default=None)
      viewport={}
@@ -548,7 +533,7 @@ index 5e623aa..6419cd8 100644
          region=next((r for r in view.regions if r.type=='WINDOW'),None)
          if region:
              viewport={'x':region.x/ratio+8,'top':state['height']-(region.y+region.height)/ratio+12,
-@@ -196,7 +229,7 @@ def update_layout(force=False):
+@@ -196,7 +229,7 @@
              if projected is not None and 0<=projected.x<=region.width and 0<=projected.y<=region.height:
                  visual={**visual,'screen':{'x':(region.x+projected.x)/ratio,'y':state['height']-(region.y+projected.y)/ratio}}
      conversations=[(text.get('fabric_id'),text.name) for text in bpy.data.texts if text.name.startswith('.fabric:')]
@@ -557,7 +542,7 @@ index 5e623aa..6419cd8 100644
             'window':{'width':state['width'],'height':state['height'],'pixel_scale':ratio}}
      serialized=json.dumps(value,ensure_ascii=False)
      if force or serialized!=LAST_LAYOUT:
-@@ -221,6 +254,30 @@ def scene_error(identity,error):
+@@ -221,6 +254,30 @@
  def meta(request):
      module=ui()
      command,args=request['command'],request.get('args') or {}
@@ -588,7 +573,7 @@ index 5e623aa..6419cd8 100644
      if command=='workspace_close_ready':
          from . import autosave
          autosave.close_ready(args.get('error'))
-@@ -384,6 +441,10 @@ def update_thread_states():
+@@ -384,6 +441,10 @@
  def pump():
      ensure_started()
      if not STARTED:return
@@ -599,7 +584,7 @@ index 5e623aa..6419cd8 100644
      update_layout()
      module=ui()
      from . import cloud_connection, cloud_sessions,account_services,setup_checks
-@@ -412,7 +473,9 @@ def pump():
+@@ -412,7 +473,9 @@
              # A render thread reads native IDs. Keep chat/account/Stop alive,
              # but do not switch or mutate its scene from a web callback.
              from . import native_render
@@ -610,10 +595,10 @@ index 5e623aa..6419cd8 100644
                  def deferred(request=request):
                      try:
                          if not meta(request):
-@@ -428,6 +491,19 @@ def pump():
+@@ -428,6 +491,19 @@
              deliver(identity, error=error)
- 
- 
+
+
 +def shutdown_renderer():
 +    global SERVER, STARTED, READY, NEXT_START, LAST_LAYOUT
 +    if sys.platform == 'win32' and LIBRARY is not None:
@@ -630,7 +615,7 @@ index 5e623aa..6419cd8 100644
  def shutdown():
      from . import agent_browser,web_links
      agent_browser.shutdown()
-@@ -438,14 +514,10 @@ def shutdown():
+@@ -438,14 +514,10 @@
      setup_checks.shutdown()
      from . import local_profiles
      local_profiles.shutdown()
@@ -648,7 +633,6 @@ index 5e623aa..6419cd8 100644
 -    STARTED = READY = False
 +    shutdown_renderer()
 diff --git a/fabric/ui/app.js b/fabric/ui/app.js
-index 7593f2a..b4bcb85 100644
 --- a/fabric/ui/app.js
 +++ b/fabric/ui/app.js
 @@ -6202,7 +6202,8 @@
@@ -662,7 +646,6 @@ index 7593f2a..b4bcb85 100644
      const target=chat();
      nativePastePending=true;
 diff --git a/fabric/ui/native-bridge.js b/fabric/ui/native-bridge.js
-index a18aa27..10046dc 100644
 --- a/fabric/ui/native-bridge.js
 +++ b/fabric/ui/native-bridge.js
 @@ -1,6 +1,7 @@

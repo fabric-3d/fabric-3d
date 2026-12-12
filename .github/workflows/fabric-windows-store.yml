@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: fabric-windows-store
@@ -28,15 +29,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: false
+          lfs: true
           persist-credentials: false
           sparse-checkout: |
             fabric/tools
             fabric/tests
+            fabric/platform
+            fabric/ui
+            fabric/licenses
+            scripts/startup/fabric_ui
+            scripts/startup/bl_ui
             release/windows/store
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Download verified native runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fabric-windows-x64-native-2026121102
+          path: native-artifacts
+          run-id: 48906016464
+          github-token: ${{ github.token }}
+          digest-mismatch: error
       - name: Install pinned image tooling and run packaging tests
         shell: pwsh
         run: |
@@ -60,7 +74,7 @@ jobs:
           python fabric/tools/package_windows_store.py --version "$env:PACKAGE_VERSION" `
             --work "$env:RUNNER_TEMP\fabric-store" --output "$env:GITHUB_WORKSPACE\store-artifacts" `
             --compiler (Get-Command cl.exe).Source --makeappx $sdk.FullName `
-            --sevenzip 'C:\Program Files\7-Zip\7z.exe'
+            --native-artifacts "$env:GITHUB_WORKSPACE\native-artifacts"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain package for review; never publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

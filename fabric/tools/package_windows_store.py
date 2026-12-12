@@ -86,7 +86,7 @@ def store_updater(app):
         (app / name).unlink(missing_ok=True)
 
 
-def package(work, output, version, compiler, makeappx, sevenzip):
+def package(work, output, version, compiler, makeappx, native_artifacts):
     if sys.platform != 'win32':
         raise ValueError('Build the Store package on Windows with the Windows SDK.')
     product = json.loads((STORE / 'product.json').read_text())
@@ -96,21 +96,55 @@ def package(work, output, version, compiler, makeappx, sevenzip):
     artifact = output / f'Fabric3D-{version}-Windows-x64.msix'
     if artifact.exists():
         raise FileExistsError('Refusing to overwrite a prepared Store package.')
-    installer = download(product['installer_url'], product['installer_sha256'], work / 'installer.exe')
     runtime = download(product['webview2_url'], product['webview2_sha256'], work / 'webview2.cab')
     logo = download(product['logo_url'], product['logo_sha256'], work / 'logo.png')
-    extracted = work / 'installer'
+    from windows_signing import apply_resources, safe_extract
+    metadata = json.loads((native_artifacts / 'native-build-manifest.json').read_text())
+    archive = native_artifacts / metadata['artifact']
+    if Path(metadata['artifact']).name != metadata['artifact'] or digest(archive) != product['native_archive_sha256']:
+        raise ValueError('Native archive differs from the verified CI build.')
+    if metadata.get('smoke_test') != 'passed' or metadata.get('native_runtime_sha256') != product['engine_sha256']:
+        raise ValueError('Native build verification metadata differs from the reviewed runtime.')
     expanded = work / 'webview'
     staging = work / 'package'
-    for directory in [extracted, expanded, staging]:
-        directory.mkdir(exist_ok=False)
-    subprocess.run([str(sevenzip), 'x', '-y', '-o' + str(extracted), str(installer)], check=True)
-    engines = list(extracted.rglob('blender.exe'))
-    if len(engines) != 1 or digest(engines[0]) != product['engine_sha256']:
-        raise ValueError('Installer runtime differs from the pinned public release.')
+    expanded.mkdir(exist_ok=False)
+    staging.mkdir(exist_ok=False)
     app = staging / 'App'
-    shutil.copytree(engines[0].parent, app)
+    with zipfile.ZipFile(archive) as package_zip:
+        safe_extract(package_zip, app)
+    if digest(app / 'blender.exe') != product['engine_sha256']:
+        raise ValueError('Extracted native engine checksum mismatch.')
+    source = work / 'windows-source'
+    ignore = shutil.ignore_patterns('__pycache__', '*.pyc', 'node_modules')
+    for relative in ['scripts/startup/fabric_ui', 'fabric/ui']:
+        shutil.copytree(ROOT / relative, source / relative, ignore=ignore)
+    apply_resources(source, ROOT / 'fabric/platform/windows/resources.json', ROOT / 'fabric/platform/windows/resources.patch')
+    for relative, target in [('scripts/startup/fabric_ui', app / '5.4/scripts/startup/fabric_ui'),
+                             ('fabric/ui', app / 'fabric-simple-ui')]:
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source / relative, target, ignore=ignore)
+        for path in target.rglob('*'):
+            if path.is_file() and path.read_bytes()[:80].startswith(b'version https://git-lfs.github.com/'):
+                raise ValueError('Unhydrated release asset: ' + str(path))
+    shutil.copyfile(ROOT / 'scripts/startup/bl_ui/space_topbar.py', app / '5.4/scripts/startup/bl_ui/space_topbar.py')
+    licenses = app / 'license/fabric-licenses'
+    licenses.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / 'fabric/licenses', licenses, dirs_exist_ok=True)
     store_updater(app)
+    # Run adapter/browser tests with the installed interpreter and resource layout.
+    fixture = app / '5.4/fabric/tests'
+    if fixture.exists():
+        raise ValueError('Unexpected preexisting packaged test directory.')
+    shutil.copytree(ROOT / 'fabric/tests', fixture, ignore=ignore)
+    try:
+        for test in ['cloud_task_adapter_test.py', 'agent_browser_test.py']:
+            subprocess.run([str(app / '5.4/python/bin/python.exe'), str(fixture / test)], check=True,
+                           env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+    finally:
+        shutil.rmtree(fixture)
+    for cache in list((app / '5.4/scripts/startup/fabric_ui').rglob('__pycache__')):
+        shutil.rmtree(cache)
     subprocess.run(['expand.exe', str(runtime), '-F:*', str(expanded)], check=True)
     browsers = list(expanded.rglob('msedgewebview2.exe'))
     if len(browsers) != 1:
@@ -150,7 +184,8 @@ def package(work, output, version, compiler, makeappx, sevenzip):
         assert 'WebView2/msedgewebview2.exe' in archive.namelist()
     record = {'version': version, 'store_id': product['store_id'], 'identity': product['name'],
               'publisher': product['publisher'], 'artifact': artifact.name, 'sha256': digest(artifact),
-              'bytes': artifact.stat().st_size, 'source_installer_sha256': product['installer_sha256'],
+              'bytes': artifact.stat().st_size, 'application_revision': product['application_revision'], 'build': product['release_build'],
+              'native_run_id': product['native_run_id'], 'native_archive_sha256': product['native_archive_sha256'],
               'webview2_sha256': product['webview2_sha256'], 'updates': 'Microsoft Store',
               'launcher_smoke': 'passed', 'sdk_package_validation': 'passed',
               'store_signed': False, 'submitted': False, 'published': False}
@@ -160,8 +195,8 @@ def package(work, output, version, compiler, makeappx, sevenzip):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ['work', 'output', 'compiler', 'makeappx', 'sevenzip']:
+    for name in ['work', 'output', 'compiler', 'makeappx', 'native-artifacts']:
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--version', required=True)
     args = parser.parse_args()
-    package(args.work.resolve(), args.output.resolve(), args.version, args.compiler, args.makeappx, args.sevenzip)
+    package(args.work.resolve(), args.output.resolve(), args.version, args.compiler, args.makeappx, args.native_artifacts.resolve())

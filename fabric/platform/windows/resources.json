@@ -1,5 +1,5 @@
 {
-  "description": "Reviewed Windows resource differences from main; macOS source remains unchanged.",
+  "description": "Reviewed Windows platform compatibility layered over latest common desktop code.",
   "files": {
     "scripts/startup/fabric_ui/__init__.py": {
       "base_sha256": "408a6a9703bed64642cb2150a3b747fa471a3b5e175bc4f6fc9cc5004b06c17f",
