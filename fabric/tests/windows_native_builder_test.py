@@ -39,6 +39,15 @@ class NativeOverlayTests(unittest.TestCase):
         self.assertEqual(result, builder.digest(self.overlay / builder.OUTLINER))
         self.assertEqual((self.source / builder.OUTLINER).read_bytes(), (self.overlay / builder.OUTLINER).read_bytes())
 
+    def test_windows_checkout_line_endings_preserve_reviewed_content(self):
+        original = b'reviewed original\n'
+        (self.source / builder.OUTLINER).write_bytes(original.replace(b'\n', b'\r\n'))
+        (self.overlay / builder.OUTLINER).write_bytes(b'fabric_thread_status_color\r\nNeeds input\r\n')
+        with patch.object(builder, 'BASE_OUTLINER_SHA256', builder.hashlib.sha256(original).hexdigest()):
+            result = builder.checked_overlay(self.source, self.overlay)
+        self.assertEqual((self.source / builder.OUTLINER).read_bytes(), b'fabric_thread_status_color\nNeeds input\n')
+        self.assertEqual(result, builder.digest(self.source / builder.OUTLINER))
+
     def test_tampered_sdk_is_rejected_before_extracting(self):
         def fake_download(url, destination):
             Path(destination).write_bytes(b'not the reviewed SDK')

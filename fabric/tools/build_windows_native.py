@@ -34,7 +34,7 @@ def digest(path):
 def checked_overlay(source, overlay):
     """Refuse an unreviewed base instead of overwriting arbitrary native edits."""
     target = source / OUTLINER
-    if digest(target) != BASE_OUTLINER_SHA256:
+    if hashlib.sha256(target.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != BASE_OUTLINER_SHA256:
         raise ValueError('Windows outliner differs from the reviewed base; review the merge first.')
     replacement = overlay / OUTLINER
     if not replacement.is_file():
@@ -42,7 +42,8 @@ def checked_overlay(source, overlay):
     text = replacement.read_text(encoding='utf-8')
     if 'fabric_thread_status_color' not in text or 'Needs input' not in text:
         raise ValueError('The native status-color implementation is missing.')
-    shutil.copy2(replacement, target)
+    # Windows checkout may use CRLF; pin reviewed text and compile canonical LF bytes.
+    target.write_bytes(replacement.read_bytes().replace(b'\r\n', b'\n'))
     return digest(target)
 
 
@@ -137,7 +138,7 @@ def main():
         if not (runtime / name).is_file():
             raise ValueError('Incomplete native runtime: ' + name)
     smoke = build / 'verify_native.py'
-    smoke.write_text('''import bpy, ctypes\nengine = ctypes.CDLL(None)\nfor name in ['GHOST_FabricEmbeddedView', 'GHOST_FabricWebRegions', 'ED_fabric_thread_status_set', 'ED_fabric_thread_status_redraw']:\n    assert getattr(engine, name), name\nassert bpy.app.version[:2] == (5, 4), bpy.app.version\nmesh = bpy.data.meshes.new('CI native mesh')\nmesh.from_pydata([(0,0,0),(1,0,0),(0,1,0)], [], [(0,1,2)])\nassert len(mesh.polygons) == 1\nprint('FABRIC_WINDOWS_NATIVE_SMOKE_PASSED', flush=True)\n''', encoding='utf-8')
+    smoke.write_text('''import bpy, ctypes\nget_module = ctypes.windll.kernel32.GetModuleHandleW\nget_module.argtypes = [ctypes.c_wchar_p]\nget_module.restype = ctypes.c_void_p\nengine = ctypes.CDLL(None, handle=get_module(None))\nfor name in ['GHOST_FabricEmbeddedView', 'GHOST_FabricWebRegions', 'ED_fabric_thread_status_set', 'ED_fabric_thread_status_redraw']:\n    assert getattr(engine, name), name\nassert bpy.app.version[:2] == (5, 4), bpy.app.version\nmesh = bpy.data.meshes.new('CI native mesh')\nmesh.from_pydata([(0,0,0),(1,0,0),(0,1,0)], [], [(0,1,2)])\nassert len(mesh.polygons) == 1\nprint('FABRIC_WINDOWS_NATIVE_SMOKE_PASSED', flush=True)\n''', encoding='utf-8')
     profile = build / 'isolated-profile'
     profile.mkdir(exist_ok=True)
     env = {**os.environ, 'BLENDER_USER_CONFIG': str(profile), 'FABRIC_UI_NATIVE_ONLY': '1'}
