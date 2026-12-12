@@ -113,23 +113,51 @@ class CloudEdits(unittest.TestCase):
             self.job.call('fabric_cloud_edit',{'prompt':'Edit this asset'})
         self.assertEqual(len(self.server.sessions),1)
 
-    def test_direct_edit_tools_are_unavailable_even_if_old_history_calls_them(self):
-        for name in ['execute_blender_code','blender_operator','blender_ui']:
-            self.assertNotIn(name,{tool['name'] for tool in local.TOOLS})
-            with self.assertRaisesRegex(RuntimeError,'fabric_cloud_edit'):self.job.call(name,{})
-        self.assertFalse(self.calls)
+    def test_local_edit_tools_dispatch_without_cloud_delegation(self):
+        names = ['execute_blender_code','blender_operator','blender_ui']
+        self.assertTrue(set(names) <= {tool['name'] for tool in local.TOOLS})
+        with patch.object(self.job,'native',return_value={'result':{'status':'local'}}) as native, \
+                patch.object(edits,'run',side_effect=AssertionError('Unexpected cloud delegation')):
+            for name in names:
+                args = {'code':'result = 1'} if name=='execute_blender_code' else {}
+                self.assertEqual(self.job.call(name,args),{'result':{'status':'local'}})
+                native.assert_called_with(name,args)
+        self.assertFalse(self.server.requests)
 
     def test_large_original_request_and_references_are_preserved(self):
         self.job.args['prompt']='x'*16000
         encoded=base64.b64encode(IMAGE).decode()
         self.job.args['imageLibrary']=[{'id':'library-image','name':'reference.png','base64':encoded}]
         handle=self.job.images.register(IMAGE,'image/png','Generated.png')['id']
-        child=edits.Edit(self.job,'y'*12000,[handle])
+        self.job.args['attachments']=[{'name':'unrelated.png','data':encoded}]
+        child=edits.Edit(self.job,'y'*12000,['library-image',handle,'reference.png'])
         self.assertEqual(len(child.args['prompt']),12000)
         self.assertEqual(child.args['conversation'][-1][1],'x'*16000)
         self.assertEqual(len(child.args['attachments']),2)
         self.assertEqual(child.args['attachments'][0]['data'],encoded)
         self.assertIs(child.images,self.job.images)
+        self.assertEqual(child.args['imageLibrary'],[])
+        self.assertNotIn('unrelated.png',[item['name'] for item in child.args['attachments']])
+
+    def test_delegation_does_not_implicitly_send_images_or_geometry(self):
+        encoded=base64.b64encode(IMAGE).decode()
+        self.job.args.update(attachments=[{'name':'attached.png','data':encoded}],
+            imageLibrary=[{'id':'old-image','name':'history.png','base64':encoded}])
+        child=edits.Edit(self.job,'Run a specialized workflow',[])
+        self.assertEqual(child.args['attachments'],[])
+        self.assertEqual(child.args['imageLibrary'],[])
+        hello=sessions.hello(child.args)
+        self.assertNotIn('native',hello)
+        self.assertNotIn('scene',hello)
+        self.assertFalse(self.server.uploads)
+        with self.assertRaises(ValueError):edits.Edit(self.job,'Use reference',['unknown-file'])
+
+    def test_selected_disk_backed_attachment_is_retained_without_reading_others(self):
+        item={'id':'mesh-input','name':'target.glb','local_file':'opaque-local-handle','sceneId':'original-scene'}
+        self.job.args['attachments']=[item,{'name':'other.glb','data':'unused'}]
+        child=edits.Edit(self.job,'Process only target.glb',['mesh-input'])
+        self.assertEqual(child.args['attachments'],[item])
+        self.assertIsNot(child.args['attachments'][0],item)
 
     def test_connecting_messages_are_queued_and_invalid_inputs_never_start_cloud(self):
         child=edits.Edit(self.job,'Edit',[])

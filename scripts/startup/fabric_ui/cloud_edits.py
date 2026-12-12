@@ -16,15 +16,25 @@ class Edit(cloud_sessions.Job):
         original = owner.args.get('prompt', '')
         if original and original != prompt:
             args['conversation'] = [*(args.get('conversation') or []), ['You', original]]
-        attachments = list(args.get('attachments') or [])
-        known = {item.get('id') or item.get('name') for item in attachments}
-        for item in args.get('imageLibrary') or []:
-            identity = item.get('id') or item.get('name')
-            if identity not in known and (item.get('data') or item.get('base64') or item.get('artifact')):
-                attachments.append({**item, **({'data': item['base64']} if item.get('base64') and not item.get('data') else {})});known.add(identity)
-        for item in owner.images.resolve(artifacts):
-            attachments.append({'name': item['name'], 'id': item['id'], 'data': item['base64']})
+        # Delegation is explicit: never upload the entire attachment/library history.
+        attachments = []
+        seen = set()
+        for handle in artifacts:
+            item = owner.attachment(handle)
+            if item is None:
+                image = owner.images.resolve([handle])[0]
+                item = {'name': image['name'], 'id': image['id'], 'data': image['base64']}
+            else:
+                item = dict(item)
+                if item.get('base64') and not item.get('data'):
+                    item['data'] = item['base64']
+                item.pop('base64', None)
+            identity = item.get('id') or item.get('artifact') or item.get('local_file') or item.get('name')
+            if identity not in seen:
+                seen.add(identity)
+                attachments.append(item)
         args['attachments'] = attachments
+        args['imageLibrary'] = []
         super().__init__(args, owner.scene)
         self.client = owner.client
         self.images = owner.images

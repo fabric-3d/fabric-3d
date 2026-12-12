@@ -1,5 +1,18 @@
 # Custom local agents
 
+Local agents inspect and edit the live scene directly through native MCP tools.
+Transforms, assembly, materials, camera/light setup and ordinary Blender work do
+not require a Fabric Cloud edit session. Native edits remain scoped to their
+owning conversation and use the existing main-thread and workspace handling.
+
+Fabric Cloud supplies hosted models and specialized Fabric workflows. The local
+agent can call public model APIs or delegate a specific workflow with
+`fabric_cloud_edit`. Delegation sends only attachments explicitly selected in
+`artifacts`, using an attachment/library ID, exact filename or retained image
+handle. The whole image library is not attached automatically. Cloud commands
+still use the separate approved-operation dispatcher; local Python tools are
+never exposed to cloud payloads.
+
 Open **Settings → Local Agents**, then press **+** at the upper right. Choose
 an agent and name, copy the setup prompt, and give it to that agent on the same
 computer. The prompt points to private setup instructions. The agent locates its

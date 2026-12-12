@@ -59,7 +59,8 @@ class LocalAgents(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         if 'error' in result:raise result['error']
         self.events = events
-        self.assertEqual(calls, ['get_scene_info', 'import_asset'])
+        self.assertEqual(calls, ['get_scene_info', 'execute_blender_code'])
+        self.assertFalse(self.cloud_fixture.sessions, 'Ordinary local edits must not create cloud agent sessions')
         self.assertEqual(result['value']['stopped'], stop)
         self.assertIsNotNone(job.session)
         if not stop:
@@ -67,6 +68,11 @@ class LocalAgents(unittest.TestCase):
             self.assertTrue(any(e['kind'] == 'notes_taken' and e['ids'] == [1] for e in events))
             self.assertEqual(result['value']['summary'], 'Local CLI completed its native scene request.')
         return job
+    def test_local_scene_edit_works_when_cloud_requests_are_rejected(self):
+        self.cloud_fixture.deny = True
+        self.run_job('codex')
+        self.assertFalse(self.cloud_fixture.requests)
+
     def test_codex_stdio_tools_question_reply_and_resume(self):
         log = self.root / 'args.jsonl'
         with patch.dict(os.environ, {'FABRIC_FIXTURE_ARGS': str(log)}):

@@ -25,17 +25,24 @@ from urllib.request import Request
 from . import cloud_connection, cloud_sessions
 
 INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
-Inspect the live scene with the fabric MCP tools. Delegate requested scene edits
-to fabric_cloud_edit before applying changes. Fabric Cloud chooses and runs its
-harnesses, skills, models and algorithms, and applies the result to this same live
-scene. Describe the user's desired outcome, targets and constraints; do not send
-an arbitrary Python edit or replace cloud workflows with local bpy/bmesh code.
-Keep the selected local agent as the conversation coordinator. Inspect actual
-results and report failures honestly. If cloud editing fails, keep the partial
-scene, report the error and do not silently fall back to direct local editing.
-No private Fabric helper functions are installed locally. fabric_cloud_request
-also exposes public model/tool APIs for explicit capability discovery. Never claim a
-model or tool succeeded without its returned result. Ask real questions through
+Use the fabric MCP tools to inspect and edit the owning live scene. Keep the
+selected local agent as the coordinator. Perform ordinary Blender work locally:
+transforms, selection, assembly, collections, materials, cameras, lighting and
+workspace changes. Use blender_operator or execute_blender_code with standard
+bpy, bmesh and mathutils; inspect real results and report failures honestly.
+Use Fabric Cloud when a task needs its hosted models or specialized Fabric
+workflows, harnesses and algorithms. Prefer available generation models for new
+assets; do not replace model generation with procedural stand-ins unless the user
+requests native construction or exact geometry requires it. fabric_cloud_request
+exposes public model/tool APIs; fabric_cloud_edit delegates a specialized workflow.
+Do not delegate routine local edits or a whole request when only one step needs
+Cloud. For delegation, describe the specific outcome, target objects and relevant
+constraints, and pass only the needed attachment/library IDs, filenames or retained
+image handles in artifacts. No attachments are sent by default. Export only the
+objects needed by a model when it requires geometry. No private Fabric helpers
+are installed locally. If cloud generation fails, inspect partial results, report
+the failure and do not silently substitute procedural geometry or repeat paid work.
+Never claim a model or tool succeeded without its returned result. Ask real questions through
 request_user, and read get_user_notes between stages for user steering.
 Display generated images with show_image using their actual output path before
 claiming they are visible in Fabric. Use fetch_reference_image to retrieve and
@@ -55,8 +62,8 @@ paint image/material or animation target, not only that the datablocks exist.
 Use render_scene for scene rendering. It runs the native background render job
 and waits without blocking the GUI. Do not call bpy.ops.render.render from a
 Python edit; first finish the camera, lights and render setup in the live scene,
-through fabric_cloud_edit, then call render_scene. Its completed output is connected to Rendering and can
-be displayed in chat with show_image. A cancelled/failed render is not success.
+using native tools, then call render_scene. Its completed output is connected to
+Rendering and can be displayed in chat with show_image. A cancelled/failed render is not success.
 Keep inspection images small. Use inspect_image for saved/runtime image paths
 or artifact IDs, and view_attachment for attached references. These return
 bounded previews; originals remain available through upload_artifact. Do not
@@ -71,15 +78,18 @@ def tool(name, description, properties=None, required=None):
 
 
 TOOLS = [
-    tool('fabric_cloud_edit', 'Delegate a requested scene edit to Fabric Cloud. The cloud runs its harness, skills and algorithms, applies edits to this same live scene, and returns the actual result. Progress, reference images, questions and Stop stay in this conversation.', {'prompt': {'type': 'string'}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['prompt']),
+    tool('fabric_cloud_edit', 'Delegate a specialized Fabric workflow requiring hosted models, harnesses or algorithms. Use native tools for routine scene edits. State target objects and constraints in prompt; artifacts selects only needed attachment/library IDs, exact filenames or retained image handles. No attachments are sent by default. Progress, questions and Stop stay in this conversation.', {'prompt': {'type': 'string'}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['prompt']),
     tool('get_editing_context','Verify native editor targets, active object/material/paint image, visibility and pinned image editors for this conversation.'),
     tool('set_editing_context','Bind the owning scene object, assigned material and material image to its editing workspaces. Existing pinned editors are respected.',{'object':{'type':'string'},'material':{'type':'string'},'image':{'type':'string'}},['object']),
     tool('render_scene','Render the owning live scene with its camera and lighting. Waits for verified output while the GUI stays responsive. Returns the image path and native job status.',{'filepath':{'type':'string'},'width':{'type':'integer'},'height':{'type':'integer'},'samples':{'type':'integer'}}),
     tool('get_render_status','Inspect a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
     tool('cancel_render','Cancel a native render belonging to this conversation.',{'id':{'type':'string'}},['id']),
     tool('get_scene_info', 'Inspect objects, transforms, materials, frame and render dimensions in the owning live scene.', {'object': {'type': 'string'}}),
+    tool('execute_blender_code', 'Run actual bpy Python in the owning live scene. Print measurements or set result to a JSON value. Only standard bpy, bmesh and mathutils are provided; private Fabric helper functions are not installed.', {'code': {'type': 'string'}, 'mode': {'type': 'string', 'enum': ['edit']}}, ['code']),
     tool('blender_ui_info', 'Inspect the real native workspace, areas and mode.'),
     tool('blender_operator_info', 'Inspect a native Blender operator and its RNA arguments.', {'operator': {'type': 'string'}}, ['operator']),
+    tool('blender_operator', 'Run a native Blender operator. Inspect its arguments first.', {'operator': {'type': 'string'}, 'properties': {'type': 'object'}, 'editor': {'type': 'string'}}, ['operator']),
+    tool('blender_ui', 'Change native editor, active object, mode or frame in the owning scene. Inspect blender_ui_info first.', {'editor': {'type': 'string'}, 'editor_type': {'type': 'string'}, 'ui_type': {'type': 'string'}, 'properties_context': {'type': 'string'}, 'object': {'type': 'string'}, 'mode': {'type': 'string'}, 'frame': {'type': 'integer'}}),
     tool('capture_viewport', 'Inspect the actual native viewport as an image.'),
     tool('get_user_notes', 'Read steering messages sent while this run is working.'),
     tool('request_user', 'Ask a question and wait for the actual user reply. Include image artifact IDs to show references for approval.', {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string'}}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['question']),
@@ -313,8 +323,6 @@ class LocalJob(cloud_sessions.Job):
     def call(self, name, args):
         if self.backend=='fabric' and not self.adapter_ready.wait(timeout=5):raise RuntimeError('Local adapter handshake is incomplete.')
         if self.stopped.is_set():raise RuntimeError('Request stopped.')
-        if name in {'execute_blender_code', 'blender_operator', 'blender_ui'}:
-            raise RuntimeError('Scene edits must use fabric_cloud_edit so Fabric Cloud can run the appropriate harness, skills and algorithms.')
         cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': name.replace('_', ' ')})
         if name == 'fabric_cloud_edit':
             from .cloud_edits import run
