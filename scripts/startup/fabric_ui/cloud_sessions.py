@@ -26,6 +26,7 @@ _registry_at = 0
 _registry_connection = None
 _lock = threading.Lock()
 _notes = 0
+_task_owners = {}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -63,6 +64,18 @@ class Client:
     @property
     def token(self):return self._token or self.auth.token()
 
+    def task_owner(self,allow_cached=False):
+        if allow_cached:
+            # Explicit token overrides are test/local connections, scoped by the
+            # exact connection tuple. Production bindings live in OS credentials.
+            owner=_task_owners.get((self.url,self._token)) if self._token else self.auth.cached_task_owner()
+            if owner:return owner
+        owner=self.request('/v1/me').get('id')
+        if not isinstance(owner,str) or not owner:raise ValueError('Cloud did not identify the authenticated account.')
+        if self._token:_task_owners[(self.url,self._token)]=owner
+        else:self.auth.remember_task_owner(owner)
+        return owner
+
     def open(self,route,data=None,method=None,headers=None,timeout=28):
         if (not route.startswith('/v1/') and route!='/ready') or urlsplit(route).netloc:
             raise ValueError('Invalid cloud API route.')
@@ -70,10 +83,10 @@ class Client:
         if not self._token:return self.auth.open(route,data,method,headers,timeout)
         return self.opener.open(Request(self.url+route,data=data,method=method,headers={**headers,'Authorization':'Bearer '+self._token,'User-Agent':'Fabric3D/1'}),timeout=timeout)
 
-    def request(self, route, body=None, timeout=28, method=None):
+    def request(self, route, body=None, timeout=28, method=None, headers=None):
         try:
             with self.open(route,json.dumps(body).encode() if body is not None else None,method,
-                           {'Accept':'application/json','Content-Type':'application/json'},timeout) as response:
+                           {'Accept':'application/json','Content-Type':'application/json',**(headers or {})},timeout) as response:
                 data = json.load(response)
                 if not isinstance(data, dict):raise ValueError('Invalid cloud API response.')
                 return data
@@ -177,7 +190,7 @@ def emit(channel, event):
         on_main(lambda: wk_bridge.library().GHOST_FabricWebDeliver(json.dumps({'channel': channel, 'event': event}).encode()))
 
 
-def hello(args, glb_extensions=()):
+def hello(args, glb_extensions=(), task=False):
     names = {'sceneId': 'scene_id', 'selectedRegions': 'selected_regions', 'renderView': 'render_view',
              'imageSize': 'image_size', 'agentBudgets': 'agent_budgets', 'agentEfforts': 'agent_efforts',
              'turnTimeS': 'turn_time_s', 'referenceApproval': 'reference_approval',
@@ -196,6 +209,7 @@ def hello(args, glb_extensions=()):
     if efforts.get(args.get('agent')):result['effort'] = efforts[args['agent']]
     from .desktop_contract import VERSION,COMMANDS
     result['client_capabilities'] = {'transport':'http-poll-v1','desktop_protocol':VERSION,'native_tools':list(COMMANDS),'glb_extensions':list(glb_extensions)}
+    if task:result['client_capabilities']['task_protocol']=1
     # The backend connection/credentials and local native/GLB snapshots are
     # deliberately not serialized into the agent hello.
     return result
@@ -209,6 +223,10 @@ class Job:
         self.id = args['jobId']
         self.channel = (args.get('progress') or {}).get('__fabric_channel__')
         self.session = None
+        self.task_root=None
+        self.task_journal=None
+        self.task_status=None
+        self.detached=threading.Event()
         self.cursor = 0
         self.stopped = threading.Event()
         self.executed = {}
@@ -228,7 +246,9 @@ class Job:
 
     def message(self, value):
         if not self.session:raise RuntimeError('The cloud session is still connecting.')
-        return self.client.request('/v1/sessions/' + quote(self.session, safe='') + '/messages', value)
+        if value.get('type')=='stop' and self.task_journal:
+            self.task_journal.save(self.args['sceneId'],stop_pending=1,state='stop_pending')
+        return self.client.request('/v1/sessions/' + quote(self.session, safe='') + '/messages', value,timeout=5 if value.get('type')=='stop' and self.task_journal else 28)
 
     def native_result(self, future):
         started = touched = time.monotonic()
@@ -238,6 +258,7 @@ class Job:
                 if future.done():raise
                 if self.stopped.is_set() and future.cancel():return {'error': 'Request stopped before native execution.'}
                 now = time.monotonic()
+                if self.task_journal and now-touched>15:self.task_journal.save(self.args['sceneId'],cursor=self.cursor)
                 if now - started > 900:
                     future.cancel()
                     raise RuntimeError('Native operation timed out. Inspect the current scene before retrying.')
@@ -263,11 +284,13 @@ class Job:
             if identity not in self.executed:
                 from . import native_tools
                 self.request_fingerprints[identity]=digest
+                cached=self.task_journal.receipt(self.session,identity,digest) if self.task_journal else None
                 def execute(name,args,scene):
                     result,changed=native_tools.execute_cloud(name,args,scene,self.cloud_revision)
                     self.cloud_revision=result.get('revision',self.cloud_revision)
                     return result,changed
-                self.executed[identity]=self.execute_native(value['tool'],value['arguments'],value.get('agent'),execute)
+                self.executed[identity]=cached if cached is not None else self.execute_native(value['tool'],value['arguments'],value.get('agent'),execute)
+                if self.task_journal and cached is None:self.task_journal.finish_receipt(self.session,identity,self.executed[identity])
             self.message({'type': 'tool_result', 'id': identity, 'result': self.executed[identity]})
         elif kind == 'question':
             from .desktop_contract import validate_event
@@ -286,10 +309,15 @@ class Job:
             emit(self.channel, {'kind': 'stage' if kind == 'started' else 'activity', 'canSteer': True,
                                 'agent': value.get('agent') or self.args.get('agent'),
                                 'message': value.get('message') or 'Connected to cloud agent'})
+        elif kind=='task_state':
+            self.task_status=value.get('state')
+            emit(self.channel,{'kind':'cloud_task','task_id':self.session,'state':self.task_status,'message':value.get('message') or 'Working on your request'})
+        elif kind=='task_paused':
+            return {**value,'task_status':value.get('task',{}).get('state','blocked'),'task_id':self.session}
         elif kind == 'error':raise RuntimeError(str(value.get('message') or 'Cloud agent failed.'))
         elif kind == 'completed':
             self.images.consume(value)
-            return value
+            return {**value,**({'task_status':'complete','task_id':self.session} if self.task_journal else {})}
         elif kind == 'stopped':self.stopped.set()
 
     def execute_native(self,name,args,agent,executor):
@@ -340,7 +368,7 @@ class Job:
     def run(self):
         try:
             if self.stopped.is_set():return self.finish(stopped=True)
-            if self.args.get('attachments'):
+            if self.args.get('attachments') and not self.args.get('resumeCloudTask'):
                 from .local_files import resolve
                 files=[]
                 for item in self.args['attachments']:
@@ -364,20 +392,28 @@ class Job:
                 self.cloud_revision=on_main(lambda:native_tools.scene_revision(self.scene)).result(timeout=30)
             from .asset_capabilities import glb_extensions
             extensions=on_main(glb_extensions).result(timeout=30)
-            created = self.client.request('/v1/sessions', hello(self.args,extensions))
+            task=protocol.get('task_protocol')==1 and self.task_root is not None
+            if task:
+                created=self.prepare_cloud_task(extensions)
+                if created.get('stop_pending'):
+                    return self.finish({'task_id':self.session,'task_status':'stop_pending','summary':'Stop pending · waiting for Cloud connection.'},stopped=True)
+            else:created = self.client.request('/v1/sessions', hello(self.args,extensions))
             self.session = created.get('id')
             if not isinstance(self.session, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', self.session):
                 raise ValueError('Cloud returned an invalid session ID.')
-            cursor, failed_since = 0, None
-            while not self.stopped.is_set():
+            cursor, failed_since = self.cursor, None
+            while not self.stopped.is_set() and not self.detached.is_set():
                 try:
+                    if self.task_journal and self.task_journal.current(self.args['sceneId'])['stop_pending']:
+                        self.stopped.set();break
+                    if self.task_journal:self.task_journal.save(self.args['sceneId'],cursor=cursor)
                     batch = self.client.request('/v1/sessions/' + self.session + '/events?after=' + str(cursor))
                     failed_since = None
                 except (URLError, TimeoutError, ConnectionError, OSError):
                     failed_since = failed_since or time.monotonic()
-                    if time.monotonic() - failed_since > 45:raise RuntimeError('Cloud connection lost. Native scene changes are kept.')
+                    if not self.task_journal and time.monotonic() - failed_since > 45:raise RuntimeError('Cloud connection lost. Native scene changes are kept.')
                     emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': 'Reconnecting to cloud session…'})
-                    if self.stopped.wait(1):break
+                    if self.stopped.wait(min(15,1+(time.monotonic()-failed_since)/5)):break
                     continue
                 acknowledged=batch.get('after')
                 if type(acknowledged) is not int or acknowledged<cursor:
@@ -391,25 +427,83 @@ class Job:
                     delivered=sequence
                     result = self.event(item['event'])
                     self.cursor=sequence
-                    if result:return self.finish(result)
+                    if result:
+                        if self.task_journal:self.task_journal.save(self.args['sceneId'],cursor=sequence,state=result.get('task_status','complete'))
+                        return self.finish(result)
                     if self.stopped.is_set():break
                 # The server filters internal status events. Its acknowledged
                 # cursor covers those invisible positions as well as visible ones.
                 cursor=acknowledged;self.cursor=cursor
                 if batch.get('done') and not self.stopped.is_set():
+                    if self.task_journal:
+                        snapshot=self.client.request('/v1/sessions/'+self.session)
+                        state=snapshot['task']['state'];self.task_journal.save(self.args['sceneId'],cursor=cursor,state=state)
+                        return self.finish({**snapshot,'task_status':state,'task_id':self.session})
                     raise RuntimeError('The cloud session ended without a result. Native scene changes are kept.')
+            if self.detached.is_set() and self.task_journal:
+                self.task_journal.save(self.args['sceneId'],state='interrupted',cursor=self.cursor)
+                return self.finish({'task_status':'interrupted','task_id':self.session,'summary':'Cloud task saved. Reconnect to continue.'})
+            if self.task_journal:
+                self.task_journal.signal_stop(self.args['sceneId'])
+                acknowledged=False
+                try:
+                    self.client.request('/v1/sessions/'+self.session+'/messages',{'type':'stop'},timeout=5);acknowledged=True
+                except Exception:pass
+                self.task_journal.save(self.args['sceneId'],state='cancelled' if acknowledged else 'stop_pending',stop_pending=0 if acknowledged else 1)
+                return self.finish({'task_status':'cancelled' if acknowledged else 'stop_pending','task_id':self.session,'summary':'Stopped · progress kept' if acknowledged else 'Stop pending · waiting for Cloud connection.'},stopped=True)
             try:self.message({'type': 'stop'})
             except Exception:pass
             return self.finish(stopped=True)
         except Exception as error:
+            if self.task_journal:
+                state='stop_pending' if self.stopped.is_set() else 'interrupted'
+                self.task_journal.save(self.args['sceneId'],state=state,cursor=self.cursor,stop_pending=1 if self.stopped.is_set() else 0)
+                return self.finish({'task_status':state,'task_id':self.session,'summary':str(error)})
             if self.stopped.is_set():return self.finish(stopped=True)
             # A failed transport must not leave the remote agent running.
-            if self.session:
+            if self.session and not self.task_journal:
                 try:self.message({'type': 'stop'})
                 except Exception:pass
             from .cloud_auth import CloudError
             if isinstance(error,CloudError):raise
             raise RuntimeError(str(error).replace(self.client._token, '[redacted]') if self.client._token else str(error)) from None
+        finally:
+            if self.task_journal:self.task_journal.release(self.args['sceneId'])
+
+    def prepare_cloud_task(self,extensions):
+        from .cloud_task_journal import Journal
+        owner=self.client.task_owner()
+        journal=Journal(self.task_root,self.client.url,owner)
+        previous=journal.current(self.args['sceneId'])
+        recovering=bool(self.args.get('resumeCloudTask'))
+        if recovering:
+            if previous is None:raise RuntimeError('The saved Cloud task is no longer available.')
+            record=previous
+        else:record=journal.prepare(self.args['sceneId'],hello(self.args,extensions,task=True))
+        journal.claim(self.args['sceneId']);self.task_journal=journal;self.session=record['id'];self.cursor=record['cursor']
+        if record.get('revision') is not None:self.cloud_revision=record['revision']
+        else:journal.save(self.args['sceneId'],revision=self.cloud_revision)
+        if record['stop_pending'] and not self.session:
+            self.client.request('/v1/sessions/cancel-creation',{'request_id':record['create_key']},timeout=5)
+            journal.stop_acknowledged(self.args['sceneId'])
+            return {'id':None,'stop_pending':True}
+        if record['stop_pending'] and self.session:
+            try:
+                self.client.request('/v1/sessions/'+self.session+'/messages',{'type':'stop'},timeout=5)
+                journal.save(self.args['sceneId'],state='cancelled',stop_pending=0)
+            except Exception:return {'id':self.session,'stop_pending':True}
+        if self.session:
+            snapshot=self.client.request('/v1/sessions/'+self.session)
+            if snapshot['status']=='paused':
+                import hashlib
+                key=hashlib.sha256((record['create_key']+':resume:'+str(self.cursor)).encode()).hexdigest()
+                self.client.request('/v1/sessions/'+self.session+'/messages',{'type':'resume','id':key,'message':self.args.get('cloudTaskNote','')})
+            return {'id':self.session}
+        created=self.client.request('/v1/sessions',json.loads(record['body']),headers={'Idempotency-Key':record['create_key']})
+        identity=created.get('id')
+        if not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',identity):raise RuntimeError('Cloud returned an invalid task ID.')
+        journal.save(self.args['sceneId'],id=identity,state='working');self.session=identity
+        return created
 
     def finish(self, result=None, stopped=False):
         result = result or {}
@@ -422,7 +516,8 @@ class Job:
                     'summary': result.get('summary') or ('Stopped · progress kept' if stopped else 'Finished'),
                     'agent': result.get('agent') or self.args.get('agent'), 'stopped': stopped,
                     'generated_images': result.get('generated_images', []), 'usage': result.get('usage', {}),
-                    'library_used': result.get('library_used', []), 'editor_action': result.get('editor_action')}
+                    'library_used': result.get('library_used', []), 'editor_action': result.get('editor_action'),
+                    **({key:result[key] for key in ['task_status','task_id'] if key in result})}
         return on_main(snapshot).result(timeout=120)
 
 
@@ -487,7 +582,8 @@ def handle(request):
         if backend in {'codex', 'claude', 'gemini', 'custom_local'}:
             from .local_agents import LocalJob
             job = LocalJob(args, bpy.context.scene, wk_bridge.ui().STORE)
-        elif backend == 'fabric_cloud':job = Job(args, bpy.context.scene)
+        elif backend == 'fabric_cloud':
+            job = Job(args, bpy.context.scene);job.task_root=wk_bridge.ui().STORE
         else:
             wk_bridge.deliver(request['id'], error='Choose an available local agent or Fabric Cloud for this request.');return True
         JOBS[identity] = job
@@ -552,4 +648,6 @@ def wk_preview_needed(scene):
 
 
 def shutdown():
-    for job in list(JOBS.values()):job.stopped.set()
+    for job in list(JOBS.values()):
+        if getattr(job,'task_journal',None):job.detached.set()
+        else:job.stopped.set()

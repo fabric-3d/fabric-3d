@@ -402,6 +402,8 @@ def pump():
         try:
             if account_services.handle(request):continue
             if setup_checks.handle(request):continue
+            from . import cloud_task_transport
+            if cloud_task_transport.handle(request):continue
             from . import agent_browser,web_links
             if agent_browser.handle(request) or web_links.handle(request):continue
             if cloud_sessions.handle(request):continue

@@ -1,0 +1,53 @@
+name: Fabric Cloud adapter
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-adapter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  adapter:
+    name: Cloud recovery (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            fabric/tests
+            fabric/ui
+            fabric/tools
+            fabric/platform
+            scripts/startup/fabric_ui
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install DOM test fixture
+        run: npm ci --prefix fabric/tests/dom --ignore-scripts --no-audit --no-fund
+      - name: Exercise task HTTP reconnect, stop and durable receipts
+        run: python fabric/tests/cloud_task_adapter_test.py
+      - name: Exercise inline recovery and conversation switching
+        run: node --test fabric/tests/cloud-task-recovery.test.cjs
+      - name: Validate packaged Windows renderer resources
+        run: python fabric/tests/windows_renderer_test.py

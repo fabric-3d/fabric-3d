@@ -40,6 +40,8 @@ class FakeCloud:
         self.redirect = False
         self.drop_poll = False
         self.auto_complete = False
+        self.task_protocol=False
+        self.create_keys={};self.cancelled_keys=set();self.lose_create_reply=False;self.drop_polls=0
         self.cube_name = 'Cloud Fixture Cube'
         self.cube_translation = (3,1,-2)
         owner = self
@@ -63,7 +65,14 @@ class FakeCloud:
             def do_GET(self):
                 if not self.allowed():return
                 if self.path == '/v1/desktop/protocol':
-                    return self.respond({'version':1,'python_execution':False,'commands':dict.fromkeys(['mesh_cleanup','get_scene_info','get_object_info','blender_ui_info','blender_operator_info','blender_operator','blender_ui','capture_viewport','import_asset','export_asset'],{})})
+                    return self.respond({'version':1,'python_execution':False,**({'task_protocol':1} if owner.task_protocol else {}),'commands':dict.fromkeys(['mesh_cleanup','get_scene_info','get_object_info','blender_ui_info','blender_operator_info','blender_operator','blender_ui','capture_viewport','import_asset','export_asset'],{})})
+                if self.path=='/v1/me':return self.respond({'id':'fixture-owner','guest':True})
+                if self.path.startswith('/v1/sessions/') and '/events?' not in self.path:
+                    identity=self.path.split('/')[3]
+                    if identity not in owner.sessions:return self.respond({},404)
+                    job=owner.sessions[identity]
+                    state='cancelled' if any(item.get('type')=='stop' for item in job['messages']) else 'complete' if job['done'] else 'working'
+                    return self.respond({'id':identity,'task':{'version':1,'state':state,'label':state,'can_resume':False},'status':'cancelled' if state=='cancelled' else 'succeeded' if job['done'] else 'running','summary':'Created the native test cube.','artifacts':[]})
                 if self.path == '/v1/jobs/image-fixture/result':return self.respond({'data': {}, 'artifacts': [{'role':'reference_image','artifact':{'id':'image-fixture','name':'Fixture reference.png','media_type':'image/png','size':len(IMAGE)}}]})
                 if self.path == '/v1/artifacts/image-fixture/content':
                     self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(IMAGE)));self.end_headers();self.wfile.write(IMAGE);return
@@ -74,8 +83,9 @@ class FakeCloud:
                                                      'enabled': True, 'hidden': False, 'builtin': True,
                                                      'instructions': 'Must stay on the server', 'skills': ['private']} ]})
                 if '/events?' in self.path:
-                    if owner.drop_poll:
+                    if owner.drop_poll or owner.drop_polls:
                         owner.drop_poll = False
+                        owner.drop_polls=max(0,owner.drop_polls-1)
                         self.connection.shutdown(2);self.connection.close();return
                     identity = self.path.split('/')[3]
                     if identity not in owner.sessions:return self.respond({}, 404)
@@ -99,7 +109,16 @@ class FakeCloud:
                     owner.uploads.append({'name':name,'data':raw,'mime':self.headers.get('Content-Type')})
                     return self.respond({'id':'uploaded-image','name':name,'media_type':self.headers.get('Content-Type')},201)
                 body = json.loads(raw)
+                if self.path=='/v1/sessions/cancel-creation':
+                    owner.cancelled_keys.add(body['request_id'])
+                    identity=owner.create_keys.get(body['request_id'])
+                    if identity:
+                        job=owner.sessions[identity];job['messages'].append({'type':'stop'});job['done']=True
+                    return self.respond({'accepted':True},202)
                 if self.path == '/v1/sessions':
+                    key=self.headers.get('Idempotency-Key')
+                    if key in owner.cancelled_keys:return self.respond({'error':{'message':'Cancelled'}},410)
+                    if key and key in owner.create_keys:return self.respond({'id':owner.create_keys[key],'task_protocol':1},201)
                     local_edit = body.get('prompt') == 'Create a cube named Local Fixture Cube at (4,3,2).'
                     name = 'Local Fixture Cube' if local_edit else owner.cube_name
                     # glTF Y-up → Blender Z-up: this imports at native (4,3,2).
@@ -110,6 +129,9 @@ class FakeCloud:
                         {'sequence': 2, 'event': {'type': 'progress', 'agent': 'all', 'message': 'Creating test cube'}},
                         {'sequence': 3, 'event': {'desktop_protocol':1,'type': 'execute', 'id': 'native-1', 'tool': 'import_asset',
                                                 'arguments': {'format':'glb','name':name,'base64':base64.b64encode(fixture_glb(name,translation)).decode()}}}]}
+                    if key:owner.create_keys[key]=identity
+                    if owner.lose_create_reply:
+                        owner.lose_create_reply=False;self.connection.shutdown(2);self.connection.close();return
                     return self.respond({'id': identity, 'transport': 'http-poll-v1', 'after': 0}, 201)
                 if self.path.endswith('/messages'):
                     identity = self.path.split('/')[3]

@@ -140,15 +140,30 @@ class Session:
             route='/v1/auth/link' if record.get('guest',True) and token else '/v1/auth/exchange'
             value=self.public_request(route,{'identity_token':identity_token},token=token if route.endswith('/link') else None)
             record.update(guest=False,welcomed=True)
+            record.pop('task_owner_id',None)
             self._save_tokens(record,value)
         return self.me()
 
     def me(self):
         value=self.request('/v1/me')
+        self.remember_task_owner(value.get('id'))
         with self.store.locked():
             record=self.store.read();guest=bool(value.get('guest',True))
             if record.get('guest')!=guest:record['guest']=guest;self.store.write(record)
         return value
+
+    def remember_task_owner(self,owner):
+        if not isinstance(owner,str) or not owner:raise ValueError('Cloud did not identify the authenticated account.')
+        with self.store.locked():
+            record=self.store.read()
+            if record.get('task_owner_id')!=owner:
+                record['task_owner_id']=owner;self.store.write(record)
+
+    def cached_task_owner(self):
+        # This account binding is kept with OS credentials, never in UI state.
+        with self.store.locked():
+            record=self.store.read()
+            return None if record.get('auth_required') else record.get('task_owner_id')
 
     def welcomed(self):
         with self.store.locked():
@@ -160,6 +175,7 @@ class Session:
             record=self.store.read()
             self.public_request('/v1/auth/logout',{},token=token)
             for key in ('access_token','refresh_token','expires_at'):record.pop(key,None)
+            record.pop('task_owner_id',None)
             record.update(auth_required=True,refresh_pending=False);self.store.write(record)
 
 

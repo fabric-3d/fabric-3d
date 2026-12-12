@@ -140,6 +140,7 @@
     Rose:['#ffe1dc','#eccbc6','#8b4d47','#5f3431','#8a5854','#3d2d2b','#503c39','#e4b0aa','#f7e6e2','#e2c8c3'],
     Stone:['#dedede','#c9c9c9','#4b4b4b','#2f2f2f','#555555','#2c2c2c','#3b3b3b','#d0d0d0','#f0f0f0','#c9c9c9']
   };
+  let cloudTaskRecovery=null;
   const newChat=()=>({sceneId:newId(),createdAt:Date.now(),sceneLoaded:true,title:'Untitled scene',customTitle:false,lastRun:null,draft:'',attachments:[],pendingReference:null,pendingClarification:null,references:[],library:[],libraryNext:1,rejectedReferences:0,messages:[],lastActivity:[],view:'main',axis:null,angle:.68,tilt:.42,zoom:1,panX:0,panY:0,asset:null,selection:[],points:[],pose:{},animationClip:null,animationRendered:false,renderShot:'scene',renders:new Map(),undo:[],redo:[],tools:[],job:null,busy:false,status:'',display:'Textured',shading:'studio',lightIntensity:100,textures:true,agentChoice:null});
   // A new conversation is not saved until it has something in it (conversation-start.js).
   const blankChat=()=>FabricStart.blank(newChat());
@@ -431,7 +432,7 @@
     publishScene();
     clearTimeout(workspaceTimer);
     if(immediate){
-      writeWorkspace();
+      return writeWorkspace();
     }else{
       workspaceTimer=setTimeout(()=>writeWorkspace(),250);
     }
@@ -719,6 +720,7 @@
         if(chat()!==target)return;
         if(sceneError?.target===target){sceneError=null;find('[data-scene-error]').hidden=true;}
         target.sceneLoaded=true;
+        void cloudTaskRecovery?.refresh(target);
         for(const inactive of deferredInactiveScenes){
           deferredInactiveScenes.delete(inactive);
           if(inactive!==target&&chats.includes(inactive))void saveAndUnloadInactive(inactive);
@@ -3787,7 +3789,7 @@
       target.status=job.stopping?'Render stopped.':String(error);
       record(target,'@renderer',target.status);
     }finally{
-      target.lastRun={label:outcome,duration:performance.now()-job.started,finished:Date.now()};
+      target.lastRun={label:outcome,duration:performance.now()-job.started,finished:Date.now(),...(job.cloudTaskResult?{cloudTaskId:job.cloudTaskResult,cloudTaskStatus:job.cloudTaskStatus}: {})};
       target.job=null;
       target.busy=false;
       saveWorkspace(true);
@@ -5467,6 +5469,9 @@
     row.append(meta,line);
     return row;
   }
+  cloudTaskRecovery=FabricCloudTaskRecovery.create({document,invoke,current:()=>chat(),
+    enabled:target=>!!window.__fabricEmbedded&&!!target&&FabricAgentChoice.effective(target,defaultAgentChoice())?.backend==='fabric_cloud',
+    resume:(target,task)=>buildScene(target,task.prompt||'Continue the saved task',[],{followup:true,retry:true,recoverCloud:true})});
   // The running turn's streamed words and steps, above the pending row.
   function syncStream(target,keepBottom=true){
     const log=find('.transcript');
@@ -6540,6 +6545,11 @@
   function receiveProgress(target, job, event){
     if(event.kind==='cloud_questions_closed'){FabricCloudQuestions.close(job.id);return;}
     if(!FabricRenderImages.active(job,target.job))return;
+    if(event.kind==='cloud_task'){
+      job.cloudTaskResult=event.task_id;job.cloudTaskStatus=event.state;
+      target.status=event.message||'Working on your request';job.action=target.status;
+      if(chat()===target){refreshRuntime();syncPendingRow();}return;
+    }
     if(event.kind==='image_error'){record(target,'Fabric 3D','Could not display image: '+event.message);if(chat()===target)renderChat();return;}
     if(event.kind==='image_artifact'){queueRuntimeImages(target,job,[event.image]);return;}
     if(event.kind==='reference_approved'){
@@ -7352,7 +7362,7 @@
   // A question there is a question, not an editor command (the fish run of
   // Nov 20 answered one with "Applying the requested scene command.").
   const FOLLOWUP_NOTE='The user wrote the notes below while the last request was finishing, and no agent read them. Answer a question in words. Change the scene only if a note asks for a change.';
-  async function buildScene(target, text, files, {approved=false,declined=false,buildBrief=text,followup=false,continuation=null,drop=null,retry=false}={}){
+  async function buildScene(target, text, files, {approved=false,declined=false,buildBrief=text,followup=false,continuation=null,drop=null,retry=false,recoverCloud=false}={}){
     if(target.deleting)await deletionWork.get(target)?.catch(()=>{});
     if(!target.sceneLoaded||target.busy)return;
     try{files=await prepareModelFiles(target,files)}catch(error){target.status=String(error.message??error);if(chat()===target)renderChat();return}
@@ -7514,7 +7524,7 @@
       if(unavailable)throw new Error(unavailable);
       const backendFields=FabricAgentChoice.requestFields(choice);
       const result=await invoke('generate_scene',{
-        jobId:job.id,sceneId:target.sceneId,progress,agent:handle,prompt,attachments,scene:window.__fabricEmbedded||designAgent?null:sceneData(target),
+        jobId:job.id,sceneId:target.sceneId,progress,agent:handle,prompt,attachments,...(recoverCloud?{resumeCloudTask:true}:{}),scene:window.__fabricEmbedded||designAgent?null:sceneData(target),
         native:window.__fabricEmbedded||designAgent?null:target.asset?.native??null,
         selection:before.selection,
         // The selected vertices' world box, for the tools that take a region (capture_view's focus, the facts).
@@ -7543,6 +7553,7 @@
         harness:soloMode.checked?'solo':'team',reviewer:reviewer.checked,
         conversationId:target.sceneId
       });
+      if(result.task_id){job.cloudTaskResult=result.task_id;job.cloudTaskStatus=result.task_status;job.taskPaused=!['complete','cancelled'].includes(result.task_status);}
       await job.renderedImageQueue?.catch(()=>{});
       await job.imageArtifactQueue?.catch(()=>{});
       if(result.pending_guidance?.length)job.pendingGuidance=[...(job.pendingGuidance??[]),...result.pending_guidance];
@@ -7723,6 +7734,7 @@
       const ending=FabricChatPending.turnEnd(result,speaker);
       target.status=ending.status;
       if(ending.outcome)outcome=ending.outcome;
+      if(job.taskPaused){target.status=result.summary||'Cloud task saved';outcome=result.task_status==='awaiting_budget'?'Usage needed':'Needs input';}
       target.pendingStop=ending.kind==='stopped'?{agent:ending.agent,task:ending.task||text,reason:ending.reason}:null;
 
       if(result.draft_images&&!result.workflowError){
@@ -7882,11 +7894,11 @@
       // Notes no agent read before the run ended go out as a follow-up
       // request (FOLLOWUP_NOTE); after Stop they go back to the composer.
       const unread=[...(job.notes?.values()??[])].map(message=>message[1]);
-      if(job.notes?.size&&!job.stopping&&!job.allowanceExhausted){
+      if(job.notes?.size&&!job.stopping&&!job.allowanceExhausted&&!job.taskPaused){
         job.pendingGuidance=[...new Set([...(job.pendingGuidance??[]),...unread])];
         markNotes(target,job,[...job.notes.keys()],'after');
       }else if(job.notes?.size)markNotes(target,job,[...job.notes.keys()],'unread');
-      const unsent=[...(job.stopping||job.allowanceExhausted?unread:[]),job.note.trim()].filter(Boolean);
+      const unsent=[...(job.stopping||job.allowanceExhausted||job.taskPaused?unread:[]),job.note.trim()].filter(Boolean);
       if(unsent.length)target.draft=[target.draft,...unsent].filter(Boolean).join('\n\n');
       if(job.steps?.length){
         addActivityStep(job,job.agent,outcome);
@@ -7925,7 +7937,11 @@
         record(target,'Fabric 3D',target.status);
         layerPlacement=null;
       }
-      saveWorkspace(true);
+      const saved=saveWorkspace(true);
+      if(saved&&job.cloudTaskResult&&['complete','cancelled'].includes(job.cloudTaskStatus)){
+        saved.then(()=>invoke('cloud_task_ack',{sceneId:target.sceneId,id:job.cloudTaskResult})).catch(error=>console.warn('Cloud result acknowledgement failed',error));
+      }
+      if(job.cloudTaskResult)setTimeout(()=>void cloudTaskRecovery?.refresh(target),0);
       if(!job.undoRequest){
       if(['Failed','Stopped','Stopped · progress kept'].includes(outcome))offerGeneratedParts(target,job,outcome);
       runQueuedApproval(target,outcome);
@@ -7958,7 +7974,7 @@
         await runSceneCommand(target,{...job.editorAction,fromAgent:true});
       }
       const followup=job.pendingGuidance?.join('\n\n');
-      if(followup&&!job.stopping&&!job.allowanceExhausted)queueMicrotask(()=>buildScene(target,followup,[],{followup:true}));
+      if(followup&&!job.stopping&&!job.allowanceExhausted&&!job.taskPaused)queueMicrotask(()=>buildScene(target,followup,[],{followup:true}));
     }
   }
   // Fabric's record of a run the user stopped (run_record.rs), settled with
@@ -9163,7 +9179,7 @@
   const nativeSync=FabricNativeSync.start({run:syncNativeStatus,simple:()=>false,active:()=>chats.some(item=>item.busy)});
   window.__fabricConversationsChanged=()=>nativeSync.wake();
   document.addEventListener('visibilitychange',()=>nativeSync.wake());
-  window.addEventListener('focus',()=>nativeSync.wake());
+  window.addEventListener('focus',()=>{nativeSync.wake();void cloudTaskRecovery?.refresh()});
   window.__fabricModeChanged=()=>{reviewGallery.collapse();showPage('scene');nativeSync.wake()};
   window.__fabricCloseFailed=error=>{window.__fabricClosing=false;find('.shell').inert=false;chat().status='Could not save before closing · '+error;renderChat()};
   window.__fabricPrepareClose=async()=>{
