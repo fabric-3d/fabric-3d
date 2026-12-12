@@ -5,6 +5,11 @@ Transforms, assembly, materials, camera/light setup and ordinary Blender work do
 not require a Fabric Cloud edit session. Native edits remain scoped to their
 owning conversation and use the existing main-thread and workspace handling.
 
+For generated web pages and games, local agents also have an on-demand,
+isolated [browser testing connection](BROWSER_TESTING.md) through the same MCP
+server. It supports real mouse/keyboard input, canvas/WebGL screenshots and
+saved-state recovery without depending on the agent host's browser extension.
+
 Fabric Cloud supplies hosted models and specialized Fabric workflows. The local
 agent can call public model APIs or delegate a specific workflow with
 `fabric_cloud_edit`. Delegation sends only attachments explicitly selected in

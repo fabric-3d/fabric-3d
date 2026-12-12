@@ -1812,6 +1812,7 @@ def initialize():
     load_post(None)
     from . import examples
     examples.seed()
+    examples.refresh_catalog()
     if not bpy.app.timers.is_registered(pump):
         bpy.app.timers.register(pump, persistent=True)
     ensure_chat_workspace(force=True)
@@ -1958,6 +1959,8 @@ def register():
 
 
 def unregister():
+    from . import examples
+    examples.shutdown()
     from . import native_render
     native_render.unregister()
     from . import workspace_state

@@ -6,13 +6,34 @@
   function create({invoke,document=root.document,onChoice=()=>{},onConnection=()=>{},currentChoice=()=>null,signIn=()=>{},mountSelect=()=>()=>{},closeSelect=()=>{}}){
     let state={checks:{},choices:[]},shown=false,eligible=false,identity=null,discovering=null,timer=null,wanted=null;
     let pending=null,runner=null,epoch=0,queued=false;
+    let browser={state:'pending',message:'Browser testing · optional',installed:false,busy:false};
     const attempted=new Set();
     const dialog=document.createElement('dialog');dialog.className='fabric-account fabric-setup';dialog.setAttribute('aria-labelledby','fabric-setup-heading');
     dialog.innerHTML='<header><h2 id="fabric-setup-heading">Set up Fabric3D</h2><button type="button" data-setup-close aria-label="Close setup">×</button></header><div class="setup-status" data-setup-status role="status" aria-live="polite"><span class="setup-check-icon" data-setup-icon aria-hidden="true"></span><span data-setup-text></span></div><section data-setup-agents><label class="setup-agent-label" for="fabric-setup-agent">Agent</label><select id="fabric-setup-agent" data-setup-agent data-native-select data-allow-reselect aria-label="Setup agent" title="Selecting an agent runs text and image checks and may use allowance."></select></section><footer><button type="button" data-setup-finish>Use agent</button></footer>';
     document.querySelector('#fabric-review').append(dialog);
+    const browserSection=document.createElement('section');browserSection.className='setup-browser';
+    browserSection.innerHTML='<div class="setup-status" data-browser-status role="status"><span class="setup-check-icon" data-browser-icon aria-hidden="true"></span><span data-browser-text>Browser testing · optional</span></div><button type="button" data-browser-check>Install browser</button>';
+    dialog.querySelector('footer').before(browserSection);
     const find=s=>dialog.querySelector(s),select=find('[data-setup-agent]');
     const refreshSelect=mountSelect(select);
     const keyOf=choice=>choice?.backend==='custom_local'?'profile:'+choice.provider:choice?.backend;
+    function renderBrowser(){
+      const status=find('[data-browser-status]');status.dataset.state=browser.state;
+      status.title=browser.error||'';status.setAttribute('aria-description',browser.error||'');
+      find('[data-browser-icon]').textContent={passed:'✓',failed:'×',pending:'–',installed:'–',not_installed:'–'}[browser.state]||'';
+      find('[data-browser-text]').textContent=browser.error||browser.message||'Browser testing · optional';
+      const button=find('[data-browser-check]');button.disabled=browser.busy;
+      button.textContent=browser.busy?'Checking…':browser.installed?'Check browser':'Install browser';
+    }
+    async function refreshBrowser(){
+      try{browser=await invoke('browser_setup_status');renderBrowser()}
+      catch(error){browser={...browser,state:'failed',error:String(error.message||error)};renderBrowser()}
+    }
+    find('[data-browser-check]').onclick=async()=>{
+      browser={...browser,state:'running',message:browser.installed?'Checking browser…':'Downloading browser…',busy:true,error:null};renderBrowser();
+      try{browser=await invoke('browser_setup_check',{install:!browser.installed});renderBrowser()}
+      catch(error){browser={...browser,state:'failed',busy:false,error:String(error.message||error)};renderBrowser()}
+    };
     function status(){
       if(!eligible)return {state:'pending',text:'Sign in to continue'};
       if(discovering)return {state:'running',text:RUNNING[CHECKS.find(key=>state.checks?.[key]?.state==='running')||'account']};
@@ -91,15 +112,17 @@
           const value=await invoke('setup_status');if(generation===epoch)update(value);
           if(pending&&state.busy&&state.selected!==pending.key)void cancel();
         }catch(error){if(generation===epoch)update({...state,error:String(error.message||error)})}
+        if(browser.busy)await refreshBrowser();
         poll();
       },800);
     }
     async function open(){
       shown=true;wanted=keyOf(currentChoice())||state.selected;
       if(!dialog.open)dialog.showModal();render();poll();
+      void refreshBrowser();
       if(eligible){await discover();if(state.busy)attempted.add(state.selected);check(select.value)}
     }
-    function close(){pending=null;queued=false;epoch++;if(state.busy||runner)void cancel();closeSelect();dialog.close();clearTimeout(timer)}
+    function close(){pending=null;queued=false;epoch++;if(state.busy||runner)void cancel();if(browser.busy)void invoke('browser_setup_cancel').catch(()=>{});closeSelect();dialog.close();clearTimeout(timer)}
     select.onchange=()=>{
       const key=select.value;
       if(key==='connect'){
@@ -115,7 +138,7 @@
       try{const choice=await invoke('setup_finish');onChoice(choice);close()}
       catch(error){update({...state,error:String(error.message||error)})}
     };
-    render();
+    render();renderBrowser();
     return {open,close,isOpen:()=>dialog.open,
       async account(value){
         const next=value?.me?.id||null,allowed=!!next&&(value.me.guest===false||value.welcomed===true);

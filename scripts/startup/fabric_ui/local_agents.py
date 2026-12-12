@@ -69,6 +69,17 @@ or artifact IDs, and view_attachment for attached references. These return
 bounded previews; originals remain available through upload_artifact. Do not
 emit full-resolution images or image batches through code-mode image()/exec
 outputs: they accumulate in runtime history and can break later requests.
+For generated web pages or games, use Fabric's browser_open, browser_inspect,
+browser_click, browser_type, browser_keys and browser_screenshot MCP tools.
+They use Fabric's own isolated browser, not the host agent's browser extension
+or the user's Chrome. Write generated HTML/assets inside this run folder and
+pass the HTML path to browser_open. First use downloads the optional runtime.
+Test games with actual keyboard/mouse input; do not teleport or rewrite game
+state to claim a route was tested. browser_reload can verify saved progress.
+Inspect actual browser_screenshot images before claiming visual verification;
+DOM inspection alone does not verify canvas/WebGL appearance. State whether
+testing was headless. If browser tools fail, report the returned failure and
+clearly distinguish unverified visuals from completed input checks.
 '''
 
 
@@ -102,6 +113,8 @@ TOOLS = [
     tool('fabric_cloud_request', 'Use Fabric Cloud model/tool/job APIs. Read schemas with GET before submitting a job. Provider credentials remain on the server. Binary outputs are retained as artifact handles.', {'route': {'type': 'string'}, 'method': {'type': 'string', 'enum': ['GET', 'POST']}, 'payload': {'type': 'object'}}, ['route']),
     tool('import_cloud_asset', 'Import a binary GLB/FBX/OBJ artifact returned by fabric_cloud_request into the live scene.', {'artifact': {'type': 'string'}, 'format': {'type': 'string', 'enum': ['glb', 'fbx', 'obj']}}, ['artifact', 'format']),
 ]
+from . import agent_browser
+TOOLS += agent_browser.definitions(tool)
 
 
 def registry_fallback(view):
@@ -227,6 +240,8 @@ class LocalJob(cloud_sessions.Job):
         self.model = (args.get('localModel') or self.profile['model'] or None) if self.profile else args.get({'codex':'codexModel','claude':'claudeModel','gemini':'geminiModel'}[self.backend]) or None
         self.effort = args.get('conversationEffort') or (args.get('agentEfforts') or {}).get(args.get('agent'))
         self.process = None
+        self.browser = None
+        self.browser_lock = threading.Lock()
         self.notes = []
         self.answers = {}
         self.note_lock = threading.Lock()
@@ -266,6 +281,8 @@ class LocalJob(cloud_sessions.Job):
         process = self.process
         if process and process.poll() is None:
             signal_process(process)
+        if self.browser:
+            threading.Thread(target=self.browser.close,daemon=True,name='FabricBrowserStop').start()
 
     def message(self, value):
         kind = value.get('type')
@@ -324,6 +341,12 @@ class LocalJob(cloud_sessions.Job):
         if self.backend=='fabric' and not self.adapter_ready.wait(timeout=5):raise RuntimeError('Local adapter handshake is incomplete.')
         if self.stopped.is_set():raise RuntimeError('Request stopped.')
         cloud_sessions.emit(self.channel, {'kind': 'activity', 'agent': self.args.get('agent'), 'message': name.replace('_', ' ')})
+        if name.startswith('browser_'):
+            with self.browser_lock:
+                if self.browser is None:
+                    progress=lambda message:cloud_sessions.emit(self.channel,{'kind':'activity','agent':self.args.get('agent'),'message':message})
+                    self.browser=agent_browser.BrowserSession(self.folder.parents[2],self.folder,self.stopped,progress)
+            return self.browser.call(name,args)
         if name == 'fabric_cloud_edit':
             from .cloud_edits import run
             return run(self, args.get('prompt'), args.get('artifacts'))
@@ -462,6 +485,12 @@ class LocalJob(cloud_sessions.Job):
                         try:
                             result = owner.call(request['params']['name'], request['params'].get('arguments') or {})
                             content = [{'type': 'text', 'text': json.dumps(result)}]
+                            if request['params']['name']=='browser_screenshot' and isinstance(result,dict) and result.get('path'):
+                                # Return metadata as well as the bounded image. The
+                                # agent can explicitly display the saved capture.
+                                path=Path(result['path']).resolve()
+                                if not path.is_relative_to(owner.folder/'browser-captures'):raise ValueError('Invalid browser capture path.')
+                                content+=owner.agent_images.content(path.read_bytes(),'Browser screenshot')
                             # Capture results have a single base64 image nested in result.
                             picture = result.get('result', result) if isinstance(result, dict) else {}
                             if isinstance(picture, dict) and picture.get('mime', '').startswith('image/') and picture.get('base64'):
@@ -732,6 +761,7 @@ class LocalJob(cloud_sessions.Job):
                 except Exception:pass
             raise
         finally:
+            if self.browser:self.browser.close()
             if self.process:
                 signal_process(self.process)
                 try:self.process.wait(timeout=2)

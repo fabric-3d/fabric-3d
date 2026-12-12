@@ -15,7 +15,7 @@
    {answer:async()=>{
     FabricCloudQuestions.update(job,{status:item.cached?'Opening example…':'Downloading…'});
     const progress=new Channel(event=>FabricCloudQuestions.update(job,{...event,status:event.received===event.total?'Verifying and opening…':`Downloading ${Math.round(event.received/event.total*100)}% · ${size(event.received)} / ${size(event.total)}`}));
-    await invoke('examples_load',{key,sceneId,progress});
+    await invoke('examples_load',{key,sceneId,sha256:item.sha256,progress});
    },stop:cancel},sceneId);
  }
  window.FabricExamples={open};

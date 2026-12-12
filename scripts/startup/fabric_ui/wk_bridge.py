@@ -402,6 +402,8 @@ def pump():
         try:
             if account_services.handle(request):continue
             if setup_checks.handle(request):continue
+            from . import agent_browser,web_links
+            if agent_browser.handle(request) or web_links.handle(request):continue
             if cloud_sessions.handle(request):continue
             from . import examples
             if examples.handle(request):continue
@@ -425,6 +427,9 @@ def pump():
 
 
 def shutdown():
+    from . import agent_browser,web_links
+    agent_browser.shutdown()
+    web_links.shutdown()
     from . import examples
     examples.shutdown()
     from . import setup_checks

@@ -5471,6 +5471,7 @@
   function syncStream(target,keepBottom=true){
     const log=find('.transcript');
     FabricStream.mount(log,target.job?.stream,{document,keepBottom,before:log.querySelector('[data-chat-pending]'),
+      render:source=>FabricMarkdown.render(source,document,{breaks:true,cache:false,localFiles:true,text:value=>mentionNodes(value)}),
       // The chat speaks as Fabric; a specialist's words are a working line.
       label:node=>{node.textContent='Fabric'},specialist:agent=>agent!==agents.coordinator?.id&&agent!=='fabric'});
   }
@@ -5516,15 +5517,17 @@
   }
 
   // Chat links open in the user's browser through the app (http and https
-  // only, checked again in Rust); the webview never navigates. Code blocks
+  // only, checked again by the native bridge); the webview never navigates. Code blocks
   // have a copy button.
   {
     const log=find('.transcript');
     const openLink=link=>{
-      invoke('open_external_url',{url:link.dataset.externalHref}).catch(error=>console.warn('Could not open link',error));
+      const local=link.dataset.localHtml;
+      invoke(local?'open_local_html':'open_external_url',local?{path:local,sceneId:chat().sceneId}:{url:link.dataset.externalHref})
+        .catch(error=>{chat().status='Could not open link: '+String(error.message||error);refreshRuntime();console.warn('Could not open link',error)});
     };
     log.addEventListener('click',async event=>{
-      const link=event.target.closest?.('[data-external-href]');
+      const link=event.target.closest?.('[data-external-href],[data-local-html]');
       if(link){event.preventDefault();openLink(link);return}
       const copy=event.target.closest?.('[data-copy-code]');
       if(!copy)return;
@@ -5552,7 +5555,7 @@
       if(transcriptPinned&&transcriptPositions.get(transcriptTarget)==null)log.scrollTop=log.scrollHeight;
     }).observe(log);
     log.addEventListener('keydown',event=>{
-      const link=event.target.closest?.('[data-external-href]');
+      const link=event.target.closest?.('[data-external-href],[data-local-html]');
       if(!link||(event.key!=='Enter'&&event.key!==' '))return;
       event.preventDefault();
       openLink(link);
@@ -5663,7 +5666,7 @@
       // in its text and not in code. Single line breaks stay, as typed.
       const text=document.createElement('div');
       text.className='chat-markdown';
-      text.append(FabricMarkdown.render(String(message??''),document,{breaks:true,text:value=>mentionNodes(value),image:node=>remoteChatImage(chat(),node,turn)}));
+      text.append(FabricMarkdown.render(String(message??''),document,{breaks:true,localFiles:true,text:value=>mentionNodes(value),image:node=>remoteChatImage(chat(),node,turn)}));
       const meta=document.createElement('div');
       meta.className='chat-turn-meta';
       meta.append(label);

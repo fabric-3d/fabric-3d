@@ -34,7 +34,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: JavaScript regression tests
-        run: node --test fabric/tests/*.test.js fabric/tests/*.test.cjs
+        run: |
+          npm ci --prefix fabric/tests/dom --ignore-scripts --no-audit --no-fund
+          node --test fabric/tests/*.test.js fabric/tests/*.test.cjs
       - name: Python client and tooling tests
         run: |
           for test in fabric/tests/*_test.py; do

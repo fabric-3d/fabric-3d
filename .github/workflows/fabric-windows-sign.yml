@@ -1,0 +1,154 @@
+name: Fabric Windows signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_version:
+        description: YYYYMMDDNN release build matching the native artifact
+        default: '2026121102'
+        required: true
+        type: string
+      native_run_id:
+        description: Successful Fabric Windows native build workflow run ID
+        default: '48906016464'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: fabric-windows-production-signing
+  cancel-in-progress: false
+
+jobs:
+  signed-installer:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FABRIC_BUILD: ${{ inputs.build_version }}
+      FABRIC_NATIVE_RUN: ${{ inputs.native_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Require production signing configuration
+        shell: pwsh
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Production signing requires main.' }
+          if ($env:RUNNER_KIND -ne 'github-hosted') { throw 'SignPath OSS builds require GitHub-hosted runners.' }
+          foreach ($name in @('SIGNPATH_TOKEN','SIGNPATH_ORG','SIGNPATH_PROJECT','SIGNPATH_POLICY')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing $name. SignPath project approval and production credentials are required; unsigned publication is disabled." }
+          }
+          python -c "import sys; sys.path.insert(0,'fabric/tools'); from windows_signing import version; print('file_version='+version(__import__('os').environ['FABRIC_BUILD']))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        id: release
+      - name: Download verified native CI artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fabric-windows-x64-native-${{ inputs.build_version }}
+          path: native-artifacts
+          run-id: ${{ inputs.native_run_id }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - name: Prepare pinned packaging tools and artwork
+        shell: pwsh
+        run: |
+          git lfs install --local
+          git lfs pull --include="fabric/ui/**,release/windows/icons/**" --exclude="fabric/examples/**,tests/**"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install nsis --version=3.13 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path -LiteralPath $nsis)) { throw 'NSIS compiler missing.' }
+          if ((& $nsis /VERSION) -ne 'v3.13') { throw 'Unexpected NSIS version.' }
+          "NSIS_EXE=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force tools | Out-Null
+          Invoke-WebRequest 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile tools/rcedit.exe
+          if ((Get-FileHash tools/rcedit.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a') { throw 'rcedit checksum mismatch.' }
+      - name: Prepare application and exported uninstaller
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python fabric/tools/windows_signing.py prepare --work signing-work --build "$env:FABRIC_BUILD" --run-id "$env:FABRIC_NATIVE_RUN" --native-artifacts native-artifacts --makensis "$env:NSIS_EXE" --rcedit tools/rcedit.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload unsigned signing components
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: components
+        with:
+          name: windows-signing-components-${{ inputs.build_version }}
+          path: signing-work/components/*
+          retention-days: 30
+          if-no-files-found: error
+      - name: Request component signing with maintainer approval
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-components
+          github-artifact-id: ${{ steps.components.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.release.outputs.file_version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-components
+      - name: Verify signed payloads and package the installer
+        shell: pwsh
+        run: |
+          python fabric/tools/windows_signing.py merge-components --work signing-work --build "$env:FABRIC_BUILD" --signed signed-components
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python fabric/tools/windows_signing.py package --work signing-work --build "$env:FABRIC_BUILD" --makensis "$env:NSIS_EXE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload unsigned outer installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: installer
+        with:
+          name: windows-signing-installer-${{ inputs.build_version }}
+          path: signing-work/unsigned-installer/*.exe
+          retention-days: 30
+          if-no-files-found: error
+      - name: Request installer signing with maintainer approval
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.release.outputs.file_version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-installer
+      - name: Verify Windows trust and installed contents
+        shell: pwsh
+        run: |
+          python fabric/tools/windows_signing.py verify-installer --work signing-work --build "$env:FABRIC_BUILD" --signed signed-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload verified signed release for publication
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabric-windows-x64-signed-${{ inputs.build_version }}
+          path: signing-work/verified-release/*
+          if-no-files-found: error
+          retention-days: 30

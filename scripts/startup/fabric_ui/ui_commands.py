@@ -283,11 +283,8 @@ def dispatch(request, root=None):
                     'paste_scene_objects': view_host.paste_objects, 'native_scene_history': view_host.restore_scene}
         return handlers[command](args)
     if command == 'open_external_url':
-        from urllib.parse import urlsplit
-        if urlsplit(args.get('url', '')).scheme not in {'https', 'http'}:
-            raise ValueError('Only web links can be opened.')
-        import bpy
-        bpy.ops.wm.url_open(url=args['url'])
+        from .web_links import open_url
+        open_url(args.get('url'))
         return None
     if command in {'agents_save', 'agents_restore', 'agents_delete',
                    'agents_enable', 'save_dev_settings', 'test_custom_api', 'save_openrouter_key',

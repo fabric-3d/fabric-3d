@@ -37,6 +37,10 @@ See [UPDATES.md](UPDATES.md) for release signing, hosting and validation.
 Scene history, autosave checkpoints, image references and native undo snapshots
 stay local. File exports use the native exporters without a cloud request.
 
+Downloadable examples use a signed server catalog with offline caching. Example
+scenes and conversations can be updated without another GUI release after the
+initial catalog-enabled update. See [EXAMPLES.md](EXAMPLES.md) for publication.
+
 Embedded agent requests identify the live native scene by conversation ID and
 send metadata rather than complete GLB or `.blend` copies. Native undo and
 clipboard snapshots stay in the local content-addressed `native-snapshots`

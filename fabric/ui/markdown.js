@@ -3,9 +3,9 @@
 //
 // Safety: `parse` returns a plain tree, and `render` builds DOM only with
 // createElement, createTextNode and fixed attribute names. Nothing is ever
-// assigned to innerHTML, raw HTML in a message stays text, links carry their
-// URL in `data-external-href` (never `href`, so the webview cannot navigate)
-// and only http(s) URLs survive; images are drawn only from raster `data:`
+// inserted as active HTML. HTML is parsed in an inert template, then rebuilt
+// from allowed elements and fixed attributes. Links carry validated http(s)
+// URLs in `data-external-href`; images are drawn only from raster `data:`
 // URLs, which the app's CSP already allows. Plain functions, so Node tests can
 // load them.
 (root => {
@@ -14,6 +14,27 @@
   const punctuation = /[!-/:-@[-`{-~]/;
   const unicodePunctuation = /[\p{P}\p{S}]/u;
   const whitespace = /\s/;
+  const htmlVoid = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
+  const htmlBlock = /^ {0,3}<(?:address|article|aside|blockquote|body|caption|center|details|dialog|div|dl|fieldset|figure|footer|form|h[1-6]|head|header|hr|html|iframe|li|main|nav|ol|p|pre|script|section|style|summary|table|ul)(?=[\s/>])/i;
+
+  // Find one HTML fragment, leaving browser HTML parsing to the inert template.
+  // Quoted > characters must not terminate a tag. Incomplete streamed fragments
+  // consume the available suffix; they are parsed again when more text arrives.
+  function htmlAt(text, index) {
+    const tags = /<!--[\s\S]*?(?:-->|$)|<!doctype\b[^>]*>|<\/?([a-z][\w:-]*)\b(?:"[^"]*"|'[^']*'|[^'">])*\/?\s*>/ig;
+    tags.lastIndex = index;
+    const first = tags.exec(text);
+    if (!first || first.index !== index) return null;
+    const name = first[1]?.toLowerCase();
+    if (!name || /^<\//.test(first[0]) || /\/\s*>$/.test(first[0]) || htmlVoid.has(name)) return {raw:first[0],end:tags.lastIndex};
+    let depth = 1, next;
+    while ((next = tags.exec(text))) {
+      if (next[1]?.toLowerCase() !== name || /\/\s*>$/.test(next[0])) continue;
+      depth += /^<\//.test(next[0]) ? -1 : 1;
+      if (!depth) return {raw:text.slice(index,tags.lastIndex),end:tags.lastIndex};
+    }
+    return {raw:text.slice(index),end:text.length};
+  }
 
   // Block structure ----------------------------------------------------------
 
@@ -113,7 +134,7 @@
   // Whether a line ends a paragraph by starting another block.
   function interrupts(lines, index) {
     const line = lines[index];
-    if (fenceStart(line) || heading(line) || isRule(line) || quoteMarker.test(line) || tableStart(lines, index)) return true;
+    if (htmlBlock.test(line) || fenceStart(line) || heading(line) || isRule(line) || quoteMarker.test(line) || tableStart(lines, index)) return true;
     const marker = listMarker(line);
     return !!marker && !marker.empty && (!marker.ordered || marker.start === 1);
   }
@@ -121,6 +142,7 @@
   function parseBlocks(lines, depth) {
     const blocks = [];
     let index = 0, blank = false;
+    let htmlSource, htmlOffsets;
     const push = block => {
       block.blankBefore = blank && blocks.length > 0;
       blank = false;
@@ -147,6 +169,23 @@
         while (body.length && isBlank(body[body.length - 1])) body.pop();
         push({type: 'code', lang: '', text: body.join('\n'), open: false});
         continue;
+      }
+      if (htmlBlock.test(line)) {
+        if (htmlSource === undefined) {
+          htmlSource = lines.join('\n');
+          let offset = 0;
+          htmlOffsets = lines.map(value => { const start=offset; offset+=value.length+1; return start; });
+        }
+        const start = htmlOffsets[index] + line.indexOf('<');
+        const fragment = htmlAt(htmlSource,start);
+        if (fragment) {
+          // Consume the complete final line too: it may contain sibling tags.
+          let end = index+1;
+          while (end < lines.length && htmlOffsets[end] < fragment.end) end++;
+          push({type:'html',raw:htmlSource.slice(start,end < lines.length ? htmlOffsets[end]-1 : htmlSource.length)});
+          index=end;
+          continue;
+        }
       }
       const title = heading(line);
       if (title) { push(title); index++; continue; }
@@ -446,6 +485,10 @@
           continue;
         }
       }
+      if (char === '<') {
+        const fragment=htmlAt(text,index);
+        if(fragment){flush();items.push({type:'html',raw:fragment.raw});index=fragment.end;continue;}
+      }
       if (char === '&') {
         const entity = entityAt(text, index);
         if (entity) { buffer += entity.value; index += entity.length; continue; }
@@ -556,6 +599,18 @@
     const text = String(value ?? '').trim();
     return text.length <= 8_000_000 && /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(text) ? text : null;
   }
+  function localHtml(value){
+    let path=String(value??'');
+    if(/^file:/i.test(path)){
+      try{
+        const url=new URL(path);
+        if(url.hostname||url.username||url.password||url.search||url.hash)return null;
+        path=decodeURIComponent(url.pathname);
+        if(/^\/[a-z]:\//i.test(path))path=path.slice(1);
+      }catch{return null;}
+    }
+    return path.length<=4096 && !/[\u0000-\u001f\u007f]/.test(path) && /^(?:\/|[a-z]:[\\/])/i.test(path) && /\.html?$/i.test(path)?path:null;
+  }
 
   // DOM ----------------------------------------------------------------------
 
@@ -564,7 +619,7 @@
   // mentions there); it is never called for code. `options.breaks` keeps
   // single line breaks, as chat messages expect.
   function render(source, doc, options = {}) {
-    const tree = typeof source === 'string' ? parseCached(source) : source;
+    const tree = typeof source === 'string' ? (options.cache === false ? parse(source) : parseCached(source)) : source;
     const toText = options.text ?? (value => [doc.createTextNode(value)]);
     const element = (tag, className) => {
       const node = doc.createElement(tag);
@@ -573,10 +628,70 @@
     };
     const textNodes = value => toText(value).map(node => typeof node === 'string' ? doc.createTextNode(node) : node);
 
+    const allowed = new Set('p div span h1 h2 h3 h4 h5 h6 strong b em i u s del small mark sub sup br hr blockquote ul ol li dl dt dd table caption thead tbody tfoot tr th td pre code details summary a img'.split(' '));
+    const dropped = new Set('script style iframe frame frameset object embed svg math form input button textarea select option template link meta base head audio video source canvas noscript'.split(' '));
+    function externalLink(href,title) {
+      const link=element('a','md-link');
+      link.setAttribute('data-external-href',href);
+      link.setAttribute('role','link');
+      link.setAttribute('tabindex','0');
+      link.setAttribute('title',title ? title+'\n'+href : href);
+      return link;
+    }
+    function localLink(href,title){
+      const path=options.localFiles?localHtml(href):null;
+      if(!path)return null;
+      const link=externalLink(path,title);
+      link.removeAttribute('data-external-href');link.setAttribute('data-local-html',path);
+      return link;
+    }
+    function html(parent,raw,linked=false) {
+      if(raw.length>1_000_000){parent.append(doc.createTextNode('[HTML content is too large to display]'));return;}
+      const template=doc.createElement('template');
+      // The only HTML sink is detached, inert and never inserted into chat.
+      template.innerHTML=raw;
+      let remaining=20000;
+      function copy(target,node,depth,inLink,inCode=false) {
+        if(--remaining<0 || depth>64)return;
+        if(node.nodeType===3){target.append(...(inCode?[doc.createTextNode(node.textContent)]:textNodes(node.textContent)));return;}
+        if(node.nodeType!==1)return;
+        const tag=node.localName.toLowerCase();
+        if(dropped.has(tag) || node.namespaceURI!=='http://www.w3.org/1999/xhtml')return;
+        if(!allowed.has(tag)){for(const child of node.childNodes)copy(target,child,depth+1,inLink,inCode);return;}
+        if(tag==='a'){
+          const href=inLink?null:safeHref(node.getAttribute('href'));
+          const link=href?externalLink(href,node.getAttribute('title')):inLink?null:localLink(node.getAttribute('href'),node.getAttribute('title'));
+          for(const child of node.childNodes)copy(link||target,child,depth+1,inLink||!!link,inCode);
+          if(link)target.append(link);
+          return;
+        }
+        if(tag==='img'){
+          inline(target,[{type:'image',source:node.getAttribute('src')||'',alt:node.getAttribute('alt')||'',title:node.getAttribute('title')||''}],inLink);
+          return;
+        }
+        const clean=element(tag);
+        if(tag==='ol' && /^-?\d{1,8}$/.test(node.getAttribute('start')||''))clean.setAttribute('start',node.getAttribute('start'));
+        if(tag==='details' && node.hasAttribute('open'))clean.setAttribute('open','');
+        if(tag==='td'||tag==='th'){
+          for(const key of ['colspan','rowspan']){
+            const n=Number(node.getAttribute(key));
+            if(Number.isInteger(n)&&n>=1&&n<=100)clean.setAttribute(key,String(n));
+          }
+          const align=node.getAttribute('align');
+          if(['left','right','center'].includes(align))clean.setAttribute('data-align',align);
+        }
+        for(const child of node.childNodes)copy(clean,child,depth+1,inLink,inCode||tag==='pre'||tag==='code');
+        if(tag==='table'){const wrap=element('div','md-table');wrap.append(clean);target.append(wrap);}
+        else target.append(clean);
+      }
+      for(const child of template.content.childNodes)copy(parent,child,0,linked);
+    }
+
     function inline(parent, nodes, linked = false) {
       for (const node of nodes) {
         switch (node.type) {
           case 'text': parent.append(...textNodes(node.value)); break;
+          case 'html': html(parent,node.raw,linked); break;
           case 'code': { const code = element('code'); code.textContent = node.value; parent.append(code); break; }
           case 'break': parent.append(element('br')); break;
           case 'softbreak': parent.append(options.breaks ? element('br') : doc.createTextNode('\n')); break;
@@ -588,16 +703,16 @@
           }
           case 'link': {
             const href = linked ? null : safeHref(node.href);
-            if (!href) { inline(parent, node.children, linked); break; }
-            if(!linked&&options.image&&/\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(href)){
+            if (!href) {
+              const link=linked?null:localLink(node.href,node.title);
+              if(link){inline(link,node.children,true);parent.append(link);}else inline(parent,node.children,linked);
+              break;
+            }
+            if(!linked&&!node.noPreview&&options.image&&/\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(href)){
               const preview=options.image({source:href,alt:plainText(node.children),title:node.title});
               if(preview){parent.append(preview);break;}
             }
-            const link = element('a', 'md-link');
-            link.setAttribute('data-external-href', href);
-            link.setAttribute('role', 'link');
-            link.setAttribute('tabindex', '0');
-            link.setAttribute('title', node.title ? node.title + '\n' + href : href);
+            const link = externalLink(href,node.title);
             if (node.auto) link.append(doc.createTextNode(node.children.map(child => child.value).join('')));
             else inline(link, node.children, true);
             parent.append(link);
@@ -618,7 +733,7 @@
             if(preview){parent.append(preview);break;}
             // A renderer without a native image resolver keeps an external link.
             const label = node.alt || node.source;
-            inline(parent, [{type: 'link', href: node.source, title: node.title, children: [{type: 'text', value: label}]}], linked);
+            inline(parent, [{type: 'link', noPreview:true, href: node.source, title: node.title, children: [{type: 'text', value: label}]}], linked);
             break;
           }
         }
@@ -627,6 +742,7 @@
 
     function block(parent, node, tight) {
       switch (node.type) {
+        case 'html': html(parent,node.raw); break;
         case 'paragraph':
           if (tight) { inline(parent, node.children); break; }
           { const paragraph = element('p'); inline(paragraph, node.children); parent.append(paragraph); }
@@ -714,16 +830,19 @@
 
   // Chat re-renders every message on each update; parsed trees are reused.
   const cache = new Map();
+  let cacheSize=0;
   function parseCached(source) {
     let tree = cache.get(source);
     if (tree) { cache.delete(source); cache.set(source, tree); return tree; }
     tree = parse(source);
+    if(source.length>256000)return tree;
     cache.set(source, tree);
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
+    cacheSize+=source.length;
+    while (cache.size > 300 || cacheSize>2_000_000){const oldest=cache.keys().next().value;cache.delete(oldest);cacheSize-=oldest.length;}
     return tree;
   }
 
-  const api = {parse, parseInline, render, safeHref, safeImage};
+  const api = {parse, parseInline, render, safeHref, safeImage, localHtml};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FabricMarkdown = api;
 })(typeof window === 'undefined' ? globalThis : window);

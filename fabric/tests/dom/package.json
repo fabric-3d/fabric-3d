@@ -1,0 +1,8 @@
+{
+  "name": "fabric-chat-dom-tests",
+  "private": true,
+  "description": "DOM parsing for rich chat regression tests",
+  "devDependencies": {
+    "linkedom": "0.18.15"
+  }
+}

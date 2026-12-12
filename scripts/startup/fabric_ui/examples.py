@@ -4,18 +4,48 @@ from concurrent.futures import ThreadPoolExecutor
 import json,time,threading,uuid
 from pathlib import Path
 import bpy
-from . import example_downloads
+from . import example_downloads, example_catalog
 EXECUTOR=None
 JOBS={}
 AWAITING={}
+CATALOG=None
+CATALOG_REVISION=None
+OFFERED={}
+
+
+def catalog_service():
+    global CATALOG,CATALOG_REVISION
+    if CATALOG is None:
+        import fabric_ui
+        CATALOG=example_catalog.Catalog(fabric_ui.STORE/'example-catalog',
+            Path(__file__).with_name('assets')/'examples.json')
+        CATALOG_REVISION=CATALOG.current()['revision']
+    return CATALOG
 
 
 def catalog():
-    path=Path(__file__).with_name('assets')/'examples.json'
-    if not path.is_file():return []
-    value=json.loads(path.read_text())
-    if value.get('version')!=1:raise ValueError('Unsupported examples catalog.')
-    return value['examples']
+    return catalog_service().current()['examples']
+
+
+def _catalog_ready():
+    global CATALOG_REVISION
+    if CATALOG is None:return None
+    future=CATALOG.future
+    if future and not future.done():return .2
+    revision=CATALOG.current()['revision']
+    if revision!=CATALOG_REVISION:
+        seed()
+        from . import view_host
+        view_host.publish_conversation()
+        CATALOG_REVISION=revision
+    return None
+
+
+def refresh_catalog():
+    future=catalog_service().refresh()
+    if future and not bpy.app.timers.is_registered(_catalog_ready):
+        bpy.app.timers.register(_catalog_ready,first_interval=.2)
+    return future
 
 
 def cache():
@@ -24,7 +54,13 @@ def cache():
 
 
 def listing():
-    return [{k:item[k] for k in ['key','title','description','bytes','unpacked_bytes']}|{'cached':example_downloads.cached(cache(),item)} for item in catalog()]
+    result=[]
+    for item in catalog():
+        OFFERED[(item['key'],item['sha256'])]=item
+        result.append({k:item[k] for k in ['key','title','description','bytes','unpacked_bytes','sha256']}|
+                      {'cached':example_downloads.cached(cache(),item)})
+    while len(OFFERED)>256:OFFERED.pop(next(iter(OFFERED)))
+    return result
 
 
 def seed():
@@ -68,14 +104,25 @@ def handle(request):
     command=request['command'];args=request.get('args') or {}
     if command not in {'examples_list','examples_load','examples_cancel'}:return False
     from . import wk_bridge,cloud_sessions
-    if command=='examples_list':wk_bridge.deliver(request['id'],listing());return True
+    if command=='examples_list':
+        future=refresh_catalog();service=CATALOG;deadline=time.monotonic()+2
+        def finish_listing():
+            if CATALOG is not service or service.closed:return None
+            if future and not future.done() and time.monotonic()<deadline:return .1
+            wk_bridge.deliver(request['id'],listing())
+            return None
+        bpy.app.timers.register(finish_listing,first_interval=.01)
+        return True
     if command=='examples_cancel':
         for job in JOBS.values():
             if not args.get('key') or job.get('key')==args['key']:job['cancel'].set()
         AWAITING.pop(args.get('sceneId'),None)
         wk_bridge.deliver(request['id'],True);return True
     if JOBS:raise RuntimeError('An example is already downloading.')
-    item=next((item for item in catalog() if item['key']==args.get('key')),None)
+    # Keep the exact package/size the user approved if the catalog refreshes
+    # while its confirmation card is open.
+    item=(OFFERED.get((args.get('key'),args['sha256'])) if args.get('sha256') else
+          next((item for item in catalog() if item['key']==args.get('key')),None))
     if not item:raise ValueError('Unknown example.')
     if not item['url'].startswith('https://cloud.fabric3d.ai/examples/v1/'):raise ValueError('Unsupported example download host.')
     channel=args.get('progress',{}).get('__fabric_channel__');cancel=threading.Event();last=[0]
@@ -125,6 +172,10 @@ def thread_states():
 
 
 def shutdown():
-    global EXECUTOR
+    global EXECUTOR,CATALOG,CATALOG_REVISION
     for job in JOBS.values():job['cancel'].set()
     if EXECUTOR:EXECUTOR.shutdown(wait=False,cancel_futures=True);EXECUTOR=None
+    if bpy.app.timers.is_registered(_catalog_ready):bpy.app.timers.unregister(_catalog_ready)
+    if CATALOG:CATALOG.shutdown();CATALOG=None
+    CATALOG_REVISION=None
+    OFFERED.clear()

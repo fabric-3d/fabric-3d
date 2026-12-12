@@ -151,7 +151,7 @@
     const name = document.createElement('strong');
     meta.append(name);
     const line = make('div', 'chat-stream-text');
-    const words = make('span', 'chat-stream-words');
+    const words = make('div', 'chat-stream-words chat-markdown');
     const caret = make('span', 'chat-stream-caret');
     caret.setAttribute('aria-hidden', 'true');
     line.append(words, caret);
@@ -178,7 +178,7 @@
     return '…' + plain.slice(-TAIL).replace(/^\S*\s/, '');
   }
 
-  function update(row, shown, label, specialist) {
+  function update(row, shown, label, specialist, render) {
     const parts = row.stream;
     const working = !!(specialist && shown.agent && specialist(shown.agent));
     if (parts.agent !== shown.agent) {
@@ -187,8 +187,24 @@
       else parts.name.textContent = shown.agent ? '@' + shown.agent : '';
       if (working) row.setAttribute('data-specialist', ''); else row.removeAttribute('data-specialist');
     }
-    const words = shownText(shown.text, working);
-    if (parts.words.textContent !== words) parts.words.textContent = words;
+    const source=working?shownText(shown.text,true):String(shown.text??'');
+    parts.pendingText=source;
+    parts.render=working?null:render;
+    const draw=()=>{
+      parts.timer=null;
+      if(parts.lastText===parts.pendingText && parts.lastRender===!!parts.render)return;
+      const log=row.parentNode;
+      const pinned=log && log.scrollHeight-log.clientHeight-log.scrollTop<24;
+      if(parts.render)parts.words.replaceChildren(parts.render(parts.pendingText));
+      else parts.words.textContent=parts.pendingText;
+      parts.lastText=parts.pendingText;parts.lastRender=!!parts.render;
+      parts.drawnAt=Date.now();
+      if(pinned)log.scrollTop=log.scrollHeight;
+    };
+    if(!shown.streaming || !parts.drawnAt || Date.now()-parts.drawnAt>=120){clearTimeout(parts.timer);draw();}
+    else if(!parts.timer && (parts.lastText!==source||parts.lastRender!==!!parts.render)){
+      parts.timer=setTimeout(()=>{parts.timer=null;if(row.isConnected)draw();},120-(Date.now()-parts.drawnAt));
+    }
     show(parts.caret, shown.streaming);
     show(parts.line, shown.streaming || !!shown.text);
     // Each step keeps its row and changes in place.
@@ -241,6 +257,7 @@
     const shown = view(state);
     let row = log.querySelector('[data-chat-stream]');
     if (!shown) {
+      clearTimeout(row?.stream?.timer);
       row?.remove();
       return null;
     }
@@ -249,7 +266,7 @@
       row = element(options.document ?? log.ownerDocument);
       log.insertBefore(row, options.before ?? null);
     }
-    update(row, shown, options.label, options.specialist);
+    update(row, shown, options.label, options.specialist, options.render);
     if (nearBottom && options.keepBottom !== false) log.scrollTop = log.scrollHeight;
     return row;
   }

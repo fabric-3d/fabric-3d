@@ -94,3 +94,6 @@ blendcache_*
 
 # Curated example scenes are release resources, not Git history.
 /fabric/examples/
+
+# Rich chat DOM test dependencies
+/fabric/tests/dom/node_modules/

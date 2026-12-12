@@ -33,6 +33,11 @@ Use [issues](https://github.com/fabric-3d/fabric-3d/issues) to report problems o
 request features, and [pull requests](https://github.com/fabric-3d/fabric-3d/pulls)
 to propose changes. Include reproduction steps and your operating system for bug reports.
 
+## Code signing policy
+
+See [code signing policy](CODE_SIGNING.md) for Windows signing status, release
+verification, maintainers and [desktop privacy information](fabric/PRIVACY.md).
+
 ## License
 
 See [COPYING](COPYING) for the project license. Included components retain

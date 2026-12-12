@@ -1,0 +1,6 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters><parameter name="version" required="true" /></parameters>
+  <zip-file>
+    <pe-file path="Fabric3D-*-Windows-x64-Setup.exe" product-name="Fabric3D" product-version="${version}" file-version="${version}"><authenticode-sign /></pe-file>
+  </zip-file>
+</artifact-configuration>
