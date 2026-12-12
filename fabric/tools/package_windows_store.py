@@ -131,6 +131,8 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
     licenses = app / 'license/fabric-licenses'
     licenses.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / 'fabric/licenses', licenses, dirs_exist_ok=True)
+    shutil.copyfile(ROOT / 'fabric/PRIVACY.md', licenses / 'Fabric3D-Privacy.md')
+    shutil.copyfile(STORE / 'PRIVACY.md', licenses / 'Windows-Store-Privacy.md')
     store_updater(app)
     # Run adapter/browser tests with the installed interpreter and resource layout.
     fixture = app / '5.4/fabric/tests'
