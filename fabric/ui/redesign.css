@@ -302,6 +302,7 @@ html,body{background:light-dark(#f5f4f0,#1a1b1e)}
 #fabric-review .chat[data-state=idle] .run-state{color:var(--faint);font-weight:500}
 #fabric-review .chat[data-state=idle] [data-run-state]:empty::after{content:"Ready"}
 #fabric-review .chat[data-state=working] .state-dot{background:var(--working);animation:fabric-pulse 1.4s ease-in-out infinite}
+#fabric-review .chat[data-state=working] .run-state{color:var(--working)}
 #fabric-review .chat[data-state=needs-you] .state-dot{background:var(--needs)}
 #fabric-review .chat[data-state=needs-you] .run-state{color:var(--needs)}
 #fabric-review .chat[data-state=done] .state-dot{background:var(--ok)}

@@ -136,6 +136,28 @@ static const FabricThreadStatus *fabric_thread_status(const ID *id)
   return found == fabric_threads.end() ? nullptr : &found->second;
 }
 
+static void fabric_thread_status_color(const FabricThreadStatus &status, uchar color[4])
+{
+  if (!ELEM(status.state, 1, 2)) {
+    ui::theme::get_color_4ubv(TH_TEXT, color);
+    return;
+  }
+  uchar background[4];
+  ui::theme::get_color_4ubv(TH_BACK, background);
+  const bool dark = (int(background[0]) * 2126 + int(background[1]) * 7152 +
+                    int(background[2]) * 722) < 1280000;
+  /* Match the chat's semantic colors: blue for work, amber for user input. */
+  const uchar dark_color[4] = {uchar(status.state == 2 ? 242 : 127),
+                               uchar(status.state == 2 ? 180 : 176),
+                               uchar(status.state == 2 ? 84 : 255),
+                               255};
+  const uchar light_color[4] = {uchar(status.state == 2 ? 168 : 47),
+                                uchar(status.state == 2 ? 100 : 111),
+                                uchar(status.state == 2 ? 0 : 208),
+                                255};
+  copy_v4_v4_uchar(color, dark ? dark_color : light_color);
+}
+
 extern "C" int ED_fabric_thread_is_open(const void *area_pointer, const char *identity)
 {
   const ScrArea *area = static_cast<const ScrArea *>(area_pointer);
@@ -2856,7 +2878,7 @@ static bool tselem_draw_icon(ui::Block *block,
   }
   const FabricThreadStatus *thread_status = fabric_thread_status(tselem->id);
   if (thread_status && thread_status->state == 1) {
-    alpha *= 0.72f + 0.28f * float(std::sin(BLI_time_now_seconds() * 4.0));
+    alpha *= 0.85f + 0.15f * float(std::sin(BLI_time_now_seconds() * 4.0));
   }
 
   const bool is_collection = outliner_is_collection_tree_element(te);
@@ -2892,7 +2914,19 @@ static bool tselem_draw_icon(ui::Block *block,
 
     /* Restrict column clip. it has been coded by simply overdrawing, doesn't work for buttons. */
     uchar color[4];
-    if (ui::icon_get_theme_color(data.icon, color)) {
+    if (thread_status) {
+      fabric_thread_status_color(*thread_status, color);
+      icon_draw_ex(x,
+                   y,
+                   data.icon,
+                   UI_INV_SCALE_FAC,
+                   alpha,
+                   0.0f,
+                   color,
+                   false,
+                   &text_overlay);
+    }
+    else if (ui::icon_get_theme_color(data.icon, color)) {
       icon_draw_ex(x,
                    y,
                    data.icon,
@@ -2922,6 +2956,11 @@ static bool tselem_draw_icon(ui::Block *block,
         thread_status ? StringRef(thread_status->detail) :
         (data.drag_id && ID_IS_LINKED(data.drag_id)) ? data.drag_id->lib->filepath : "");
     button_label_alpha_factor_set(but, alpha);
+    if (thread_status) {
+      uchar color[4];
+      fabric_thread_status_color(*thread_status, color);
+      button_color_set(but, color);
+    }
   }
 
   return true;
@@ -3435,7 +3474,7 @@ static void outliner_draw_tree_element(ui::Block *block,
     offsx += int(UI_UNIT_X + ui::fontstyle_string_width(fstyle, te->name));
 
     if (const FabricThreadStatus *status = fabric_thread_status(tselem->id)) {
-      const char *label = status->state == 2 ? "Needs reply" : status->state == 3 ? "Stopping" : "Working";
+      const char *label = status->state == 2 ? "Needs input" : status->state == 3 ? "Stopping" : "Working";
       const int width = ui::fontstyle_string_width(fstyle, label) + 8 * ufac;
       const int x = startx + offsx - UI_UNIT_X / 2;
       if (x + width <= xmax) {
@@ -3443,8 +3482,11 @@ static void outliner_draw_tree_element(ui::Block *block,
             ICON_NONE, label,
             x, *starty, width, UI_UNIT_Y, nullptr, status->detail);
         button_flag_disable(but, ui::BUT_UNDO);
+        uchar color[4];
+        fabric_thread_status_color(*status, color);
+        button_color_set(but, color);
         button_label_alpha_factor_set(but, status->state == 1 ?
-            0.72f + 0.28f * float(std::sin(BLI_time_now_seconds() * 4.0)) : 1.0f);
+            0.85f + 0.15f * float(std::sin(BLI_time_now_seconds() * 4.0)) : 1.0f);
         offsx += width;
       }
     }
