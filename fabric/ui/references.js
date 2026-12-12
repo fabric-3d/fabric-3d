@@ -219,12 +219,6 @@
     return bestScore >= 2 ? best : null;
   }
 
-  function requestsPartImages(text) {
-    const value = String(text ?? '');
-    return /\b(?:images?|pictures?|renders?|references?|cutouts?)\b/i.test(value) &&
-      /\b(?:(?:each|every|per)\s+(?:part|component|object|region|layer|asset)s?|(?:parts|components|objects|regions|layers|assets)\s+(?:individually|separately)|(?:separate|individual)\s+(?:images|pictures|renders|references|cutouts)\s+(?:of|for))\b/i.test(value);
-  }
-
   // Drops one image from a proposed set (its Reject button) and returns how
   // many are left; the rest stay pending for one approval together.
   function dropCandidate(pending, index) {
@@ -419,7 +413,7 @@
     return null;
   }
 
-  const api = {readsAsInstruction, referenceNumber, addToLibrary, buildLibrary, syncLibrary, messagePicture, referenceText, transcript, workLabel, libraryRequest, contentKey, libraryMatch, requestsPartImages,
+  const api = {readsAsInstruction, referenceNumber, addToLibrary, buildLibrary, syncLibrary, messagePicture, referenceText, transcript, workLabel, libraryRequest, contentKey, libraryMatch,
     dropCandidate, setFailure, inheritedMessage, DRAFT_PROMPT, SKETCH_HEADER, SKETCH_ACTIONS, sketchName, draftLabel, finalReferencePrompt,
     PROPOSAL_ACTIONS, attachOwnReference, buildWithoutReference, PROPOSAL_SKETCHES, offersSketches, sketchRequest,
     REFERENCE_PENDING_ACTIONS, pendingReferenceSwitch, awaitingSketches, openSketches, iteratingSketch, iterateOnSketch, answerSketches, discussSketches, sourcesLine};

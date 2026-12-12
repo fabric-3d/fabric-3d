@@ -7000,25 +7000,6 @@
     }
   };
 
-  function partImageReferences(target,text,files){
-    const references=[];
-    const add=(file,label)=>{if(file&&references.length<3&&!references.some(entry=>entry.file===file))references.push({file,label})};
-    const site=url=>{try{return url?' ('+new URL(url).hostname.replace(/^www\./,'')+')':''}catch{return ''}};
-    for(const file of files.filter(isImage))add(file,'Attached · '+file.name);
-    const pending=target.pendingReference?.candidates??[];
-    const label=index=>'Reference '+(index+1)+' of '+pending.length+site(pending[index].image.source);
-    const number=FabricReferences.referenceNumber(text);
-    const named=number&&pending[number-1]?number-1:null;
-    if(named!==null)add(pending[named].reference,label(named));
-    // Otherwise the text may name any earlier image: "reference 1" of an older
-    // set, "that image", an id or a description (the conversation's library).
-    const match=named===null?FabricReferences.libraryMatch(text,target.library):null;
-    if(match)add(match.file,match.label);
-    for(const reference of target.references)add(reference.file,'Active reference'+site(reference.source));
-    if(named===null)pending.forEach((candidate,index)=>add(candidate.reference,label(index)));
-    return references;
-  }
-
   const referenceChoice=find('[data-reference-choice]');
   find('[data-reference-attach]').onclick=()=>{
     const target=chat();
@@ -7368,7 +7349,7 @@
   // A question there is a question, not an editor command (the fish run of
   // Nov 20 answered one with "Applying the requested scene command.").
   const FOLLOWUP_NOTE='The user wrote the notes below while the last request was finishing, and no agent read them. Answer a question in words. Change the scene only if a note asks for a change.';
-  async function buildScene(target, text, files, {approved=false,declined=false,partImages=false,buildBrief=text,followup=false,continuation=null,drop=null,retry=false}={}){
+  async function buildScene(target, text, files, {approved=false,declined=false,buildBrief=text,followup=false,continuation=null,drop=null,retry=false}={}){
     if(target.deleting)await deletionWork.get(target)?.catch(()=>{});
     if(!target.sceneLoaded||target.busy)return;
     try{files=await prepareModelFiles(target,files)}catch(error){target.status=String(error.message??error);if(chat()===target)renderChat();return}
@@ -7389,7 +7370,7 @@
       if(target.busy)return;
     }
     // Disabled agents never receive work; a message addressed only to them is not sent.
-    const question=!importing&&!approved&&!partImages&&target.pendingClarification?.question
+    const question=!importing&&!approved&&target.pendingClarification?.question
       ?target.pendingClarification:null;
     // The paid-generation question: Stop here keeps the scene and ends there;
     // Continue resumes the held generation (renderView.continue_generation).
@@ -7402,10 +7383,9 @@
       if(chat()===target)renderChat();
       return;
     }
-    const routed=partImages
-      ?{handle:(agents.withRole('2d-designer')??agents.withRole('sketch-artist'))?.id,
-        error:'Enable a design agent on the Agents page to generate a separate image for each part.'}
-      :FabricAgents.route(text,agents,{resume:question?.agent});
+    // The selected agent interprets the complete request. A source image and
+    // separate assets do not turn a scene request into image-only generation.
+    const routed=FabricAgents.route(text,agents,{resume:question?.agent});
     if(!routed.handle&&!importing){
       target.status=routed.error;
       if(chat()===target)renderChat();
@@ -7453,11 +7433,9 @@
     target.busy=true;
     target.pendingStop=null;
     target.status=importing?'Importing assets…':'Preparing scene request…';
-    const imageReferences=partImages?partImageReferences(target,text,files):null;
     // A follow-up of notes is already in the chat as the user's own messages.
-    if(!approved&&!followup&&!retry)record(target,'You',[text,files.filter(file=>!imageReferences||!isImage(file)).map(file=>file.name).join(', '),
+    if(!approved&&!followup&&!retry)record(target,'You',[text,files.map(file=>file.name).join(', '),
       ''].filter(Boolean).join('\n'));
-    if(imageReferences?.length)target.messages.at(-1)[6]=imageReferences.map(reference=>reference.label);
     // The user's pins go with this request and are cleared; the message shows them.
     const sentPoints=!approved&&!followup&&!importing&&!designAgent?[...(target.points??[])]:[];
     // What the user has selected goes with every request: Edit Mode's vertices, else the objects (selection.rs).
@@ -7493,10 +7471,6 @@
       const standing=!importing&&!designAgent;
       const attachedImages=standing?files.filter(isImage):[];
       if(standing&&!declined&&!sendFiles.some(isImage))sendFiles.push(...target.references.map(reference=>reference.file));
-      if(imageReferences){
-        const cardFiles=sendFiles.filter(file=>!files.includes(file));
-        sendFiles.splice(0,sendFiles.length,...files.filter(file=>!isImage(file)),...imageReferences.map(reference=>reference.file),...cardFiles);
-      }
       if(attachedImages.length)target.pendingReference=null;
       if(!importing&&sendFiles.filter(isImage).length>6)throw new Error('Use up to six images per request.');
       if(sendFiles.length>20)throw new Error('Use up to 20 files per request.');
@@ -7529,7 +7503,7 @@
         ...(question.answers??[]).flatMap(([q,a])=>['Earlier question: '+q,'Earlier answer: '+a]),
         'Latest question: '+question.question,'User reply: '+text
       ].join('\n'):(continuation??text);
-      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,followup?FOLLOWUP_NOTE:null,partImages?'Generate images only. Identify the requested parts from the source and conversation. Return one image_requests item per part, each isolated and matched to its design. The part list determines how many images to create.':null,resumed].filter(Boolean).join('\n\n');
+      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,followup?FOLLOWUP_NOTE:null,resumed].filter(Boolean).join('\n\n');
       if(job.stopping)throw new Error('Scene request stopped.');
       await backendReady;
       const choice=FabricAgentChoice.pin(target,defaultAgentChoice());
@@ -7765,7 +7739,7 @@
         const asked=target.messages.findLast(turn=>turn[1]===result.summary&&String(turn[0]).startsWith('@'));
         const offered=FabricChatPending.questionOptions(result);
         if(asked)FabricChatTimeline.setMeta(asked,{kind:'question',options:offered??FabricChatTimeline.parseOptions(result.summary),...(offered?{fixed:true}:{})});
-      }else if(!result.workflowError&&!result.stopped&&!importing&&!partImages){
+      }else if(!result.workflowError&&!result.stopped&&!importing){
         target.pendingClarification=null;
       }
       // The agents used earlier conversation images the user referred to: they
@@ -7858,7 +7832,7 @@
         window.FabricAccount?.exhausted(async()=>{
           if(target.busy)return;
           await openConversation(target);
-          void buildScene(target,text,files,{approved,declined,partImages,buildBrief,followup,continuation,drop,retry:true});
+          void buildScene(target,text,files,{approved,declined,buildBrief,followup,continuation,drop,retry:true});
         });
       }
       // Streamed edits of a step Stop cancelled are not in the kept scene:
@@ -8118,10 +8092,9 @@
       // message goes to the agent at work, which answers it (no canned reply).
       if(FabricChatPending.messageRoute(job)==='reply')sendRunningMessage(target,job,text);
     }else if(text||target.attachments.length){
-      const partImages=FabricReferences.requestsPartImages(text);
       // A message typed while the sketch card is open answers it: none is
       // picked (unless Iterate marked one), and the message goes on as usual.
-      const start=()=>{answerSketchesOnSend(target);return buildScene(target,text,[...target.attachments],{partImages})};
+      const start=()=>{answerSketchesOnSend(target);return buildScene(target,text,[...target.attachments])};
       const images=target.attachments.filter(isImage).length;
       const warning=FabricVision.attachmentWarning(conversationImages(),images);
       if(warning)confirmAgent(warning.heading,warning.detail,warning.label,start);
