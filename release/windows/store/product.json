@@ -1,0 +1,15 @@
+{
+  "name": "Fabric3D.Fabric3D",
+  "publisher": "CN=02EB7841-1529-4C39-8003-886155789F2B",
+  "publisher_display_name": "Fabric3D",
+  "store_id": "9PFPPW3P2K20",
+  "package_family_name": "Fabric3D.Fabric3D_4afjghmvykck0",
+  "installer_url": "https://cloud.fabric3d.ai/updates/windows/x64/Fabric3D-2026121101-Windows-x64-Setup.exe",
+  "installer_sha256": "db76c20322c3748b48d623d035b57123040167a28d463ada9c9dd62e0784a350",
+  "engine_sha256": "c34adeef761caa1a97e84478c3bce27d01389b5a20ee34ba4220772941bf6674",
+  "webview2_version": "159.0.4402.55",
+  "webview2_url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/23187849-6448-4ddb-a795-f73e2e5381e5/Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64.cab",
+  "webview2_sha256": "959cd7b6a485455e48c4434c8a91d41d35d2f46412ab4c9a75def82320be3fe4",
+  "logo_url": "https://fabric3d.ai/assets/images/fabric.png",
+  "logo_sha256": "b167e82770fd7a3fc666831bf3080c802188e7fcec1650bd939b1a244b8032e0"
+}

@@ -1,0 +1,72 @@
+name: Prepare Fabric3D Microsoft Store package
+
+on:
+  push:
+    branches: [codex/microsoft-store]
+  workflow_dispatch:
+    inputs:
+      package_version:
+        description: Four-part MSIX version with final component 0
+        required: true
+        default: '5.4.1.0'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fabric-windows-store
+  cancel-in-progress: false
+
+jobs:
+  prepare-msix:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            fabric/tools
+            fabric/tests
+            release/windows/store
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned image tooling and run packaging tests
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==12.1.0
+          python fabric/tests/windows_store_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and validate unpublished Store artifact
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ inputs.package_version || '5.4.1.0' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devcmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=x64 -host_arch=x64 >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
+          }
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK MakeAppx was not found.' }
+          python fabric/tools/package_windows_store.py --version "$env:PACKAGE_VERSION" `
+            --work "$env:RUNNER_TEMP\fabric-store" --output "$env:GITHUB_WORKSPACE\store-artifacts" `
+            --compiler (Get-Command cl.exe).Source --makeappx $sdk.FullName `
+            --sevenzip 'C:\Program Files\7-Zip\7z.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain package for review; never publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabric-store-${{ inputs.package_version || '5.4.1.0' }}
+          path: store-artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
