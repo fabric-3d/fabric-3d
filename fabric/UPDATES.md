@@ -122,3 +122,22 @@ public feed and a subsequent version are available.
 References: [Sparkle integration](https://sparkle-project.org/documentation/),
 [configuration](https://sparkle-project.org/documentation/customization/),
 [publishing](https://sparkle-project.org/documentation/publishing/).
+
+## Windows native build
+
+Run **Fabric Windows native build** from GitHub Actions with the numeric release
+build. It compiles on Windows x64, with pinned Windows host/dependency revisions
+and a checksum-verified WebView2 SDK. The current main-branch conversation status
+implementation is applied only when the base source matches the reviewed hash.
+The workflow is manual and produces a runtime ZIP plus provenance/checksums;
+it does not publish an installer, change a feed, or access signing credentials.
+
+Download the verified artifact, apply the current Windows GUI resource overlay,
+and run the Windows installer packager and updater-signing checks. Publish only
+after checking the new native executable hash and installer contents. Reusing an
+older executable cannot deliver native status-label or icon changes.
+
+The first clean build uses a GitHub-hosted Windows runner and can take several
+hours. At least 40 GiB free disk is required before dependency hydration. Cleanup
+is restricted to disposable GitHub-hosted runners; a small runner fails clearly
+rather than producing a partial release. ARM64 is not included.

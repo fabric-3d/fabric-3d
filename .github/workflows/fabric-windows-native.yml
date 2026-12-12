@@ -1,0 +1,83 @@
+name: Fabric Windows native build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_version:
+        description: Monotonically increasing numeric release build
+        required: true
+        default: '2026121102'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fabric-windows-native-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-windows:
+    name: Windows x64 native runtime
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: release-tools
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            fabric/tools
+            source/blender/editors/space_outliner
+      # Only disposable GitHub-hosted runners may have preinstalled software removed.
+      - name: Reclaim disposable runner disk
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unused = @('C:\Android', 'C:\Program Files\Android',
+            'C:\Program Files\Docker', 'C:\ProgramData\Docker',
+            'C:\Program Files\Microsoft SQL Server', 'C:\Program Files\PostgreSQL',
+            'C:\hostedtoolcache\Java_Temurin-Hotspot_jdk',
+            'C:\hostedtoolcache\CodeQL')
+          foreach ($path in $unused) {
+            if (Test-Path -LiteralPath $path) {
+              Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Continue
+            }
+          }
+          Get-PSDrive C, D -ErrorAction SilentlyContinue | Select-Object Name, Used, Free
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fa564327a06614273409ae71540e04d64d5555f0
+          path: native-source
+          lfs: false
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned CMake
+        run: python -m pip install --disable-pip-version-check cmake==3.31.10
+      - name: Compile and verify the Windows runtime
+        shell: pwsh
+        env:
+          FABRIC_RELEASE_BUILD: ${{ inputs.build_version }}
+        run: |
+          python release-tools/fabric/tools/build_windows_native.py `
+            --source native-source --overlay release-tools `
+            --build-dir "$env:GITHUB_WORKSPACE/native-build" `
+            --output-dir "$env:GITHUB_WORKSPACE/native-artifacts" `
+            --build-version "$env:FABRIC_RELEASE_BUILD" --jobs 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload verified native runtime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabric-windows-x64-native-${{ inputs.build_version }}
+          path: native-artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
