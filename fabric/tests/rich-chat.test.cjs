@@ -143,6 +143,6 @@ test('optional browser setup shows running, success and error without requiring 
     finish();await first;assert.equal(status.dataset.state,'passed');assert.equal(button.textContent,'Check browser');
     fail=true;const second=button.onclick();finish();await second;
     assert.equal(status.dataset.state,'failed');assert(status.textContent.includes('Browser download failed'));
-    assert.equal(document.querySelector('[data-setup-finish]').textContent,'Sign in','browser testing is independent of account setup');
-  }finally{setup.close();}
+    assert.equal(document.querySelector('[data-setup-finish]').disabled,true,'browser testing does not bypass required account setup');
+  }finally{setup.close();document.querySelector('.fabric-setup').close();}
 });

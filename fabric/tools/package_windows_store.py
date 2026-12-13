@@ -140,7 +140,7 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
         raise ValueError('Unexpected preexisting packaged test directory.')
     shutil.copytree(ROOT / 'fabric/tests', fixture, ignore=ignore)
     try:
-        for test in ['cloud_task_adapter_test.py', 'agent_browser_test.py']:
+        for test in ['share_links_test.py', 'cloud_task_adapter_test.py', 'agent_browser_test.py']:
             subprocess.run([str(app / '5.4/python/bin/python.exe'), str(fixture / test)], check=True,
                            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
     finally:

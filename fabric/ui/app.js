@@ -5533,6 +5533,13 @@
         .catch(error=>{chat().status='Could not open link: '+String(error.message||error);refreshRuntime();console.warn('Could not open link',error)});
     };
     log.addEventListener('click',async event=>{
+      const copyLink=event.target.closest?.('[data-copy-link]');
+      if(copyLink){
+        event.preventDefault();
+        try{await navigator.clipboard.writeText(copyLink.dataset.copyLink);copyLink.textContent='Copied';}
+        catch{copyLink.textContent='Select the link to copy';}
+        setTimeout(()=>{copyLink.textContent='Copy link'},1600);return;
+      }
       const link=event.target.closest?.('[data-external-href],[data-local-html]');
       if(link){event.preventDefault();openLink(link);return}
       const copy=event.target.closest?.('[data-copy-code]');

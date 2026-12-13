@@ -825,6 +825,13 @@
 
     const fragment = doc.createDocumentFragment();
     for (const node of tree.children) block(fragment, node, false);
+    for(const link of fragment.querySelectorAll('[data-external-href]')){
+      const url=link.getAttribute('data-external-href');
+      if(!/^\/s\/[A-Za-z0-9_-]{32}\/$/.test(new URL(url).pathname))continue;
+      const copy=element('button','md-copy-link');copy.type='button';
+      copy.setAttribute('data-copy-link',url);copy.setAttribute('aria-label','Copy share link');copy.textContent='Copy link';
+      link.after(copy);
+    }
     return fragment;
   }
 
