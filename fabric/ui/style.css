@@ -1003,3 +1003,4 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
 #fabric-review .local-agent-program{display:flex;align-items:center;gap:6px;min-width:0}
 #fabric-review .local-agent-program input{flex:1;min-width:0}
 #fabric-review .local-agent-editor details label{margin-top:8px}
+#fabric-review .md-copy-link{margin-left:.5em;padding:.15em .45em;border:1px solid var(--line);border-radius:0;background:transparent;color:inherit;font:inherit;font-size:.8em;cursor:pointer}

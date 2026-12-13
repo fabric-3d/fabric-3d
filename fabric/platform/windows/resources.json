@@ -26,8 +26,8 @@
       "windows_sha256": "70657acf8b84d98177424b140d7f16cf3d9b0211fd4f5ff3d99b6fd084681d07"
     },
     "scripts/startup/fabric_ui/local_agents.py": {
-      "base_sha256": "aaeaeea310f08b2db0f373190f4c13e8fc2d8d5645ecfa3e6c0e07cb78bf31dd",
-      "windows_sha256": "5fe66b755d029bbd4f063b82a6da12138f084fec125f7be0ffa80c3c2b3c885e"
+      "base_sha256": "cd815aea279e7fb78337676d3470b23dbc0c12deddd713d147fb6c7cba3a0c06",
+      "windows_sha256": "e47251fc4d06e7396652171b8588efafb5ecfc11289da2d1fcdcf44c782f5041"
     },
     "scripts/startup/fabric_ui/local_profiles.py": {
       "base_sha256": "0c8db1ae8ee45095369d08b81608412e9d2d20191c44b951f84b6c894c2be2f4",
@@ -42,16 +42,16 @@
       "windows_sha256": "e718d6272f77f95d8de221529ec0b60c6c9c0a5558b53b29e5118632d3f8ea2e"
     },
     "scripts/startup/fabric_ui/setup_checks.py": {
-      "base_sha256": "f753d194e7e2e54b303b9ff991dabf6ac1a3097d11f0401a77a21cf651d6b233",
-      "windows_sha256": "45593cb9745cb4452bb728bf1ad1df1156bd77d8fb5582fe46d731719e59e92b"
+      "base_sha256": "8c4cafac3effd74358eb3ea4e87d518afd25f94c9139dba6fa511f58785bce0f",
+      "windows_sha256": "568e89feb47733f411094c5f17aabf2cbfd530e16444eb4568977a6492d033d2"
     },
     "scripts/startup/fabric_ui/wk_bridge.py": {
       "base_sha256": "9a96ceb3fe871831fa43efde0f4c2bdbdbe24fcaa6cac7f86ce3bce4e4dd462c",
       "windows_sha256": "e3a63faf26bcf1dbab45f5977f4bc4ec26e441c3fde366c6b1b3494302e5c823"
     },
     "fabric/ui/app.js": {
-      "base_sha256": "65be250ea78c2d8c38117efef1eb3bba599c7515ceaebf8f15758dfd1cadd244",
-      "windows_sha256": "2f747be2b02c2f976589dce091c3686b5ef7149bd69ea86d328cefcb26b420e9"
+      "base_sha256": "97121f2c6ddbd997bfb1ce9294d64973abe34f90e03b9cc8837b7fcdda4ee642",
+      "windows_sha256": "8130763d5af69f7b3da956143c9ece28bcdba58507f80afed33e811b23d95cc0"
     },
     "fabric/ui/native-bridge.js": {
       "base_sha256": "d8c4426a4ec36fb9d7ad14c83bad4b1343d007d68d2003dc9ef7cf9541111cad",

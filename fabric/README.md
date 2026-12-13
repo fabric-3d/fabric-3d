@@ -145,3 +145,19 @@ current Properties contexts, including Blender 5.4's Compositor tab.
 `native_only_ui.py` runs visibly with an isolated `BLENDER_USER_CONFIG` and
 a `FABRIC_UI_RESULT` JSON path. It verifies the Fabric interface handshake,
 one native viewport, conversation switching, scene preservation and storyboard access.
+
+## Public links
+
+When a user asks for a shareable link, local agents can call `publish_share` with
+an output path and an explicit list of relative page assets. Files must belong to
+the current conversation. HTML pages run on the dedicated content host; models,
+scenes and documents receive a download page. The agent checks anonymous
+reachability before reporting a link ready. `revoke_share` disables an owned link.
+Chat displays a small Copy link action beside returned share URLs.
+
+Cloud provides authenticated `/v1/shares` creation, listing and revocation, plus
+`/v1/shares/{id}/inspect`. `/v1/shares/config` advertises availability and the
+content origin; credentials are sent only to the API. Publishing is unavailable
+until the server enables sharing and configures HTTPS on its separate host.
+Only selected files are uploaded. Existing upload and artifact limits still apply.
+Static HTML/assets are supported; a share does not start a custom backend server.

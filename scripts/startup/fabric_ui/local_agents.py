@@ -52,8 +52,13 @@ review candidates; do not treat them as approved references without user consent
 Use upload_artifact for attachments or generated files needed by a cloud model.
 It sends the actual file bytes and the required filename query parameter. Do not
 POST JSON to /v1/artifacts or claim an upload succeeded without its artifact ID.
-The user authorizes the requested scene work only. Never push Git branches or
-tags, publish, send messages to other people, or change unrelated files/accounts.
+The user authorizes the requested work. Never push Git branches or tags, send
+messages to other people, or change unrelated files/accounts.
+An explicit request for a public/shareable link authorizes publishing that
+selected output through publish_share. Include the HTML page and every required
+relative asset in files. Never upload an entire workspace, credentials or helper
+configuration. Use revoke_share when the user asks to disable a shared link.
+Without a sharing request, ask through request_user before publishing.
 No Git push is authorized by a scene request. Use the native MCP tools for scene
 work instead of writing an unexecuted plan or editing a different Blender file.
 After material/image edits, use set_editing_context to identify the intended
@@ -110,6 +115,8 @@ TOOLS = [
     tool('inspect_image', 'Inspect a small preview of one saved attachment, artifact or runtime image. Originals are preserved for display and upload.', {'name': {'type':'string'}, 'artifact': {'type':'string'}, 'path': {'type':'string'}}),
     tool('import_attachment', 'Import an attached GLB, glTF, FBX or OBJ into the owning live scene.', {'name': {'type': 'string'}}, ['name']),
     tool('upload_artifact', 'Upload actual attachment/library/runtime file bytes to Fabric Cloud. name is the destination filename, including its extension. Use artifact for a retained image/binary handle or path for a file generated in this local session; omit both to upload an attachment/library entry by its exact name or ID.', {'name': {'type': 'string'}, 'artifact': {'type': 'string'}, 'path': {'type': 'string'}}, ['name']),
+    tool('publish_share','Create a public link to a selected output when the user requests sharing. path is an output in this conversation; for an HTML page, files lists all required assets relative to the HTML directory. The link stays available after Fabric closes.',{'path':{'type':'string'},'files':{'type':'array','items':{'type':'string'}},'title':{'type':'string'}},['path']),
+    tool('revoke_share','Disable an owned public share link when the user requests revocation.',{'url':{'type':'string'}},['url']),
     tool('fabric_cloud_request', 'Use Fabric Cloud model/tool/job APIs. Read schemas with GET before submitting a job. Provider credentials remain on the server. Binary outputs are retained as artifact handles.', {'route': {'type': 'string'}, 'method': {'type': 'string', 'enum': ['GET', 'POST']}, 'payload': {'type': 'object'}}, ['route']),
     tool('import_cloud_asset', 'Import a binary GLB/FBX/OBJ artifact returned by fabric_cloud_request into the live scene.', {'artifact': {'type': 'string'}, 'format': {'type': 'string', 'enum': ['glb', 'fbx', 'obj']}}, ['artifact', 'format']),
 ]
@@ -350,6 +357,9 @@ class LocalJob(cloud_sessions.Job):
         if name == 'fabric_cloud_edit':
             from .cloud_edits import run
             return run(self, args.get('prompt'), args.get('artifacts'))
+        if name in {'publish_share','revoke_share'}:
+            from . import share_links
+            return share_links.publish(self,args) if name=='publish_share' else share_links.revoke(self,args)
         if name == 'get_user_notes':
             with self.note_lock:notes, self.notes = self.notes, []
             if notes:cloud_sessions.emit(self.channel, {'kind': 'notes_taken', 'ids': [n['id'] for n in notes]})
