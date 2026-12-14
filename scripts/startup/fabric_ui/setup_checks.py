@@ -24,6 +24,21 @@ LOCK=threading.Lock()
 def clean_checks():return {key:{'state':'pending','message':''} for key in KEYS}
 
 
+def model_allowance_exhausted(me):
+    """Skip a paid diagnostic only when server balances clearly show none available.
+
+    This is presentation, not enforcement: actual operations remain server-gated.
+    Older Cloud sessions can omit the typed 402 from a model failure.
+    """
+    usage=me.get('usage',{}) if isinstance(me,dict) else {}
+    if not isinstance(usage,dict):return False
+    included=usage.get('included_hours');credits=usage.get('purchased_credits')
+    weekly=usage.get('free_weekly_hours_remaining')
+    def valid(value):return isinstance(value,(int,float)) and not isinstance(value,bool) and value>=0
+    if not valid(included) or not valid(credits) or weekly is not None and not valid(weekly):return False
+    return credits==0 and (min(included,weekly) if weekly is not None else included)==0
+
+
 def approve_image_request(phase,submitted,route,method,payload):
     if method!='POST':return False
     if (phase!='image' or submitted or route!='/v1/jobs' or not isinstance(payload,dict)
@@ -210,6 +225,7 @@ class Manager:
         if me.get('guest') is not False:raise RuntimeError('Sign in with Google to complete setup.')
         if self.identity(me,self.auth.url)!=self.owner or cloud_connection.connection()[0]!=self.auth.url:
             raise RuntimeError('The account or server changed. Run setup again.')
+        return me
 
     def probe(self,key,phase,nonce,folder):
         self.still_owned()
@@ -332,14 +348,18 @@ class Manager:
                     cloud_available=False
             if cloud_available:
                 self.check('cloud_call','passed','Authenticated cloud access verified')
-                self.still_owned();self.check('image','running')
-                try:self.probe(key,'image',secrets.token_hex(12),folder)
-                except Exception as error:
-                    if self.cancelled.is_set() or self.skip_image.is_set():raise
-                    from .cloud_auth import CloudError
-                    if key=='fabric_cloud' and not (isinstance(error,CloudError) and error.status==402):raise
-                    self.check('image','warning',str(error),status=getattr(error,'status',None))
-                else:self.check('image','passed','Generated image bytes verified')
+                me=self.still_owned()
+                if model_allowance_exhausted(me):
+                    self.check('image','warning','Image generation was not tested because model allowance is exhausted. Cloud orchestration and local tools remain available.',status=402)
+                else:
+                    self.check('image','running')
+                    try:self.probe(key,'image',secrets.token_hex(12),folder)
+                    except Exception as error:
+                        if self.cancelled.is_set() or self.skip_image.is_set():raise
+                        from .cloud_auth import CloudError
+                        if key=='fabric_cloud' and not (isinstance(error,CloudError) and error.status==402):raise
+                        self.check('image','warning',str(error),status=getattr(error,'status',None))
+                    else:self.check('image','passed','Generated image bytes verified')
             self.save_complete()
         except Exception as error:
             if self.skip_image.is_set() and not self.cancelled.is_set():

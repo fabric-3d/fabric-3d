@@ -26,8 +26,8 @@
       "windows_sha256": "70657acf8b84d98177424b140d7f16cf3d9b0211fd4f5ff3d99b6fd084681d07"
     },
     "scripts/startup/fabric_ui/local_agents.py": {
-      "base_sha256": "cd815aea279e7fb78337676d3470b23dbc0c12deddd713d147fb6c7cba3a0c06",
-      "windows_sha256": "e47251fc4d06e7396652171b8588efafb5ecfc11289da2d1fcdcf44c782f5041"
+      "base_sha256": "6393639f32a2c38bcbe9d7d3c1dfccac1699c8f33e71a1e9ec33ee0c622d100f",
+      "windows_sha256": "b446be1405d6fe4ce14877e6d779024c2f36ca5b9d1a4290f812489ff1af2042"
     },
     "scripts/startup/fabric_ui/local_profiles.py": {
       "base_sha256": "0c8db1ae8ee45095369d08b81608412e9d2d20191c44b951f84b6c894c2be2f4",
@@ -40,10 +40,6 @@
     "scripts/startup/fabric_ui/native_render.py": {
       "base_sha256": "bd2a9572df6d633b0f20f887326c7ae6c063ee6fdc76f37eecce47231195a238",
       "windows_sha256": "e718d6272f77f95d8de221529ec0b60c6c9c0a5558b53b29e5118632d3f8ea2e"
-    },
-    "scripts/startup/fabric_ui/setup_checks.py": {
-      "base_sha256": "8c4cafac3effd74358eb3ea4e87d518afd25f94c9139dba6fa511f58785bce0f",
-      "windows_sha256": "568e89feb47733f411094c5f17aabf2cbfd530e16444eb4568977a6492d033d2"
     },
     "scripts/startup/fabric_ui/wk_bridge.py": {
       "base_sha256": "9a96ceb3fe871831fa43efde0f4c2bdbdbe24fcaa6cac7f86ce3bce4e4dd462c",

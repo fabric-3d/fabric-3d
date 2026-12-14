@@ -23,12 +23,13 @@ class WindowsRenderer(unittest.TestCase):
         ROOT=Path(temporary.name)
         manifest=original/'fabric/platform/windows/resources.json'
         records=json.loads(manifest.read_text())['files']
-        for name in [*records,'scripts/startup/fabric_ui/windows_updater.py']:
+        for name in [*records,'scripts/startup/fabric_ui/windows_updater.py','scripts/startup/fabric_ui/setup_checks.py']:
             target=ROOT/name;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(original/name,target)
         spec=importlib.util.spec_from_file_location('windows_release_fixture',original/'fabric/tools/windows_signing.py')
         helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
         helper.apply_resources(ROOT,manifest,original/'fabric/platform/windows/resources.patch')
+        cls.shared_setup=(original/'scripts/startup/fabric_ui/setup_checks.py').read_bytes()
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -83,6 +84,9 @@ class WindowsRenderer(unittest.TestCase):
         source = (ROOT / 'scripts/startup/fabric_ui/__init__.py').read_text()
         self.assertIn('bpy.app.timers.register(windows_updater.start', source)
         self.assertTrue((ROOT / 'scripts/startup/fabric_ui/windows_updater.py').is_file())
+
+    def test_windows_overlay_keeps_the_current_shared_setup_checks(self):
+        self.assertEqual((ROOT/'scripts/startup/fabric_ui/setup_checks.py').read_bytes(),self.shared_setup)
 
 
 if __name__ == '__main__':

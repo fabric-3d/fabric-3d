@@ -154,6 +154,30 @@ class SetupChecks(unittest.TestCase):
         with patch.object(self.manager,'probe',side_effect=probe):state=self.manager.run('fabric_cloud',True)
         self.assertTrue(state['complete']);self.assertEqual(self.manager.finish(),{'backend':'fabric_cloud'})
         self.assertEqual(state['checks']['image']['state'],'warning')
+
+    def test_server_zero_balance_skips_paid_probe_without_blocking_cloud_or_local(self):
+        for key in ['codex','fabric_cloud']:
+            with self.subTest(agent=key):
+                self.prepare_run(key);phases=[]
+                self.manager.still_owned=lambda:{'usage':{'included_hours':0,'purchased_credits':0}}
+                def probe(key,phase,*args):
+                    phases.append(phase)
+                    if phase=='image':raise RuntimeError('Legacy session discarded the payment-required code')
+                    return {}
+                with patch.object(self.manager,'probe',side_effect=probe):state=self.manager.run(key,True)
+                self.assertTrue(state['complete']);self.assertNotIn('image',phases)
+                self.assertEqual(state['checks']['image']['status'],402)
+                self.assertEqual(self.manager.finish(),{'backend':key})
+
+    def test_allowance_display_handles_weekly_limits_credits_and_unknown_balances(self):
+        cases=[({'included_hours':0,'purchased_credits':0},True),
+               ({'included_hours':10,'free_weekly_hours_remaining':0,'purchased_credits':0},True),
+               ({'included_hours':0,'purchased_credits':1},False),
+               ({'included_hours':10,'free_weekly_hours_remaining':2,'purchased_credits':0},False),
+               ({'included_hours':0},False),({'included_hours':False,'purchased_credits':0},False),
+               ({'included_hours':-1,'purchased_credits':0},False)]
+        for usage,expected in cases:self.assertEqual(setup.model_allowance_exhausted({'usage':usage}),expected)
+        self.assertFalse(setup.model_allowance_exhausted(None))
     def test_local_agent_failure_still_blocks_setup_and_does_not_check_cloud(self):
         self.prepare_run()
         with patch.object(self.manager,'probe',side_effect=RuntimeError('CLI sign-in failed')) as probe:
