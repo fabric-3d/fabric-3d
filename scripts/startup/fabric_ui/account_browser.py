@@ -31,6 +31,11 @@ class Flow:
         if not self.url.endswith('/auth/v1'):self.url+='/auth/v1'
         self.key=config.get('publishable_key')
         if not isinstance(self.key,str) or not self.key:raise ValueError('Account sign-in is not configured on this server.')
+        self.email_verification_url=str(config.get('email_verification_url') or '')
+        if self.email_verification_url:
+            verification=urlsplit(self.email_verification_url)
+            if verification.scheme!='https' or not verification.hostname or any((verification.username,verification.password,verification.query,verification.fragment)):
+                raise ValueError('Email verification is not configured correctly on this server.')
         self.gateway=str(config.get('google_gateway_url') or '').rstrip('/')
         if self.gateway:
             gateway=urlsplit(self.gateway)
@@ -92,13 +97,13 @@ class Flow:
                         owner.finish();return self.page('Password updated. Return to Fabric3D.')
                     if not 3<=len(email)<=320:raise ValueError('Enter an email address.')
                     if action in {'signup','recover'}:
-                        payload={'email':email,'code_challenge':owner.challenge,'code_challenge_method':'s256'}
-                        if action=='signup':payload['password']=password
+                        payload,redirect=owner.email_payload(action,email,password)
                         owner.mode='recovery' if action=='recover' else 'email'
-                        value=owner.identity_request(('/recover' if action=='recover' else '/signup')+'?'+urlencode({'redirect_to':owner.callback}),payload)
+                        value=owner.identity_request(('/recover' if action=='recover' else '/signup')+'?'+urlencode({'redirect_to':redirect}),payload)
                         if value.get('access_token'):
                             owner.identity=value['access_token'];owner.finish();return self.page('Signed in. Return to Fabric3D.')
-                        return self.page('Check your email for the verification or recovery link. Keep Fabric3D open. You can also return here to sign in after verification.'+owner.form())
+                        message=('Check your email to verify your account. Then return to Fabric3D and sign in.' if action=='signup' else 'Check your email for the recovery link. Keep Fabric3D open.')
+                        return self.page(message+owner.form())
                     if action!='signin':raise ValueError('Unknown account action.')
                     value=owner.identity_request('/token?grant_type=password',{'email':email,'password':password})
                     owner.identity=value['access_token'];owner.finish()
@@ -136,6 +141,16 @@ class Flow:
             # Do not expose request bodies or identity provider tokens in UI errors.
             raise ValueError('Google sign-in could not be completed. Start sign-in again in Fabric3D.') from None
 
+    def email_payload(self,action,email,password=''):
+        if action=='signup':
+            if not self.email_verification_url:
+                raise ValueError('This server needs the email verification update before creating accounts. You can still sign in.')
+            # Verification must survive application exit. No desktop PKCE secret
+            # is needed: the hosted page verifies email, and native sign-in then
+            # links the existing guest account without losing its scene/history.
+            return {'email':email,'password':password},self.email_verification_url
+        return {'email':email,'code_challenge':self.challenge,'code_challenge_method':'s256'},self.callback
+
     def submit_email(self,action,email='',password=''):
         """Native Account form; neither credentials nor tokens enter the renderer."""
         if action not in {'signin','signup','recover','reset'}:raise ValueError('Unknown account action.')
@@ -156,9 +171,8 @@ class Flow:
             if action=='signin':
                 value=self.identity_request('/token?grant_type=password',{'email':email,'password':password})
             else:
-                payload={'email':email,'code_challenge':self.challenge,'code_challenge_method':'s256'}
-                if action=='signup':payload['password']=password
-                value=self.identity_request(('/recover' if action=='recover' else '/signup')+'?'+urlencode({'redirect_to':self.callback}),payload)
+                payload,redirect=self.email_payload(action,email,password)
+                value=self.identity_request(('/recover' if action=='recover' else '/signup')+'?'+urlencode({'redirect_to':redirect}),payload)
             if value.get('access_token'):
                 self.identity=value['access_token'];self.finish()
             else:self.status='recovery_sent' if action=='recover' else 'verification_required'
