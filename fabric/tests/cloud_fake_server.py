@@ -36,6 +36,8 @@ class FakeCloud:
         self.uploads = []
         self.deny = False
         self.deny_agents = False
+        self.session_status = None
+        self.model_status = None
         self.missing = False
         self.redirect = False
         self.drop_poll = False
@@ -77,6 +79,8 @@ class FakeCloud:
                 if self.path == '/v1/artifacts/image-fixture/content':
                     self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(IMAGE)));self.end_headers();self.wfile.write(IMAGE);return
                 if self.path == '/ready':return self.respond({'ready': True})
+                if self.path == '/v1/tools':return self.respond({'tools':[{'name':'image.generate'}]})
+                if self.path == '/v1/tools/image.generate':return self.respond({'name':'image.generate','input_schema':{'type':'object','properties':{'prompt':{'type':'string'}}}})
                 if self.path == '/v1/ui/bootstrap':return self.respond({'endpoints': {'http_sessions': '/v1/sessions'}})
                 if self.path == '/v1/desktop/agents':
                     return self.respond({'agents': [{'id': 'all', 'name': 'Fabric', 'role': 'coordinator', 'coordinator': True,
@@ -109,6 +113,9 @@ class FakeCloud:
                     owner.uploads.append({'name':name,'data':raw,'mime':self.headers.get('Content-Type')})
                     return self.respond({'id':'uploaded-image','name':name,'media_type':self.headers.get('Content-Type')},201)
                 body = json.loads(raw)
+                if self.path=='/v1/jobs':
+                    if owner.model_status:return self.respond({'error':{'code':'payment_required','message':'Model usage exhausted.'}},owner.model_status)
+                    return self.respond({'id':'image-fixture','status':'succeeded'},201)
                 if self.path=='/v1/sessions/cancel-creation':
                     owner.cancelled_keys.add(body['request_id'])
                     identity=owner.create_keys.get(body['request_id'])
@@ -116,6 +123,7 @@ class FakeCloud:
                         job=owner.sessions[identity];job['messages'].append({'type':'stop'});job['done']=True
                     return self.respond({'accepted':True},202)
                 if self.path == '/v1/sessions':
+                    if owner.session_status:return self.respond({'error':{'code':'payment_required','message':'Cloud orchestration unavailable.'}},owner.session_status)
                     key=self.headers.get('Idempotency-Key')
                     if key in owner.cancelled_keys:return self.respond({'error':{'message':'Cancelled'}},410)
                     if key and key in owner.create_keys:return self.respond({'id':owner.create_keys[key],'task_protocol':1},201)

@@ -75,6 +75,13 @@
       const failed=checks.find(key=>state.checks?.[key]?.state==='failed');
       const running=checks.find(key=>state.checks?.[key]?.state==='running');
       if(running)return {state:'running',text:RUNNING[running]};
+      if(same&&state.complete){
+        const warnings=CHECKS.map(key=>state.checks?.[key]).filter(check=>check?.state==='warning');
+        if(warnings.length){
+          const local=select.value!=='fabric_cloud',exhausted=warnings.some(check=>check.status===402);
+          return {state:'warning',text:(local?'Local agent ready':'Agent ready')+' · '+(exhausted?'Cloud model usage exhausted':'Cloud checks limited'),exhausted,detail:warnings.map(check=>check.message).filter(Boolean).join('\n')};
+        }
+      }
       if(failed)return {state:'failed',text:FAILED[failed],detail:state.error||state.checks[failed].message};
       if(state.error&&same)return {state:'failed',text:'Agent check failed',detail:state.error};
       if(same&&state.complete)return {state:'passed',text:state.checks?.image?.state==='skipped'?'Agent ready · image not verified':'Agent ready'};
@@ -95,9 +102,10 @@
       const line=status(),container=find('[data-setup-status]');
       container.dataset.state=line.state;container.title=line.detail||'';
       container.setAttribute('aria-description',line.detail||'');
-      find('[data-setup-icon]').textContent={passed:'✓',failed:'×',pending:'–'}[line.state]||'';
+      find('[data-setup-icon]').textContent={passed:'✓',failed:'×',warning:'!',pending:'–'}[line.state]||'';
       find('[data-setup-text]').textContent=line.text;
-      find('[data-setup-retry]').hidden=!eligible||state.busy||!!runner||!!discovering||line.state!=='failed';
+      find('[data-setup-retry]').hidden=!eligible||state.busy||!!runner||!!discovering||!['failed','warning'].includes(line.state);
+      find('#setup-allowance').textContent=line.exhausted?'Cloud orchestration and local tools remain available. Paid operations require model allowance.':line.state==='warning'?'Local tools remain available. Some Cloud checks could not be verified.':'Connection checks may use your allowance.';
       find('[data-account-step]').textContent=eligible?'✓':'1';find('[data-account-step]').dataset.state=eligible?'passed':'pending';
       find('[data-agent-step]').textContent=line.state==='passed'?'✓':'2';find('[data-agent-step]').dataset.state=line.state;
       find('[data-setup-signin]').hidden=eligible;find('[data-setup-signin]').disabled=signingIn;
@@ -109,7 +117,7 @@
       const complete=ready();
       find('[data-setup-required]').textContent=complete?'Ready to continue':'Setup required';
       find('[data-setup-lock]').hidden=complete;
-      find('[data-setup-hint]').textContent=complete?'Everything is ready':!eligible?'Account and agent required':!select.value?'Choose an agent to continue':line.state==='failed'?'Check the agent connection to continue':line.text;
+      find('[data-setup-hint]').textContent=complete?(line.state==='warning'?line.text:'Everything is ready'):!eligible?'Account and agent required':!select.value?'Choose an agent to continue':line.state==='failed'?'Check the agent connection to continue':line.text;
       const finish=find('[data-setup-finish]');finish.disabled=!complete||finishing;finish.firstChild.textContent=finishing?'Finishing…':'Continue';
       if(state.connection)onConnection(state.connection);
     }
@@ -136,8 +144,8 @@
         }
         if(generation!==epoch||!dialog.open||!eligible)continue;
         if(pending)continue;
-        if(state.checks?.cloud_connection?.state!=='passed')await discover();
-        if(generation!==epoch||!dialog.open||state.checks?.cloud_connection?.state!=='passed')continue;
+        if(key==='fabric_cloud'&&state.checks?.cloud_connection?.state!=='passed')await discover();
+        if(generation!==epoch||!dialog.open||key==='fabric_cloud'&&state.checks?.cloud_connection?.state!=='passed')continue;
         queued=false;
         state={...state,busy:true,complete:false,selected:key,error:null,checks:{...state.checks,...Object.fromEntries(['agent_connection','text','cloud_call','image'].map(k=>[k,{state:k==='agent_connection'?'running':'pending'}]))}};render();
         try{const value=await invoke('setup_run_checks',{key,allowGeneration:true});if(generation===epoch)update(value)}

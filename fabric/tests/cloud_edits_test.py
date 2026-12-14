@@ -8,6 +8,7 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import Future
 from unittest.mock import patch
 from cloud_fake_server import FakeCloud, IMAGE
 
@@ -123,6 +124,35 @@ class CloudEdits(unittest.TestCase):
                 self.assertEqual(self.job.call(name,args),{'result':{'status':'local'}})
                 native.assert_called_with(name,args)
         self.assertFalse(self.server.requests)
+
+    def test_orchestration_rejection_does_not_disable_direct_models_or_local_tools(self):
+        self.server.deny_agents=True;self.server.session_status=402
+        def immediate(callback,ready=None):
+            future=Future()
+            try:future.set_result(callback())
+            except Exception as error:future.set_exception(error)
+            return future
+        with patch.object(sessions,'on_main',side_effect=immediate),self.assertRaisesRegex(RuntimeError,'orchestration unavailable'):
+            self.job.call('fabric_cloud_edit',{'prompt':'Specialized workflow'})
+        schema=self.job.call('fabric_cloud_request',{'route':'/v1/tools/image.generate'})
+        self.assertEqual(schema['name'],'image.generate')
+        result=self.job.call('fabric_cloud_request',{'route':'/v1/jobs','method':'POST','payload':{'tool':'image.generate','arguments':{'prompt':'Fixture'}}})
+        self.assertEqual(result['id'],'image-fixture')
+        with patch.object(self.job,'native',return_value={'edited':True}):
+            self.assertEqual(self.job.call('execute_blender_code',{'code':'result=1'}),{'edited':True})
+        self.assertFalse(self.job.stopped.is_set());self.assertFalse(self.server.sessions)
+        self.assertEqual(sum(path=='/v1/sessions' for _,path,_ in self.server.requests),1)
+
+    def test_model_quota_is_still_enforced_once_and_local_edits_remain_available(self):
+        from fabric_ui.cloud_auth import CloudError
+        self.server.model_status=402
+        with self.assertRaises(CloudError) as raised:
+            self.job.call('fabric_cloud_request',{'route':'/v1/jobs','method':'POST','payload':{'tool':'image.generate','arguments':{'prompt':'Fixture'}}})
+        self.assertEqual(raised.exception.status,402)
+        self.assertEqual(sum(path=='/v1/jobs' for _,path,_ in self.server.requests),1)
+        with patch.object(self.job,'native',return_value={'edited':True}):
+            self.assertEqual(self.job.call('execute_blender_code',{'code':'result=1'}),{'edited':True})
+        self.assertFalse(self.job.stopped.is_set())
 
     def test_large_original_request_and_references_are_preserved(self):
         self.job.args['prompt']='x'*16000

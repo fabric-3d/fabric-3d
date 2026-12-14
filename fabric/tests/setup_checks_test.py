@@ -13,6 +13,7 @@ from unittest.mock import patch
 pkg=types.ModuleType('fabric_ui');pkg.__path__=[str(Path(__file__).parents[2]/'scripts/startup/fabric_ui')];sys.modules['fabric_ui']=pkg
 setup=importlib.import_module('fabric_ui.setup_checks')
 agents=importlib.import_module('fabric_ui.local_agents')
+CloudError=importlib.import_module('fabric_ui.cloud_auth').CloudError
 from cloud_fake_server import IMAGE
 
 
@@ -27,6 +28,10 @@ class FakeJob:
     def run(self):
         if self.mode=='hang':self.stopped.wait(2);return {'stopped':True}
         if self.mode=='claim':return {'summary':'Image generated!'}
+        if self.mode=='awaiting_budget':return {'summary':'Cloud usage exhausted.','task_status':'awaiting_budget'}
+        if self.mode in {'text','cloud'}:
+            if self.mode=='cloud':self.call('fabric_cloud_request',{'route':'/v1/tools'})
+            return {'summary':'test-nonce'}
         if self.mode=='tool_error':
             try:self.call('fabric_cloud_request',{'method':'POST','route':'/v1/jobs','payload':{'tool':setup.IMAGE_TOOL,'arguments':{'prompt':'circle'}}})
             except RuntimeError:pass
@@ -81,6 +86,15 @@ class SetupChecks(unittest.TestCase):
         self.assertIn('\"arguments\":',job.args['prompt']);self.assertNotIn('and input containing',job.args['prompt']);self.assertIn('Tool schema:',job.args['prompt']);self.assertEqual(job.args['turnTimeS'],180)
         self.assertIn('\"route\": \"/v1/jobs\"',job.args['prompt'])
         self.assertIn('\"payload\":',job.args['prompt'])
+    def test_local_text_probe_never_depends_on_a_cloud_tool_or_schema(self):
+        FakeJob.mode='text'
+        with patch.object(agents,'LocalJob',FakeJob):self.manager.probe('codex','text','test-nonce',Path(self.temp.name))
+        self.assertEqual(FakeJob.instances[-1].calls,[]);self.assertEqual(self.schema_requests,[])
+    def test_cloud_access_probe_verifies_the_actual_mcp_read_without_generation(self):
+        FakeJob.mode='cloud'
+        with patch.object(agents,'LocalJob',FakeJob):result=self.manager.probe('codex','cloud','test-nonce',Path(self.temp.name))
+        self.assertTrue(result['cloud_called']);self.assertEqual(FakeJob.instances[-1].calls,[('fabric_cloud_request',{'route':'/v1/tools'})])
+        self.assertEqual(self.schema_requests,[])
     def test_cloud_image_probe_uses_the_same_public_capability(self):
         self.manager.choices['fabric_cloud']={'choice':{'backend':'fabric_cloud'}}
         with patch.object(setup.cloud_sessions,'Job',FakeJob):self.manager.probe('fabric_cloud','image','nonce',Path(self.temp.name))
@@ -90,7 +104,95 @@ class SetupChecks(unittest.TestCase):
     def test_rejected_cloud_request_keeps_its_real_error(self):
         FakeJob.mode='tool_error'
         with patch.object(agents,'LocalJob',FakeJob),patch.object(FakeJob,'call',side_effect=RuntimeError('Cloud rejected arguments: HTTP 422')):
-            with self.assertRaisesRegex(ValueError,'Cloud rejected arguments: HTTP 422'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
+            with self.assertRaisesRegex(RuntimeError,'Cloud rejected arguments: HTTP 422'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
+    def test_mcp_allowance_error_retains_status_when_agent_returns_without_an_image(self):
+        FakeJob.mode='tool_error'
+        error=CloudError(402,'payment_required','Usage allowance exhausted.')
+        with patch.object(agents,'LocalJob',FakeJob),patch.object(FakeJob,'call',side_effect=error):
+            with self.assertRaises(CloudError) as raised:self.manager.probe('codex','image','nonce',Path(self.temp.name))
+        self.assertIs(raised.exception,error)
+    def test_paused_cloud_budget_is_not_misreported_as_invalid_image_bytes(self):
+        FakeJob.mode='awaiting_budget';self.manager.choices['fabric_cloud']={'choice':{'backend':'fabric_cloud'}}
+        with patch.object(setup.cloud_sessions,'Job',FakeJob),self.assertRaises(CloudError) as raised:
+            self.manager.probe('fabric_cloud','image','nonce',Path(self.temp.name))
+        self.assertEqual(raised.exception.status,402)
+    def prepare_run(self,key='codex'):
+        self.manager.check('account','passed');self.manager.check('cloud_connection','passed')
+        self.manager.signature=lambda key:'fixture'
+        self.manager.choices[key]={'choice':{'backend':key}}
+        self.manager.update(connection={'agents':True})
+        self.enterContext(patch.object(self.manager,'profile',return_value={}))
+        self.enterContext(patch.object(setup.local_profiles,'probe'))
+    def test_exhausted_image_usage_warns_but_finishes_local_setup_without_retry(self):
+        self.prepare_run();phases=[]
+        def probe(key,phase,*args):
+            phases.append(phase)
+            if phase=='image':raise CloudError(402,'payment_required','Usage allowance exhausted.')
+            return {'cloud_called':phase=='cloud'}
+        with patch.object(self.manager,'probe',side_effect=probe):state=self.manager.run('codex',True)
+        self.assertEqual(phases,['text','cloud','image'])
+        self.assertTrue(state['complete']);self.assertFalse(state['busy']);self.assertIsNone(state['error'])
+        self.assertEqual(state['checks']['image']['state'],'warning');self.assertEqual(state['checks']['image']['status'],402)
+        self.assertEqual(self.manager.finish(),{'backend':'codex'})
+    def test_blocked_cloud_call_never_blocks_verified_local_text_or_submits_an_image(self):
+        self.prepare_run();phases=[]
+        self.manager.check('cloud_connection','failed','Orchestration blocked',status=402)
+        def probe(key,phase,*args):
+            phases.append(phase)
+            if phase=='cloud':raise CloudError(402,'payment_required','Usage allowance exhausted.')
+            return {}
+        with patch.object(self.manager,'probe',side_effect=probe):state=self.manager.run('codex',True)
+        self.assertEqual(phases,['text','cloud']);self.assertTrue(state['complete']);self.assertFalse(state['busy'])
+        self.assertEqual(state['checks']['text']['state'],'passed')
+        self.assertTrue(all(state['checks'][key]['state']=='warning' for key in ['cloud_connection','cloud_call','image']))
+        self.assertEqual(self.manager.finish(),{'backend':'codex'})
+    def test_cloud_orchestration_can_finish_setup_when_only_model_usage_is_exhausted(self):
+        self.prepare_run('fabric_cloud')
+        def probe(key,phase,*args):
+            if phase=='image':raise CloudError(402,'payment_required','Usage allowance exhausted.')
+            return {}
+        with patch.object(self.manager,'probe',side_effect=probe):state=self.manager.run('fabric_cloud',True)
+        self.assertTrue(state['complete']);self.assertEqual(self.manager.finish(),{'backend':'fabric_cloud'})
+        self.assertEqual(state['checks']['image']['state'],'warning')
+    def test_local_agent_failure_still_blocks_setup_and_does_not_check_cloud(self):
+        self.prepare_run()
+        with patch.object(self.manager,'probe',side_effect=RuntimeError('CLI sign-in failed')) as probe:
+            state=self.manager.run('codex',True)
+        self.assertEqual(probe.call_count,1);self.assertFalse(state['complete'])
+        self.assertEqual(state['checks']['text']['state'],'failed')
+        with self.assertRaises(ValueError):self.manager.finish()
+    def test_cloud_text_quota_failure_is_not_a_verified_cloud_agent(self):
+        self.prepare_run('fabric_cloud')
+        with patch.object(self.manager,'probe',side_effect=CloudError(402,'payment_required','Usage exhausted.')):
+            state=self.manager.run('fabric_cloud',True)
+        self.assertFalse(state['complete']);self.assertEqual(state['checks']['text']['state'],'failed')
+    def test_unavailable_image_service_warns_for_local_but_does_not_verify_a_cloud_agent(self):
+        self.prepare_run()
+        def probe(key,phase,*args):
+            if phase=='image':raise CloudError(503,'unavailable','Image service unavailable.')
+            return {}
+        with patch.object(self.manager,'probe',side_effect=probe):
+            self.assertTrue(self.manager.run('codex',True)['complete'])
+            self.prepare_run('fabric_cloud')
+            state=self.manager.run('fabric_cloud',True)
+        self.assertFalse(state['complete']);self.assertEqual(state['checks']['image']['state'],'failed')
+    def test_local_agent_discovery_and_saved_setup_survive_orchestration_rejection(self):
+        auth=types.SimpleNamespace(me=lambda:{'id':'member','guest':False},url='https://example.test',token=lambda:'fixture')
+        client=types.SimpleNamespace(request=lambda route:(_ for _ in ()).throw(CloudError(402,'payment_required','Usage exhausted.')))
+        del self.manager.still_owned
+        with patch.object(setup.account_services,'session',return_value=auth),patch.object(setup.cloud_sessions,'Client',return_value=client), \
+             patch.object(setup.cloud_connection,'find_cli',side_effect=lambda name:'/fixture/codex' if name=='codex' else None), \
+             patch.object(setup.local_profiles,'listing',return_value=[]),patch.object(setup.cloud_connection,'connection',return_value=(auth.url,None)):
+            state=self.manager.discover()
+            self.assertEqual([choice['key'] for choice in state['choices']],['codex'])
+            self.assertEqual(state['checks']['cloud_connection']['status'],402)
+            self.manager.signature=lambda key:'fixture'
+            for key in setup.KEYS:self.manager.check(key,'passed')
+            self.manager.update(selected='codex');self.manager.save_complete()
+            with patch.object(self.manager,'probe',side_effect=AssertionError('Saved setup must not repeat generation')):
+                state=self.manager.discover()
+            self.assertTrue(state['complete']);self.assertEqual(state['checks']['cloud_connection']['state'],'warning')
+            self.assertEqual(self.manager.finish(),{'backend':'codex'})
     def test_text_claim_cannot_pass_as_generated_image(self):
         FakeJob.mode='claim'
         with patch.object(agents,'LocalJob',FakeJob),self.assertRaisesRegex(ValueError,'no image bytes'):self.manager.probe('codex','image','nonce',Path(self.temp.name))
