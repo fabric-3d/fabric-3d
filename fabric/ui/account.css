@@ -44,6 +44,7 @@
 #fabric-review .setup-status{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:7px;min-height:20px;margin:9px 0 0;font-size:12px;overflow-wrap:anywhere}
 #fabric-review .setup-status[data-state=passed]{color:light-dark(#137c43,#72d59c)}
 #fabric-review .setup-status[data-state=failed]{color:light-dark(#bc2937,#ff8c94)}
+#fabric-review .setup-status[data-state=warning]{color:light-dark(#98600c,#edbd68)}
 #fabric-review .setup-status[data-state=pending]{color:var(--muted)}
 #fabric-review .setup-check-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;box-sizing:border-box;font-weight:700}
 #fabric-review [data-state=running] .setup-check-icon{border:2px solid var(--line);border-top-color:currentColor;border-radius:50%;animation:fabric-setup-spin .8s linear infinite}

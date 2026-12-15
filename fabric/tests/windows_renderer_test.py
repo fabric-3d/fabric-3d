@@ -23,16 +23,16 @@ class WindowsRenderer(unittest.TestCase):
         ROOT=Path(temporary.name)
         manifest=original/'fabric/platform/windows/resources.json'
         records=json.loads(manifest.read_text())['files']
-        for name in [*records,'scripts/startup/fabric_ui/windows_updater.py']:
+        for name in [*records,'scripts/startup/fabric_ui/windows_updater.py','scripts/startup/fabric_ui/setup_checks.py']:
             target=ROOT/name;target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes((original/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
         spec=importlib.util.spec_from_file_location('windows_release_fixture',original/'fabric/tools/windows_signing.py')
         helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
-        # Exercise the actual CI failure: both source and patch checked out
-        # with Windows CRLF, including blank unified-diff context lines.
+        # exercise source and patch checked out with windows crlf.
         patch_file=ROOT/'resources.patch'
         patch_file.write_bytes((original/'fabric/platform/windows/resources.patch').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
         helper.apply_resources(ROOT,manifest,patch_file)
+        cls.shared_setup=(original/'scripts/startup/fabric_ui/setup_checks.py').read_bytes().replace(b'\r\n',b'\n')
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -87,6 +87,9 @@ class WindowsRenderer(unittest.TestCase):
         source = (ROOT / 'scripts/startup/fabric_ui/__init__.py').read_text()
         self.assertIn('bpy.app.timers.register(windows_updater.start', source)
         self.assertTrue((ROOT / 'scripts/startup/fabric_ui/windows_updater.py').is_file())
+
+    def test_windows_overlay_keeps_the_current_shared_setup_checks(self):
+        self.assertEqual((ROOT/'scripts/startup/fabric_ui/setup_checks.py').read_bytes().replace(b'\r\n',b'\n'),self.shared_setup)
 
 
 if __name__ == '__main__':

@@ -101,6 +101,39 @@ test('a completed saved setup does not reopen or repeat generation checks',async
   assert.equal(f.dialog.open,false);assert.equal(f.calls.some(call=>call.command==='setup_run_checks'),false);
 });
 
+test('exhausted Cloud usage is an amber warning and Continue still selects the local agent',async()=>{
+  const limited={...complete(),checks:{...complete().checks,image:{state:'warning',status:402,message:'Usage allowance exhausted.'}}};
+  const f=fixture({handlers:{setup_run_checks:()=>{f.setServer(limited);return limited}}});
+  await f.setup.account(signed());await tick();await f.choose('codex');
+  assert.equal(f.find('[data-setup-status]').dataset.state,'warning');
+  assert.match(f.find('[data-setup-text]').textContent,/Local agent ready.*usage exhausted/);
+  assert.match(f.find('#setup-allowance').textContent,/Cloud orchestration and local tools remain available/);
+  assert.equal(f.find('[data-setup-retry]').hidden,false);
+  assert.equal(f.find('[data-setup-finish]').disabled,false);
+  await f.find('[data-setup-finish]').onclick();
+  assert.equal(f.dialog.open,false);assert.equal(f.choices[0].backend,'codex');
+});
+
+test('model allowance exhaustion preserves Fabric Cloud selection and enables Continue',async()=>{
+  const limited={...complete('fabric_cloud'),choices:[{key:'fabric_cloud',name:'Fabric Cloud'},...complete().choices],checks:{...complete().checks,image:{state:'warning',status:402,message:'Model allowance exhausted.'}}};
+  const f=fixture({handlers:{setup_run_checks:()=>{f.setServer(limited);return limited}}});
+  f.setServer({...limited,selected:null,complete:false});
+  await f.setup.account(signed());await tick();await f.choose('fabric_cloud');
+  assert.equal(f.find('[data-setup-agent]').value,'fabric_cloud');
+  assert.equal(f.find('[data-setup-finish]').disabled,false);
+  assert.match(f.find('#setup-allowance').textContent,/Cloud orchestration and local tools remain available/);
+  await f.find('[data-setup-finish]').onclick();
+  assert.equal(f.dialog.open,false);assert.equal(f.choices[0].backend,'fabric_cloud');
+});
+
+test('an orchestration discovery failure does not prevent selecting or checking a local agent',async()=>{
+  const blocked={...complete(),selected:null,complete:false,error:'Cloud usage exhausted',checks:{account:{state:'passed'},cloud_connection:{state:'failed',status:402}}};
+  const f=fixture({handlers:{setup_discover:()=>blocked}});
+  await f.setup.account(signed());await tick();await f.choose('codex');
+  assert.equal(f.calls.filter(call=>call.command==='setup_run_checks').length,1);
+  assert.equal(f.find('[data-setup-finish]').disabled,false);
+});
+
 test('account changes while finishing cannot apply the previous account agent or dismiss setup',async()=>{
   const finish=deferred();const f=fixture({handlers:{setup_finish:()=>finish.promise}});
   await f.setup.account(signed());await tick();await f.choose('codex');

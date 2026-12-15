@@ -37,7 +37,7 @@ class Accounts:
             def do_GET(self):
                 if self.path=='/v1/auth/config' and owner.reject_config:return self.error(401,'unauthorized','Invalid or missing API token.')
                 if self.path=='/v1/billing/plans' and owner.reject_catalog:return self.error(401,'unauthorized','Invalid or missing API token.')
-                if self.path=='/v1/auth/config':return self.reply({'guest_enabled':True,'url':'https://identity.example.test','publishable_key':'fixture-public-key','account_signin_available':True,'training':{'version':'notice-v1','default_enabled':False,'notice':'Optional training. No images or meshes. You can withdraw permission and delete stored data.'}})
+                if self.path=='/v1/auth/config':return self.reply({'guest_enabled':True,'url':'https://identity.example.test','publishable_key':'fixture-public-key','email_verification_url':'https://cloud.fabric3d.ai/auth/confirm','account_signin_available':True,'training':{'version':'notice-v1','default_enabled':False,'notice':'Optional training. No images or meshes. You can withdraw permission and delete stored data.'}})
                 if self.path=='/v1/billing/plans':return self.reply({'unit':'cost-weighted Fabric hour','free_weekly_hours':5,'purchased_credits_carry_over':True,
                     'plans':[{'id':name,'monthly_usd':cost,'included_hours':hours,'available':True} for name,cost,hours in [('free',0,20),('starter',50,100),('pro',100,220),('studio',200,480)]],
                     'topups':[{'id':name,'usd':cost,'credits':credits,'available':True} for name,cost,credits in [('small',25,50),('medium',50,120),('large',100,250)]]})

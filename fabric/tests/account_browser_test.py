@@ -16,7 +16,7 @@ browser=importlib.import_module('fabric_ui.account_browser')
 
 class AccountBrowser(unittest.TestCase):
     def setUp(self):
-        self.session=Mock();self.flow=browser.Flow(self.session,{'url':'https://identity.example.test','publishable_key':'public-fixture'},'email')
+        self.session=Mock();self.flow=browser.Flow(self.session,{'url':'https://identity.example.test','publishable_key':'public-fixture','email_verification_url':'https://cloud.fabric3d.ai/auth/confirm'},'email')
     def tearDown(self):self.flow.server.shutdown();self.flow.server.server_close()
     def test_discovered_identity_origin_is_used_for_every_auth_request(self):
         flow=browser.Flow(self.session,{'url':'https://auth.fabric3d.ai','publishable_key':'public-fixture'},'google',embedded=True)
@@ -101,11 +101,35 @@ class AccountBrowser(unittest.TestCase):
         with patch.object(self.flow,'identity_request',return_value={}) as identity:
             result=self.flow.submit_email('signup','member@example.test','private-password')
         self.assertEqual(result,{'state':'verification_required'});self.session.link.assert_not_called()
-        self.assertIn('/signup?',identity.call_args.args[0]);self.assertEqual(identity.call_args.args[1]['code_challenge'],self.flow.challenge)
-        with patch.object(self.flow,'identity_request',return_value={'access_token':'verified-identity'}) as identity:
-            with urlopen(self.flow.callback+'?code=fixture-code') as response:page=response.read().decode()
+        self.assertEqual(parse_qs(urlsplit(identity.call_args.args[0]).query)['redirect_to'],['https://cloud.fabric3d.ai/auth/confirm'])
+        self.assertEqual(identity.call_args.args[1],{'email':'member@example.test','password':'private-password'})
+        # The original callback can disappear before verification. A fresh native
+        # sign-in still links the original guest; the browser never does so.
+        self.flow.server.shutdown();self.flow.server.server_close()
+        with patch.object(self.flow,'identity_request',return_value={'access_token':'verified-identity'}):
+            self.flow.submit_email('signin','member@example.test','private-password')
         self.assertEqual(self.flow.status,'complete');self.session.link.assert_called_once_with('verified-identity')
-        self.assertNotIn('verified-identity',page)
+        self.assertIsNone(self.flow.identity)
+
+    def test_signup_never_falls_back_to_loopback_when_server_is_not_ready(self):
+        self.flow.email_verification_url=''
+        with patch.object(self.flow,'identity_request') as identity:
+            with self.assertRaisesRegex(ValueError,'email verification update'):
+                self.flow.submit_email('signup','member@example.test','private-password')
+            identity.assert_not_called()
+
+    def test_signup_browser_form_uses_same_hosted_verification(self):
+        body=urlencode({'csrf':self.flow.id,'action':'signup','email':'member@example.test','password':'private-password'}).encode()
+        with patch.object(self.flow,'identity_request',return_value={}) as identity:
+            with urlopen(Request(self.flow.origin+'/'+self.flow.id+'/submit',data=body,headers={'Origin':self.flow.origin})) as response:page=response.read().decode()
+        self.assertNotIn('Keep Fabric3D open',page)
+        self.assertEqual(parse_qs(urlsplit(identity.call_args.args[0]).query)['redirect_to'],[self.flow.email_verification_url])
+        self.assertNotIn('code_challenge',identity.call_args.args[1])
+
+    def test_rejects_unsafe_hosted_verification_urls(self):
+        for url in ['http://localhost:3000','https://user@cloud.fabric3d.ai/auth/confirm','https://cloud.fabric3d.ai/auth/confirm?token=bad']:
+            with self.assertRaises(ValueError):
+                browser.Flow(self.session,{'url':'https://identity.example.test','publishable_key':'fixture','email_verification_url':url},'email')
 
     def test_native_recovery_returns_password_change_to_the_account_page(self):
         self.flow.embedded=True

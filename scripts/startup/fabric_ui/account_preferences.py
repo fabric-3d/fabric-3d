@@ -96,7 +96,7 @@ def action(command,args=None):
                      'account_delete_data':'Cloud data deleted.','account_logout':'Signed out.'}.get(command,'')
             if command=='account_checkout' and result.get('display')=='qr':MESSAGE=''
             if command=='account_email':
-                MESSAGE={'verification_required':'Check your email to verify your account.',
+                MESSAGE={'verification_required':'Check your email to verify your account. Then sign in here.',
                          'recovery_sent':'Check your email for the password reset link.',
                          'complete':''}.get(result.get('state'),'')
         except Exception as error:MESSAGE=str(error)
@@ -208,35 +208,32 @@ class FABRIC_PT_account(Panel):
         flow=state.get('signin') or {}
         if not signed_in(state):
             col.separator(factor=1.5)
-            # Reserve the same centered block before and after opening email.
-            # Only its height changes as fields or validation messages appear.
+            # The status and Google action share one centered column.
             holder=col.grid_flow(row_major=True,columns=3,even_columns=True,align=False)
             holder.column().label(text='')
             body=holder.column()
             holder.column().label(text='')
+            row=body.row();row.alignment='CENTER'
+            row.label(text='Signed out')
             row=body.row(align=False);row.alignment='CENTER';row.scale_y=1.2
-            button(row,'Log in','email');google_button(row)
-            mode='reset' if flow.get('state')=='reset_required' else EMAIL_MODE
+            google_button(row)
+            # Existing recovery links can finish, but email/password sign-in
+            # and registration are no longer offered in the Account UI.
+            mode='reset' if flow.get('state')=='reset_required' else None
             messages=body
             if mode:
                 body.separator()
                 form=body.column()
                 form.use_property_split=False;form.use_property_decorate=False
                 messages=form
-                if mode!='reset':
-                    form.label(text='Email');form.prop(cfg,'account_email',text='')
-                if mode!='recover':
-                    form.label(text='New password' if mode=='reset' else 'Password')
-                    form.prop(cfg,'account_password',text='')
+                form.label(text='New password')
+                form.prop(cfg,'account_password',text='')
                 form.separator()
-                button(form,{'signin':'Sign in','signup':'Create account','recover':'Send reset link','reset':'Update password'}[mode],'email_'+mode)
-                links=form.row(align=True)
-                if mode=='signin':
-                    button(links,'Create account','email_create');button(links,'Forgot password?','email_forgot')
-                elif mode!='reset':button(links,'Back to sign in','email_back')
-            message=state.get('signin_error') or flow.get('error') or (MESSAGE if mode!='reset' else '')
+                button(form,'Update password','email_reset')
+            message=state.get('signin_error') or flow.get('error') or (MESSAGE if mode!='reset' and MESSAGE!='Signed out.' else '')
             if message:
-                for line in textwrap.wrap(message,width=52 if mode else max(35,int(context.region.width/9))):messages.label(text=line)
+                for line in textwrap.wrap(message,width=52):
+                    row=messages.row();row.alignment='CENTER';row.label(text=line)
             if flow.get('retry'):button(messages,'Finish linking account','link')
             return
         EMAIL_FIELDS['password']=''

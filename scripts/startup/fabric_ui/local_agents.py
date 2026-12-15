@@ -42,6 +42,13 @@ image handles in artifacts. No attachments are sent by default. Export only the
 objects needed by a model when it requires geometry. No private Fabric helpers
 are installed locally. If cloud generation fails, inspect partial results, report
 the failure and do not silently substitute procedural geometry or repeat paid work.
+Cloud orchestration and direct model APIs are independent: a rejected
+fabric_cloud_edit does not disable fabric_cloud_request or local tools. If Cloud
+reports exhausted model usage (HTTP 402), flag the affected operation and continue
+requested local work that does not depend on it. Do not retry the paid operation
+automatically, bypass server allowance, or claim the blocked step completed.
+Cloud orchestration remains available independently of model allowance; do not
+disable orchestration merely because a model request was rejected.
 Never claim a model or tool succeeded without its returned result. Ask real questions through
 request_user, and read get_user_notes between stages for user steering.
 Display generated images with show_image using their actual output path before

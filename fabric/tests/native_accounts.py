@@ -61,7 +61,8 @@ def tick():
    if not last.get('ready') or not last.get('open') or 'Continue as guest' not in last.get('text',''):return .2
    assert not last['tokenField'] and not last['legacyToken']
    assert last.get('googleButton'),'Official Google button artwork did not load'
-   checks.append('Minimal welcome offers Google, email and guest without a token field')
+   assert 'Continue with email' not in last.get('text','')
+   checks.append('Minimal welcome offers Google and guest without a token field')
    evaluate("(()=>{const ring=document.querySelector('[data-allowance-ring]');ring.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));window.__TAURI__.core.invoke('feedback_append',{entry:{test:'usage-ring',fraction:ring.style.getPropertyValue('--allowance'),label:ring.getAttribute('aria-label'),adjacent:ring.nextElementSibling.textContent==='Account',tooltip:document.querySelector('.allowance-tip:not([hidden])')?.textContent}})})()")
    device=server.store.read()['device_id']
    evaluate("document.querySelector('[data-account-guest]').click()");phase=1
@@ -91,7 +92,7 @@ def tick():
    assert not account_preferences.FABRIC_PT_account_usage.poll(None)
    preferences=next(window for window in bpy.context.window_manager.windows if any(area.type=='PREFERENCES' for area in window.screen.areas))
    capture_preferences(result.with_name(result.stem+'-signed-out.png'))
-   checks.append('Signed-out Account shows login methods and hides billing, privacy and usage controls')
+   checks.append('Signed-out Account shows the centered Google action and hides billing, privacy and usage controls')
    if email_test:
     bpy.ops.fabric.account_action(command='email')
     for area in preferences.screen.areas:area.tag_redraw()

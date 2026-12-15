@@ -5,13 +5,13 @@
     let state=null,pending=null,welcomeShown=false,retry=null,lastUsage=0,wasActive=false;
     const dialog=document.createElement('dialog');dialog.className='fabric-account account-welcome';
     dialog.setAttribute('aria-labelledby','fabric-account-heading');
-    dialog.innerHTML='<header><h2 id="fabric-account-heading">Welcome to Fabric3D</h2><button type="button" data-account-close aria-label="Close welcome">×</button></header><p data-account-message role="status" aria-live="polite"></p><section data-account-signin><button type="button" class="google-signin" data-account-google aria-label="Sign in with Google"><img src="icons/google-sign-in.png" alt="" height="40"></button><button type="button" data-account-email>Continue with email</button><button type="button" data-account-guest>Continue as guest</button></section>';
+    dialog.innerHTML='<header><h2 id="fabric-account-heading">Welcome to Fabric3D</h2><button type="button" data-account-close aria-label="Close welcome">×</button></header><p data-account-message role="status" aria-live="polite"></p><section data-account-signin><button type="button" class="google-signin" data-account-google aria-label="Sign in with Google"><img src="icons/google-sign-in.png" alt="" height="40"></button><button type="button" data-account-guest>Continue as guest</button></section>';
     document.querySelector('#fabric-review').append(dialog);
     const find=selector=>dialog.querySelector(selector);
     const message=text=>find('[data-account-message]').textContent=text||'';
     function render(){
       const signin=state?.signin_available===true;
-      for(const selector of ['[data-account-google]','[data-account-email]'])find(selector).disabled=!signin;
+      find('[data-account-google]').disabled=!signin;
       find('[data-account-guest]').disabled=!state?.me;
       if(state?.me?.guest===false&&dialog.open)dialog.close();
     }
@@ -30,13 +30,12 @@
     }
     function open(){invoke('open_preferences',{section:'ACCOUNT'}).catch(error=>message(String(error.message||error)))}
     async function signin(mode){
-      if(mode==='email'){
-        await invoke('open_preferences',{section:'ACCOUNT',email:true});dialog.close();
-      }else{await invoke('account_browser',{mode});message('Continue in your browser.');await refresh()}
+      if(mode!=='google')throw new Error('Use Sign in with Google.');
+      await invoke('account_browser',{mode});message('Continue in your browser.');await refresh();
     }
     find('[data-account-close]').onclick=()=>dialog.close();
     const beginSignin=mode=>signin(mode).catch(error=>message(String(error.message||error)));
-    find('[data-account-google]').onclick=()=>beginSignin('google');find('[data-account-email]').onclick=()=>beginSignin('email');
+    find('[data-account-google]').onclick=()=>beginSignin('google');
     find('[data-account-guest]').onclick=async()=>{
       try{await invoke('account_guest');dialog.close();await refresh()}catch(error){message(String(error.message||error))}
     };
