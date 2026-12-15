@@ -2,18 +2,61 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'fabric/tools'))
 spec = importlib.util.spec_from_file_location('store_packager', ROOT / 'fabric/tools/package_windows_store.py')
 store = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(store)
 
 
 class StorePackageTests(unittest.TestCase):
+    def base_fixture(self, root, *, wrong_identity=False, wrong_engine=False):
+        product = json.loads((store.STORE / 'product.json').read_text())
+        product['base_package'] = {**product['base_package'], 'version': '5.4.3.0'}
+        engine = b'verified native engine'
+        product['engine_sha256'] = hashlib.sha256(engine).hexdigest()
+        identity_product = {**product, 'name': 'Other.Product'} if wrong_identity else product
+        base = root / 'base.msix'
+        with zipfile.ZipFile(base, 'w') as package:
+            package.writestr('AppxManifest.xml', store.manifest(identity_product, '5.4.3.0'))
+            package.writestr('App/blender.exe', b'wrong engine' if wrong_engine else engine)
+            package.writestr('App/native.dll', b'verified native dependency')
+        product['base_package']['sha256'] = store.digest(base)
+        return base, product
+
+    def test_retained_store_base_preserves_verified_native_files(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            base, product = self.base_fixture(root)
+            app = store.store_runtime(base, root / 'expanded', product)
+            self.assertEqual(store.digest(app / 'blender.exe'), product['engine_sha256'])
+            self.assertEqual((app / 'native.dll').read_bytes(), b'verified native dependency')
+
+    def test_tampered_store_base_is_rejected_before_extraction(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            base, product = self.base_fixture(root)
+            base.write_bytes(base.read_bytes() + b'tampered')
+            with self.assertRaisesRegex(ValueError, 'differs from the verified release'):
+                store.store_runtime(base, root / 'expanded', product)
+            self.assertFalse((root / 'expanded').exists())
+
+    def test_wrong_store_identity_and_engine_are_rejected_before_extraction(self):
+        for changes in [{'wrong_identity': True}, {'wrong_engine': True}]:
+            with self.subTest(changes=changes), TemporaryDirectory() as temp:
+                root = Path(temp)
+                base, product = self.base_fixture(root, **changes)
+                with self.assertRaises(ValueError):
+                    store.store_runtime(base, root / 'expanded', product)
+                self.assertFalse((root / 'expanded').exists())
+
     def test_store_version_limits_and_reserved_revision(self):
         self.assertEqual(store.checked_version('5.4.1.0'), '5.4.1.0')
         for value in ['0.1.0.0', '1.0.0.1', '1.2.3', '1.2.65536.0', '65536.1.0.0', '../5.4.1.0']:

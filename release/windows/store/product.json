@@ -10,8 +10,15 @@
   "webview2_sha256": "959cd7b6a485455e48c4434c8a91d41d35d2f46412ab4c9a75def82320be3fe4",
   "logo_url": "https://fabric3d.ai/assets/images/fabric.png",
   "logo_sha256": "b167e82770fd7a3fc666831bf3080c802188e7fcec1650bd939b1a244b8032e0",
-  "application_revision": "ae9d464b3c8110b496e2e939cd5de0fdaa36cb2a",
-  "release_build": "2026121203",
+  "application_revision": "d60b99ba7c0f33b51fb238b2d4fe523f5928b46d",
+  "release_build": "2026121402",
+  "base_package": {
+    "version": "5.4.3.0",
+    "run_id": 49084541029,
+    "artifact_name": "fabric-store-5.4.3.0",
+    "filename": "Fabric3D-5.4.3.0-Windows-x64.msix",
+    "sha256": "3a98a569bd1f377188c3a10664da4f98dbff29d59b7a3905bf84426366d78393"
+  },
   "native_run_id": 48906016464,
   "native_artifact_name": "fabric-windows-x64-native-2026121102",
   "native_archive_sha256": "997a27f33b01bc5c1fb6252bf78f7e189eff44e04f0caf0404dbb284a271c3a3"

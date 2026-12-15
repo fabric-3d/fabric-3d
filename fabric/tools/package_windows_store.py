@@ -86,11 +86,29 @@ def store_updater(app):
         (app / name).unlink(missing_ok=True)
 
 
-def package(work, output, version, compiler, makeappx, native_artifacts):
+def store_runtime(base_package, destination, product):
+    if digest(base_package) != product['base_package']['sha256']:
+        raise ValueError('Store base package differs from the verified release.')
+    from windows_signing import safe_extract
+    with zipfile.ZipFile(base_package) as archive:
+        identity = ET.fromstring(archive.read('AppxManifest.xml')).find('{' + F + '}Identity')
+        expected = {'Name': product['name'], 'Publisher': product['publisher'],
+                    'Version': product['base_package']['version'], 'ProcessorArchitecture': 'x64'}
+        if identity is None or any(identity.get(name) != value for name, value in expected.items()):
+            raise ValueError('Store base identity differs from the reviewed product.')
+        with archive.open('App/blender.exe') as engine:
+            if hashlib.file_digest(engine, 'sha256').hexdigest() != product['engine_sha256']:
+                raise ValueError('Store base native engine checksum mismatch.')
+        safe_extract(archive, destination)
+    return destination / 'App'
+
+def package(work, output, version, compiler, makeappx, base_package):
     if sys.platform != 'win32':
         raise ValueError('Build the Store package on Windows with the Windows SDK.')
     product = json.loads((STORE / 'product.json').read_text())
     version = checked_version(version)
+    if tuple(map(int, version.split('.'))) <= tuple(map(int, product['base_package']['version'].split('.'))):
+        raise ValueError('The Store version must increase beyond the base package.')
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     artifact = output / f'Fabric3D-{version}-Windows-x64.msix'
@@ -98,22 +116,15 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
         raise FileExistsError('Refusing to overwrite a prepared Store package.')
     runtime = download(product['webview2_url'], product['webview2_sha256'], work / 'webview2.cab')
     logo = download(product['logo_url'], product['logo_sha256'], work / 'logo.png')
-    from windows_signing import apply_resources, safe_extract
-    metadata = json.loads((native_artifacts / 'native-build-manifest.json').read_text())
-    archive = native_artifacts / metadata['artifact']
-    if Path(metadata['artifact']).name != metadata['artifact'] or digest(archive) != product['native_archive_sha256']:
-        raise ValueError('Native archive differs from the verified CI build.')
-    if metadata.get('smoke_test') != 'passed' or metadata.get('native_runtime_sha256') != product['engine_sha256']:
-        raise ValueError('Native build verification metadata differs from the reviewed runtime.')
+    from windows_signing import apply_resources
     expanded = work / 'webview'
     staging = work / 'package'
     expanded.mkdir(exist_ok=False)
     staging.mkdir(exist_ok=False)
     app = staging / 'App'
-    with zipfile.ZipFile(archive) as package_zip:
-        safe_extract(package_zip, app)
-    if digest(app / 'blender.exe') != product['engine_sha256']:
-        raise ValueError('Extracted native engine checksum mismatch.')
+    previous = work / 'previous-package'
+    shutil.move(store_runtime(base_package, previous, product), app)
+    shutil.rmtree(previous)
     source = work / 'windows-source'
     ignore = shutil.ignore_patterns('__pycache__', '*.pyc', 'node_modules')
     for relative in ['scripts/startup/fabric_ui', 'fabric/ui']:
@@ -134,13 +145,13 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
     shutil.copyfile(ROOT / 'fabric/PRIVACY.md', licenses / 'Fabric3D-Privacy.md')
     shutil.copyfile(STORE / 'PRIVACY.md', licenses / 'Windows-Store-Privacy.md')
     store_updater(app)
-    # Run adapter/browser tests with the installed interpreter and resource layout.
+    # run adapter, browser and setup tests with the installed interpreter.
     fixture = app / '5.4/fabric/tests'
     if fixture.exists():
         raise ValueError('Unexpected preexisting packaged test directory.')
     shutil.copytree(ROOT / 'fabric/tests', fixture, ignore=ignore)
     try:
-        for test in ['share_links_test.py', 'cloud_task_adapter_test.py', 'agent_browser_test.py']:
+        for test in ['share_links_test.py', 'cloud_task_adapter_test.py', 'agent_browser_test.py', 'setup_checks_test.py']:
             subprocess.run([str(app / '5.4/python/bin/python.exe'), str(fixture / test)], check=True,
                            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
     finally:
@@ -184,12 +195,20 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
         assert 'App/WinSparkle.dll' not in archive.namelist()
         assert 'App/fabric-updater.json' not in archive.namelist()
         assert 'WebView2/msedgewebview2.exe' in archive.namelist()
+        resource_files = 0
+        for folder in [app / '5.4/scripts/startup/fabric_ui', app / 'fabric-simple-ui']:
+            for path in folder.rglob('*'):
+                if path.is_file():
+                    if archive.read(path.relative_to(staging).as_posix()) != path.read_bytes():
+                        raise ValueError('Packed resource differs from the current source: ' + str(path))
+                    resource_files += 1
     record = {'version': version, 'store_id': product['store_id'], 'identity': product['name'],
               'publisher': product['publisher'], 'artifact': artifact.name, 'sha256': digest(artifact),
               'bytes': artifact.stat().st_size, 'application_revision': product['application_revision'], 'build': product['release_build'],
               'native_run_id': product['native_run_id'], 'native_archive_sha256': product['native_archive_sha256'],
+              'base_package_run_id': product['base_package']['run_id'], 'base_package_sha256': product['base_package']['sha256'],
               'webview2_sha256': product['webview2_sha256'], 'updates': 'Microsoft Store',
-              'launcher_smoke': 'passed', 'sdk_package_validation': 'passed',
+              'launcher_smoke': 'passed', 'sdk_package_validation': 'passed', 'resource_files_verified': resource_files,
               'store_signed': False, 'submitted': False, 'published': False}
     (output / 'store-release-manifest.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record, indent=2))
@@ -197,8 +216,8 @@ def package(work, output, version, compiler, makeappx, native_artifacts):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ['work', 'output', 'compiler', 'makeappx', 'native-artifacts']:
+    for name in ['work', 'output', 'compiler', 'makeappx', 'base-package']:
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--version', required=True)
     args = parser.parse_args()
-    package(args.work.resolve(), args.output.resolve(), args.version, args.compiler, args.makeappx, args.native_artifacts.resolve())
+    package(args.work.resolve(), args.output.resolve(), args.version, args.compiler, args.makeappx, args.base_package.resolve())
