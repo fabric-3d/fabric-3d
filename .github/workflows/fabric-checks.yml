@@ -15,6 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-installer:
+    name: Windows automatic update handoff
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Test automatic close, file-lock waits and save failure
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.13.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:FABRIC_NSIS_EXE = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if ((& $env:FABRIC_NSIS_EXE /VERSION) -ne 'v3.13') { throw 'Unexpected NSIS version.' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devcmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=x64 -host_arch=x64 >nul && python fabric/tests/windows_installer_test.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   portable-tests:
     name: UI and client regression tests
     runs-on: ubuntu-latest

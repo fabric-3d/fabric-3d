@@ -27,12 +27,14 @@ OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\Fabric3D"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
+!include "FileAccess.nsh"
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Fabric3D"
 !define WEBVIEW_KEY "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define MUI_ICON "..\icons\fabric3d.ico"
 !define MUI_UNICON "..\icons\fabric3d.ico"
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TEXT "Setup will install Fabric3D on your computer.$\r$\n$\r$\nIf Fabric3D is running, Setup will save and close it automatically before updating.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\app\blender-launcher.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Fabric3D"
 !insertmacro MUI_PAGE_WELCOME
@@ -55,7 +57,7 @@ Function .onInit
   ${IfNot} ${Errors}
     IntCmp $R1 0 invalid_update_pid invalid_update_pid wait_update_pid
     invalid_update_pid:
-      MessageBox MB_OK|MB_ICONSTOP "The update process identity is invalid. Close Fabric3D and run Setup again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The update handoff could not be verified. Setup stopped without replacing application files." /SD IDOK
       SetErrorLevel 1
       Quit
     wait_update_pid:
@@ -64,14 +66,14 @@ Function .onInit
       System::Call 'kernel32::WaitForSingleObject(p R2, i 120000) i.R3'
       System::Call 'kernel32::CloseHandle(p R2)'
       ${If} $R3 != 0
-        MessageBox MB_OK|MB_ICONSTOP "Fabric3D is still open or could not finish saving. Your files have not been replaced. Close the app and run Setup again." /SD IDOK
+        MessageBox MB_OK|MB_ICONSTOP "Fabric3D could not finish saving for this update. Setup stopped without replacing application files. Your work remains open." /SD IDOK
         SetErrorLevel 1
         Quit
       ${EndIf}
     ${Else}
       System::Call 'kernel32::GetLastError() i.R3'
       ${If} $R3 != 87
-        MessageBox MB_OK|MB_ICONSTOP "Setup could not verify that Fabric3D has closed. Close the app and run Setup again." /SD IDOK
+        MessageBox MB_OK|MB_ICONSTOP "The update handoff could not be verified. Setup stopped without replacing application files." /SD IDOK
         SetErrorLevel 1
         Quit
       ${EndIf}
@@ -106,6 +108,7 @@ Section "Fabric3D"
     ${EndIf}
   ${EndIf}
 
+  Call FabricPrepareUpdate
   SetOutPath "$INSTDIR\app"
   SetOverwrite on
   File /r /x *.pdb /x *.lib /x *.exp "${APP_DIR}\*.*"
