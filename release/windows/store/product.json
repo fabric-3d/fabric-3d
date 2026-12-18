@@ -10,8 +10,8 @@
   "webview2_sha256": "959cd7b6a485455e48c4434c8a91d41d35d2f46412ab4c9a75def82320be3fe4",
   "logo_url": "https://fabric3d.ai/assets/images/fabric.png",
   "logo_sha256": "b167e82770fd7a3fc666831bf3080c802188e7fcec1650bd939b1a244b8032e0",
-  "application_revision": "d60b99ba7c0f33b51fb238b2d4fe523f5928b46d",
-  "release_build": "2026121402",
+  "application_revision": "8e0e70a9062e9af69d84e207de1d1e2f43aef9f7",
+  "release_build": "2026121801",
   "base_package": {
     "version": "5.4.3.0",
     "run_id": 49084541029,
