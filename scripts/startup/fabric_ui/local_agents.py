@@ -56,7 +56,13 @@ claiming they are visible in Fabric. Use fetch_reference_image to retrieve and
 verify web references; a search result URL alone is not a retrieved reference.
 If retrieval fails, report it or try another accessible source. Image outputs are
 review candidates; do not treat them as approved references without user consent.
+User uploads are already approved as references. Never ask for their image approval again.
+For new reference reviews use request_user with the image handles, a question containing
+the word reference and options ["Approve reference", "Reject reference"]. Respect each
+reference_decisions entry in image order. Image approval alone does not approve spending.
 Use upload_artifact for attachments or generated files needed by a cloud model.
+For public tool calls read GET /v1/tools/{name} and use its submission instructions.
+POST the input object directly to /v1/tools/{name}/call and poll GET /v1/jobs/{id}.
 It sends the actual file bytes and the required filename query parameter. Do not
 POST JSON to /v1/artifacts or claim an upload succeeded without its artifact ID.
 The user authorizes the requested work. Never push Git branches or tags, send
@@ -731,7 +737,11 @@ class LocalJob(cloud_sessions.Job):
             from .local_context import request_context
             context = request_context(self.args, recovered) if self.backend == 'codex' else json.dumps({
                 key:self.args.get(key) for key in ['conversation','selection','renderView','referenceApproved','referenceDeclined']})
-            prompt = INSTRUCTIONS + '\nCurrent request context:\n' + context
+            access = ('Full access is ON for this request. Skip reference review and paid generation confirmations '
+                      'for requested work only. Respect existing limits, explicit refusals and no extra retries.'
+                      if self.args.get('fullAccess') is True else
+                      'Full access is OFF for this request. Respect spending approvals and limits.')
+            prompt = INSTRUCTIONS + '\n' + access + '\nCurrent request context:\n' + context
             prompt += '\nAttachments: ' + json.dumps([{'name': a.get('name')} for a in self.args.get('attachments', [])]) + '\nUser request:\n' + self.args.get('prompt', '')
             if shared:
                 warm = bool(shared.thread)
@@ -771,7 +781,7 @@ class LocalJob(cloud_sessions.Job):
             if self.backend=='fabric':
                 from .local_profiles import PROTOCOL
                 prompt=json.dumps({'type':'run','protocol':PROTOCOL,'prompt':self.args.get('prompt',''),
-                    'instructions':INSTRUCTIONS,'model':launch_model,'resume':resume,
+                    'instructions':INSTRUCTIONS+'\n'+access,'model':launch_model,'resume':resume,
                     'context':{k:self.args.get(k) for k in ['sceneId','conversation','selection','renderView','referenceApproved','referenceDeclined']},
                     'attachments':[{'name':a.get('name')} for a in self.args.get('attachments',[])],
                     'mcp':json.loads(mcp_config.read_text())['mcpServers']['fabric']})+'\n'

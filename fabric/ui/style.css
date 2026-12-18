@@ -1021,3 +1021,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:light-dark(#f0efe9,#2b
 #fabric-review .local-agent-program input{flex:1;min-width:0}
 #fabric-review .local-agent-editor details label{margin-top:8px}
 #fabric-review .md-copy-link{margin-left:.5em;padding:.15em .45em;border:1px solid var(--line);border-radius:0;background:transparent;color:inherit;font:inherit;font-size:.8em;cursor:pointer}
+#fabric-review .composer-footer [data-full-access]{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);border:0;background:none;padding:4px;white-space:nowrap}
+#fabric-review [data-full-access] span{width:23px;height:13px;background:var(--muted);border-radius:9px;display:flex;align-items:center;padding:2px;box-sizing:border-box}
+#fabric-review [data-full-access] span:before{content:"";height:9px;width:9px;border-radius:50%;background:white}
+#fabric-review [data-full-access][aria-checked=true] span{background:#178361;justify-content:flex-end}
+#fabric-review .inline-review{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0}
+#fabric-review .inline-review small{width:100%;line-height:1.35;overflow-wrap:anywhere}
+#fabric-review .inline-review button{min-width:32px;height:27px;padding:0 8px;border:1px solid var(--line);border-radius:7px;font-size:16px}
+#fabric-review .inline-review [data-accept=true]{color:light-dark(#14764c,#8ad9b7)}
+#fabric-review .inline-review [data-accept=false]{color:light-dark(#b33434,#ff9797)}
+#fabric-review .inline-review button[aria-pressed=true]{border-color:currentColor;background:color-mix(in srgb,currentColor 15%,transparent)}
+#fabric-review [data-chat-message]:has(.inline-review) .chat-image-actions{display:none}

@@ -51,7 +51,55 @@
   buttons.append(reply,stop);
   node.append(title,text,pictures,input,buttons,progress,status,error);entries.set(key,entry);select(selected||window.__fabricSceneId);
  }
- window.FabricCloudQuestions={show,select,
+ function isReview(event){
+  const [yes,...other]=event.options??[];
+  return !!event.images?.length&&event.images.every(image=>image.reference)&&
+    /^(approve(?: reference| these (?:two|three|four))?|use (?:as |this )?reference|use these references)$/i.test(yes)&&
+    other.every(option=>/^(?:reject(?: reference)?|stop|cancel|build without reference)$/i.test(option));
+ }
+ function reviewControls(event,respond){
+  const decisions=Array(event.images.length).fill(null);
+  let sending=false;
+  const controls=event.images.map((image,index)=>{
+   const group=document.createElement('div');
+   group.className='inline-review';group.setAttribute('role','group');
+   group.setAttribute('aria-label','Review '+(image.name||'reference '+(index+1)));
+   if(index===0&&event.question){
+    const note=document.createElement('small');note.textContent=event.question;group.append(note);
+   }
+   for(const accept of [true,false]){
+    const button=document.createElement('button');
+    button.type='button';button.textContent=accept?'✓':'×';button.dataset.accept=String(accept);
+    button.title=accept?'Approve reference':'Reject reference';
+    button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed','false');
+    button.onclick=async()=>{
+     if(sending)return;
+     decisions[index]=accept;
+     for(const b of group.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
+     if(decisions.includes(null))return;
+     sending=true;
+     for(const g of controls)for(const b of g.querySelectorAll('button'))b.disabled=true;
+     try{
+      const yes=decisions.every(Boolean),no=decisions.every(v=>!v);
+      await respond(yes?event.options[0]:no?(event.options[1]||'Reject reference'):
+        decisions.map((v,i)=>(i+1)+(v?' approved':' rejected')).join(', '),
+        {referenceApproved:yes,referenceDeclined:no,referenceDecisions:[...decisions]});
+      for(const g of controls)g.remove();
+     }catch(error){
+      sending=false;
+      for(const g of controls)for(const b of g.querySelectorAll('button'))b.disabled=false;
+      let alert=group.querySelector('[role=alert]');
+      if(!alert){alert=document.createElement('small');alert.setAttribute('role','alert');group.append(alert)}
+      alert.textContent=error.message||String(error);
+     }
+    };
+    group.append(button);
+   }
+   return group;
+  });
+  return controls;
+ }
+ window.FabricCloudQuestions={show,select,isReview,reviewControls,
   close(job){for(const entry of [...entries.values()])if(entry.job===job)finish(entry)},
   update(job,{received,total,status}={}){for(const entry of entries.values())if(entry.job===job){if(total){entry.progress.hidden=false;entry.progress.value=received/total}if(status)entry.status.textContent=status}},
  };

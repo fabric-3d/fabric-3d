@@ -193,7 +193,7 @@ def emit(channel, event):
 def hello(args, glb_extensions=(), task=False):
     names = {'sceneId': 'scene_id', 'selectedRegions': 'selected_regions', 'renderView': 'render_view',
              'imageSize': 'image_size', 'agentBudgets': 'agent_budgets', 'agentEfforts': 'agent_efforts',
-             'turnTimeS': 'turn_time_s', 'referenceApproval': 'reference_approval',
+             'turnTimeS': 'turn_time_s', 'referenceApproval': 'reference_approval', 'fullAccess': 'full_access',
              'referenceApproved': 'reference_approved', 'referenceDeclined': 'reference_declined',
              'referenceFeedback': 'reference_feedback', 'rejectedReferences': 'rejected_references',
              'imageLibrary': 'image_library', 'codexModel': 'model',
@@ -558,12 +558,15 @@ def handle(request):
                 current.pending_questions.remove(identity)
             answer = {'answer': str(args.get('answer', '')), 'reference_approved': args.get('referenceApproved') is True,
                       'reference_declined': args.get('referenceDeclined') is True}
+            decisions = args.get('referenceDecisions')
+            if isinstance(decisions, list) and decisions and all(type(v) is bool for v in decisions):
+                answer['reference_decisions'] = decisions
             try:current.message({'type': 'answer', 'id': identity, 'result': answer})
             except Exception:
                 with current.question_lock:current.pending_questions.add(identity)
                 raise
             current.update_visual(question=False)
-            if answer['reference_approved']:
+            if answer['reference_approved'] and not decisions:
                 emit(current.channel, {'kind': 'reference_approved', 'images': current.question_images.get(identity, [])})
             return None
         current.message({'type': 'control', 'command': command, **args})

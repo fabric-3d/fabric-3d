@@ -2782,6 +2782,18 @@
   // Generated meshes keep their source geometry. Clear the retired automatic setting.
   try{localStorage.setItem('fabric-optimize-models','off')}catch{}
   // How often the user reviews generated references (agent_tools::asks_for_reference).
+  const accessSwitch=find('[data-full-access]');
+  const fullAccessChats=new WeakSet();
+  function syncAccess(){
+    accessSwitch.setAttribute('aria-checked',String(fullAccessChats.has(chat())));
+    accessSwitch.disabled=!!chat()?.busy;
+  }
+  accessSwitch.onclick=()=>{
+    const target=chat();
+    if(!target||target.busy)return;
+    if(fullAccessChats.has(target))fullAccessChats.delete(target);else fullAccessChats.add(target);
+    syncAccess();
+  };
   const referenceApproval=find('[data-reference-approval]');
   try{const saved=localStorage.getItem('fabric-reference-approval');if(['first','every','never'].includes(saved))referenceApproval.value=saved}catch{}
   referenceApproval.onchange=()=>{try{localStorage.setItem('fabric-reference-approval',referenceApproval.value)}catch{}};
@@ -5848,6 +5860,7 @@
   };
 
   function renderChat(){
+    syncAccess();
     window.FabricCloudQuestions?.select(chat()?.sceneId);
     scheduleKeyHints();
     reportFocus();
@@ -5894,6 +5907,15 @@
         return row;
       },row=>{if(row.chatImageUrl)URL.revokeObjectURL(row.chatImageUrl);for(const preview of row.querySelectorAll('[data-remote-image]'))if(preview.chatImageUrl)URL.revokeObjectURL(preview.chatImageUrl);row.feedback?.dispose()});
     FabricChatTimeline.arrange(document,log,timeline,turn=>transcriptRows.entries.get(turn)?.row,timelineOpen);
+    for(const review of chat().job?.imageReviews?.values()??[]){
+      review.turns.forEach((turn,i)=>{
+        const row=transcriptRows.entries.get(turn)?.row;
+        if(!row)return;
+        row.append(review.controls[i]);
+        const details=row.closest('details');
+        if(details)details.open=true;
+      });
+    }
     if(!visibleTurns.length){
       const hint=document.createElement('p');
       hint.className='hint';
@@ -5921,7 +5943,25 @@
     syncPendingRow(false);
     // What waits for the user is the newest item in the chat (it scrolls with
     // the conversation instead of squeezing it from below) until answered.
-    const review=referenceReviewActions(chat());
+    for(const control of log.querySelectorAll('.inline-review[data-proposal]'))control.remove();
+    let review=referenceReviewActions(chat());
+    if(review){
+      const pending=chat().pendingReference;
+      const rows=pending.candidates.map(candidate=>transcriptRows.entries.get(
+        chat().messages.findLast(turn=>turn[3]?.file===candidate.image?.file||turn[3]?.file===candidate.reference))?.row);
+      if(rows.every(Boolean)){
+        const target=chat();
+        const controls=FabricCloudQuestions.reviewControls({images:pending.candidates,options:['Approve reference','Reject reference']},async(_,decision)=>{
+          const picks=decision.referenceDecisions.flatMap((yes,i)=>yes?[i]:[]);
+          if(picks.length)queueApproval(target,pending,picks);
+          else rejectReferenceSet(target,pending);
+        });
+        if(!pending.inlineControls)Object.defineProperty(pending,'inlineControls',{value:controls});
+        for(const group of pending.inlineControls)group.dataset.proposal='';
+        rows.forEach((row,i)=>row.append(pending.inlineControls[i]));
+        review=null;
+      }
+    }
     const stoppedActions=stopActions(chat());
     const asked=timeline.findLast(item=>item.kind==='decision'&&!item.turn[3]);
     FabricChatTimeline.renderDock(document,decisionDock,{question:asked?.turn??null,options:asked?.options??[],
@@ -6543,7 +6583,7 @@
     const entry=libraryAddView(target,image,{title:image.name||'Generated image',origin:image.reference?(image.source?'fetched':'generated_reference'):'generated_image',source:image.source??null,sourcePage:image.sourcePage??null,approved:false});
     if(!entry)return null;
     job.imageArtifactKeys??=new Set();
-    if(!job.imageArtifactKeys.has(key)){
+    if(!job.imageArtifactKeys.has(key)&&!target.messages.some(turn=>turn[3]?.file===entry.file)){
       job.imageArtifactKeys.add(key);
       record(target,'@'+job.agent,image.reference?'Reference ready for review':image.name||'Image ready',
         {...decoded,file:entry.file,prompt:image.name||'Image',source:image.source??null,sourcePage:image.sourcePage??null});
@@ -6561,7 +6601,10 @@
     return job.imageArtifactQueue;
   }
   function receiveProgress(target, job, event){
-    if(event.kind==='cloud_questions_closed'){FabricCloudQuestions.close(job.id);return;}
+    if(event.kind==='cloud_questions_closed'){
+      for(const review of job.imageReviews?.values()??[])for(const group of review.controls)group.remove();
+      job.imageReviews?.clear();FabricCloudQuestions.close(job.id);return;
+    }
     if(!FabricRenderImages.active(job,target.job))return;
     if(event.kind==='local_activity'){
       job.localName=event.backend||'Local agent';
@@ -6593,6 +6636,29 @@
       });return;
     }
     if(event.kind==='cloud_question'){
+      if(FabricCloudQuestions.isReview(event)){
+        queueRuntimeImages(target,job,event.images,entries=>{
+          if(!FabricRenderImages.active(job,target.job))return;
+          job.imageReviews??=new Map();
+          if(job.imageReviews.has(event.id))return;
+          const turns=entries.map(entry=>target.messages.findLast(turn=>turn[3]?.file===entry.file));
+          if(turns.length!==event.images.length||turns.some(turn=>!turn))throw new Error('Reference image unavailable');
+          const controls=FabricCloudQuestions.reviewControls(event,async(answer,decision)=>{
+            await invoke('answer_scene_question',{jobId:job.id,id:event.id,answer,...decision});
+            job.imageReviews.delete(event.id);
+            entries.forEach((entry,i)=>{
+              entry.approved=decision.referenceDecisions[i];entry.rejected=!entry.approved;
+              if(entry.approved){
+                if(!target.references.some(ref=>ref.file===entry.file))target.references.push({file:entry.file,source:entry.source??null});
+              }else target.references=target.references.filter(ref=>ref.file!==entry.file);
+            });
+            saveWorkspace(true);if(chat()===target)renderChat();
+          });
+          job.imageReviews.set(event.id,{controls,turns});
+          if(chat()===target){renderChat();controls[0].scrollIntoView?.({block:'nearest'})}
+        });
+        return;
+      }
       queueRuntimeImages(target,job,event.images).then(()=>{
         if(!FabricRenderImages.active(job,target.job))return;
         FabricCloudQuestions.show(job.id,event,{
@@ -7536,7 +7602,7 @@
           return {...item,origin:'pending_reference'};
         }
         const reference=target.references.find(entry=>entry.file===file);
-        return reference?{...item,origin:'active_reference',source:reference.source??null}:item;
+        return reference?{...item,origin:'active_reference',approved:!declined,source:reference.source??null}:item;
       }));
       const failures=attachmentResults.filter(item=>item.status==='rejected').map(item=>item.reason);
       const missing=failures.filter(error=>error instanceof MissingImageError).flatMap(error=>error.files);
@@ -7577,7 +7643,7 @@
           restore_points:FabricSceneActions.points(target)}},
         agentBudgets,
         agentEfforts:job.efforts,...backendFields,remoteCodex:choice.backend==='fabric_cloud'?
-          {...serverConfig(),id:newId()}:null,referenceFeedback:reviewing,referenceApproval:referenceApproval.value,
+          {...serverConfig(),id:newId()}:null,referenceFeedback:reviewing,fullAccess:fullAccessChats.has(target),referenceApproval:fullAccessChats.has(target)?'never':referenceApproval.value,
         // This run follows the user's approval of its reference: with "First
         // reference only", nothing else in the request asks again.
         referenceApproved:approved&&!declined,referenceDeclined:declined,rejectedReferences:target.rejectedReferences|0,

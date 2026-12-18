@@ -2,16 +2,16 @@
   "description": "Reviewed Windows resource differences from main; macOS source remains unchanged.",
   "files": {
     "scripts/startup/fabric_ui/__init__.py": {
-      "base_sha256": "408a6a9703bed64642cb2150a3b747fa471a3b5e175bc4f6fc9cc5004b06c17f",
-      "windows_sha256": "ad7b82eadf50dc77fc361ef4405481ebc3e6b1b23ab3556b22dc73665acfc3ff"
+      "base_sha256": "bde414be5d0e50aa4bd4d85ce06c6d2b324927bc173d9692112c025641dea1ed",
+      "windows_sha256": "907a6dba7a5b70c22f1be09438999c0a14707f6f116a2e8838505ee009760f00"
     },
     "scripts/startup/fabric_ui/account_services.py": {
       "base_sha256": "9be8e5b765a6e3e1e93277b0ccaa12bf1117ea23d0c6ec1cb119917dd63a18e0",
       "windows_sha256": "b710be6e0c801d65038e853ad4785f4cb61d7e36d0d0f28709a84ad127d80ab1"
     },
     "scripts/startup/fabric_ui/cloud_sessions.py": {
-      "base_sha256": "c790bde007364c445f68433785e7a987b85b85c8ee7ae5d465675a396be986e1",
-      "windows_sha256": "5689ed7b43187f661f12b438a342f762f2ba8a93ec893713480cba3035176c53"
+      "base_sha256": "af601de0c2ec2068000a3bd2735e5e98e6c325e2dbf26a002a64ce502de518ed",
+      "windows_sha256": "7771c1da3ababb7b5a8d3e2b9fc519222f25e2cb0ff1e8b540a54eb3d58ca8b6"
     },
     "scripts/startup/fabric_ui/example_downloads.py": {
       "base_sha256": "a68aedbdcde9e1ffde3545daa41f0e805949791d4c1950c38151bba42ad99a5d",
@@ -26,8 +26,8 @@
       "windows_sha256": "70657acf8b84d98177424b140d7f16cf3d9b0211fd4f5ff3d99b6fd084681d07"
     },
     "scripts/startup/fabric_ui/local_agents.py": {
-      "base_sha256": "ef2c7059a301380cf2a5c36f688b4fe7dd0a54ace51942db815f66b372c2f936",
-      "windows_sha256": "58b2483eaed95efc21a5aee4b16bbc1097e1135562c5b1cf779f2872d9609424"
+      "base_sha256": "a36b71543376be46094eff58723eb26d56c5c5d725c52c5c23b8338a1c49834c",
+      "windows_sha256": "8c0a627eb6662216b0bdd92f41e9cd27ee671f3b5311aa6c566bae71c569c6b3"
     },
     "scripts/startup/fabric_ui/local_profiles.py": {
       "base_sha256": "0c8db1ae8ee45095369d08b81608412e9d2d20191c44b951f84b6c894c2be2f4",
@@ -46,8 +46,8 @@
       "windows_sha256": "e3a63faf26bcf1dbab45f5977f4bc4ec26e441c3fde366c6b1b3494302e5c823"
     },
     "fabric/ui/app.js": {
-      "base_sha256": "009b161f37e0b25b1d89af91196b973a85120294420a4955063bda94b2f803f1",
-      "windows_sha256": "37e8ad4cc94d8021dde2e9dddb28d83ed2a33002bb656d8289ba0cbe813db3a1"
+      "base_sha256": "95404eebfb8c7f082077981abec50b1be6893559d33c3d74d9ecb1dee70369e4",
+      "windows_sha256": "0882eb65c0c7304a7f3cad00c33047cff54bb977eb6bd94a90c04f51064ed632"
     },
     "fabric/ui/native-bridge.js": {
       "base_sha256": "d8c4426a4ec36fb9d7ad14c83bad4b1343d007d68d2003dc9ef7cf9541111cad",

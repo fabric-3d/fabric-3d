@@ -775,6 +775,33 @@ def open_conversation(context, conversation):
     return {'FINISHED'}
 
 
+def _collapse_switched_conversation(context, name):
+    # The shipped native Outliner forces the new top-level Text open on its
+    # first rebuild. Fold the conversation tree once after that rebuild.
+    area = context.area
+    if not area or area.type != 'OUTLINER' or area.spaces.active.display_mode != 'VIEW_LAYER':
+        return
+    window = context.window
+    def fold():
+        try:
+            if window.scene.get('fabric_chat') != name or area.type != 'OUTLINER':
+                return
+            if area.spaces.active.display_mode != 'VIEW_LAYER':
+                return
+            region = next((r for r in area.regions if r.type == 'WINDOW'), None)
+            if not region:
+                return
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                if bpy.ops.outliner.show_one_level.poll():
+                    # Collapse children first if the previous scene was expanded.
+                    for _ in range(4):
+                        bpy.ops.outliner.show_one_level(open=False)
+        except (ReferenceError, RuntimeError):
+            return
+    area.tag_redraw()
+    bpy.app.timers.register(fold, first_interval=0.08)
+
+
 class FABRIC_OT_conversation_open(Operator):
     bl_idname = 'fabric.conversation_open'
     bl_label = 'Open conversation'
@@ -783,7 +810,11 @@ class FABRIC_OT_conversation_open(Operator):
     def execute(self, context):
         from . import scene_cache, wk_bridge
         try:
-            return open_conversation(context, self.conversation)
+            switching = context.scene.get('fabric_chat') != self.conversation
+            result = open_conversation(context, self.conversation)
+            if switching and 'FINISHED' in result:
+                _collapse_switched_conversation(context, self.conversation)
+            return result
         except scene_cache.SceneUnavailable as error:
             text=bpy.data.texts.get(self.conversation)
             wk_bridge.scene_error(text.get('fabric_id') if text else None,error)
