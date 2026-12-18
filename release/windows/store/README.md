@@ -1,6 +1,6 @@
 # Fabric3D Microsoft Store
 
-Store ID: `9PFPPW3P2K20`. Target version: `5.4.5.0`.
+Store ID: `9PFPPW3P2K20`. Target version: `5.4.6.0`.
 
 | Resource | Purpose |
 | --- | --- |
