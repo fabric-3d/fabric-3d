@@ -8,11 +8,13 @@ from urllib.request import Request, urlopen
 
 
 def main():
-    config = json.loads(Path(sys.argv[1]).read_text())
-    address = urlsplit(config['url'])
-    if address.scheme != 'http' or address.hostname != '127.0.0.1':
-        raise ValueError('The Fabric native tool bridge must use loopback.')
     def request(method, params):
+        # Each turn owns a fresh loopback endpoint and credential. A reused
+        # Codex MCP child has no active binding between turns.
+        config = json.loads(Path(sys.argv[1]).read_text())
+        address = urlsplit(config['url'])
+        if address.scheme != 'http' or address.hostname != '127.0.0.1':
+            raise ValueError('The Fabric native tool bridge must use loopback.')
         raw = json.dumps({'method': method, 'params': params}).encode()
         req = Request(config['url'], data=raw, headers={'Authorization': 'Bearer ' + config['token'], 'Content-Type': 'application/json'})
         # Never send the bridge credential through a system HTTP proxy.

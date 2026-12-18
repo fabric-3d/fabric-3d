@@ -31,6 +31,22 @@ controls. Editing exposes the executable, protocol, optional argv array and mode
 for advanced configuration. **Use** changes the current conversation; messages
 and scene history are preserved. Other conversations keep their choice.
 
+## Live local turns
+
+With a compatible Codex CLI, Fabric keeps one local process available for 90
+seconds after a successful request. A follow-up in the same conversation can
+reuse the thread, model and process. The bridge uses a new credential for each
+turn and is unavailable between turns. Changing the scene, CLI profile, model,
+effort or account settings starts a separate process. Expired processes can
+resume a saved thread. Older CLIs can still run through the one-shot adapter.
+
+During a local request the chat shows the current action, elapsed time and public
+agent updates. **Full log** lists completed steps. **Send follow-up** steers a
+running Codex turn. **Queue follow-up** sends the message after the current
+request finishes on backends without live steering. Stop restores unsent
+messages to the draft. If delivery is uncertain, check the draft before sending
+again. The interface does not show private reasoning or raw command output.
+
 ## Antigravity and ACP
 
 Antigravity uses the installed `agy acp` command and its existing sign-in. The

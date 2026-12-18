@@ -50,7 +50,7 @@ automatically, bypass server allowance, or claim the blocked step completed.
 Cloud orchestration remains available independently of model allowance; do not
 disable orchestration merely because a model request was rejected.
 Never claim a model or tool succeeded without its returned result. Ask real questions through
-request_user, and read get_user_notes between stages for user steering.
+request_user, and read get_user_notes between stages for live scene changes.
 Display generated images with show_image using their actual output path before
 claiming they are visible in Fabric. Use fetch_reference_image to retrieve and
 verify web references; a search result URL alone is not a retrieved reference.
@@ -114,7 +114,7 @@ TOOLS = [
     tool('blender_operator', 'Run a native Blender operator. Inspect its arguments first.', {'operator': {'type': 'string'}, 'properties': {'type': 'object'}, 'editor': {'type': 'string'}}, ['operator']),
     tool('blender_ui', 'Change native editor, active object, mode or frame in the owning scene. Inspect blender_ui_info first.', {'editor': {'type': 'string'}, 'editor_type': {'type': 'string'}, 'ui_type': {'type': 'string'}, 'properties_context': {'type': 'string'}, 'object': {'type': 'string'}, 'mode': {'type': 'string'}, 'frame': {'type': 'integer'}}),
     tool('capture_viewport', 'Inspect the actual native viewport as an image.'),
-    tool('get_user_notes', 'Read steering messages sent while this run is working.'),
+    tool('get_user_notes', 'Read live scene changes and any pending workspace guidance.'),
     tool('request_user', 'Ask a question and wait for the actual user reply. Include image artifact IDs to show references for approval.', {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string'}}, 'artifacts': {'type': 'array', 'items': {'type': 'string'}}}, ['question']),
     tool('fetch_reference_image', 'Download and verify a public reference image, display it in Fabric and return its artifact ID. An HTTP error means it was not retrieved.', {'url': {'type': 'string'}, 'source_page': {'type': 'string'}, 'name': {'type': 'string'}}, ['url']),
     tool('show_image', 'Display an image produced in this local session. Use the real output file path, including Codex image-generation output paths.', {'path': {'type': 'string'}, 'name': {'type': 'string'}, 'reference': {'type': 'boolean'}}, ['path']),
@@ -203,6 +203,8 @@ def launch_args(backend, executable, folder, config, model=None, effort=None, re
         if resume:args += ['resume', resume]
         args += ['--json', '--skip-git-repo-check']
         overrides = {'mcp_servers.fabric.command': python, 'mcp_servers.fabric.args': ['-I','-u',str(bridge), str(config)],
+                     # Wait for the scene tools even on the first launch of bundled Python.
+                     'mcp_servers.fabric.required': True,
                      'mcp_servers.fabric.default_tools_approval_mode': 'approve',
                      'mcp_servers.fabric.tool_timeout_sec': 1800, 'mcp_servers.fabric.startup_timeout_sec': 30}
         if effort:overrides['model_reasoning_effort'] = effort
@@ -254,6 +256,8 @@ class LocalJob(cloud_sessions.Job):
         self.model = (args.get('localModel') or self.profile['model'] or None) if self.profile else args.get({'codex':'codexModel','claude':'claudeModel','gemini':'geminiModel'}[self.backend]) or None
         self.effort = args.get('conversationEffort') or (args.get('agentEfforts') or {}).get(args.get('agent'))
         self.process = None
+        self.live_turn = False
+        self.followups = queue.Queue()
         self.browser = None
         self.browser_lock = threading.Lock()
         self.notes = []
@@ -297,6 +301,24 @@ class LocalJob(cloud_sessions.Job):
             signal_process(process)
         if self.browser:
             threading.Thread(target=self.browser.close,daemon=True,name='FabricBrowserStop').start()
+
+    def local_event(self, message, live=None, partial=False):
+        event = {'kind': 'local_activity', 'message': message, 'agent': self.args.get('agent'),
+                 'backend': self.display_name}
+        if partial:event['partial'] = True
+        if live is not None:event['live'] = live
+        cloud_sessions.emit(self.channel, event)
+
+    def followup(self, text):
+        if self.stopped.is_set():return 'draft'
+        if not self.live_turn:return 'queued'
+        ack = Future()
+        self.followups.put((text, ack))
+        if not self.live_turn and ack.cancel():return 'queued'
+        try:return ack.result(timeout=8)
+        except FutureTimeout:
+            # Never automatically replay an instruction whose delivery is ambiguous.
+            return 'queued' if ack.cancel() else 'unknown'
 
     def message(self, value):
         kind = value.get('type')
@@ -522,7 +544,7 @@ class LocalJob(cloud_sessions.Job):
                 except (BrokenPipeError, ConnectionResetError):pass
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(.04,), daemon=True).start()
         return 'http://127.0.0.1:' + str(self.server.server_address[1]) + '/rpc'
 
     def stream(self, text):
@@ -625,8 +647,11 @@ class LocalJob(cloud_sessions.Job):
     def run(self):
         from .ui_commands import atomic_write
         stderr = []
+        shared = None
+        reusable = False
         try:
             if self.stopped.is_set():return self.finish(stopped=True)
+            self.local_event('Connecting to local ' + self.display_name, live=False)
             endpoint = self.broker()
             config = self.folder / ('bridge-' + secrets.token_hex(8) + '.json')
             atomic_write(config, json.dumps({'url': endpoint, 'token': self.bridge_token}).encode())
@@ -648,8 +673,15 @@ class LocalJob(cloud_sessions.Job):
                     'context': {'fileName': 'AGENTS.md', 'includeDirectoryTree': False},
                     'skills': {'enabled': False}, 'general': {'enableAutoUpdate': False, 'enableAutoUpdateNotification': False}
                 }).encode())
+            env = dict(os.environ)
+            env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
+            env.update(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', ENABLE_TOOL_SEARCH='false')
             resume = None
-            launch_model = self.model or (codex_default_model(self.executable,self.profile['args'] if self.profile else ()) if self.backend == 'codex' else None)
+            if self.backend == 'codex':
+                from . import codex_session
+                shared = codex_session.acquire(self, config, env)
+                if self.stopped.is_set():return self.finish(stopped=True)
+            launch_model = shared.model if shared else self.model or (codex_default_model(self.executable,self.profile['args'] if self.profile else ()) if self.backend == 'codex' else None)
             if self.session_file.is_file():
                 saved = json.loads(self.session_file.read_text())
                 self.previous_sessions = [identity for identity in saved.get('previous_sessions', [])
@@ -701,9 +733,26 @@ class LocalJob(cloud_sessions.Job):
                 key:self.args.get(key) for key in ['conversation','selection','renderView','referenceApproved','referenceDeclined']})
             prompt = INSTRUCTIONS + '\nCurrent request context:\n' + context
             prompt += '\nAttachments: ' + json.dumps([{'name': a.get('name')} for a in self.args.get('attachments', [])]) + '\nUser request:\n' + self.args.get('prompt', '')
-            env = dict(os.environ)
-            env['PATH'] = os.pathsep.join(dict.fromkeys([str(Path(self.executable).parent), str(Path(self.executable).resolve().parent), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')]))
-            env.update(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', ENABLE_TOOL_SEARCH='false')
+            if shared:
+                warm = bool(shared.thread)
+                if shared.connect(self, resume):
+                    self.local_event('Continuing this conversation' if warm else 'Opening the conversation')
+                    cloud_sessions.emit(self.channel, {'kind':'turn-start','turn':self.stream_turn,'agent':self.args.get('agent')})
+                    try:shared.run(self, prompt, images)
+                    except (OSError, RuntimeError):
+                        if not self.stopped.is_set():raise
+                    if self.stopped.is_set():return self.finish(stopped=True)
+                    self.runtime_images.collect(self.session, force=True)
+                    if self.usage:cloud_sessions.emit(self.channel, {'kind':'usage','agent':self.args.get('agent'),'usage':self.usage})
+                    result=self.finish({'summary':self.summary,'usage':self.usage})
+                    reusable = self.codex_complete
+                    return result
+                # Unsupported app-server or incompatible saved history. The user
+                # prompt hasn't been submitted yet, so exec is still safe.
+                self.process = None
+                shared.release(False)
+                shared = None
+                if self.stopped.is_set():return self.finish(stopped=True)
             if self.backend in {'antigravity','acp'}:
                 from . import local_acp
                 value=local_acp.run(self,mcp_config,prompt,images,env,resume)
@@ -739,6 +788,7 @@ class LocalJob(cloud_sessions.Job):
             for reader in readers:reader.start()
             cloud_sessions.emit(self.channel, {'kind': 'stage', 'agent': self.args.get('agent'), 'canSteer': True, 'message': 'Connected to local ' + self.display_name})
             cloud_sessions.emit(self.channel, {'kind': 'turn-start', 'turn': self.stream_turn, 'agent': self.args.get('agent')})
+            self.local_event('Waiting for ' + self.display_name, live=False)
             started = time.monotonic()
             while True:
                 if self.stopped.is_set():self.terminate();break
@@ -778,6 +828,9 @@ class LocalJob(cloud_sessions.Job):
                 except Exception:pass
             raise
         finally:
+            if shared:
+                self.process = None
+                shared.release(reusable and not self.stopped.is_set())
             if self.browser:self.browser.close()
             if self.process:
                 signal_process(self.process)

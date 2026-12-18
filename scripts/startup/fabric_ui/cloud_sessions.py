@@ -545,6 +545,8 @@ def handle(request):
                 except Exception:pass
             return None
         if command == 'steer_scene':
+            if args.get('followup') is True and getattr(current, 'local', False):
+                return current.followup(str(args.get('text', '')))
             global _notes
             with _lock:_notes += 1; identity = _notes
             current.message({'type': 'note', 'id': identity, 'message': str(args.get('note', ''))})
@@ -648,6 +650,8 @@ def wk_preview_needed(scene):
 
 
 def shutdown():
+    from . import codex_session
+    codex_session.shutdown()
     for job in list(JOBS.values()):
         if getattr(job,'task_journal',None):job.detached.set()
         else:job.stopped.set()

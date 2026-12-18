@@ -860,6 +860,7 @@
   function agentTranscript(target){
     syncLibrary(target);
     return FabricReferences.transcript(target.messages,target.library,turn=>{
+      if(!FabricChatPending.includeInHistory(turn[0]))return null;
       const shown=FabricProgressCards.agentTurn(turn);
       if(!shown||!userVisibleTurn(shown))return null;
       const [sender,,,,skills]=shown;
@@ -4834,7 +4835,7 @@
 
   function renderComposerActions(){
     const target=chat(),job=target.job;
-    const action=job?'Send message':'Send prompt';
+    const action=job?.localBackend?(job.localLive?'Send follow-up':'Queue follow-up'):job?'Send message':'Send prompt';
     send.setAttribute('aria-label',action);
     sendLabel.hidden=action==='Send prompt';
     sendLabel.textContent=sendLabel.hidden?'':action;
@@ -5494,7 +5495,12 @@
     const now=performance.now();
     const turn=FabricChatPending.pendingTurn(job,target.status,agents.fallback(),now);
     const label=row.querySelector('.chat-turn-meta strong');
-    if(label.dataset.agent!==turn.agent){
+    const local=job.localBackend;
+    row.classList.toggle('local-progress',!!local&&!job.stopping);
+    if(local){
+      const name=job.localName||'Local agent';
+      if(label.textContent!==name)label.textContent=name;
+    }else if(label.dataset.agent!==turn.agent){
       label.dataset.agent=turn.agent;
       // The chat speaks as Fabric; agent names stay internal.
       label.textContent='Fabric';
@@ -5510,10 +5516,15 @@
     // A Blender step running long names itself with its live timer and limit
     // ("Running a Blender step · 45 s (stops at 2 min)"), ahead of any card.
     const longStep=!job.stopping&&!job.providerPaused?FabricChatPending.longBlenderStep(job,now):'';
-    const shownStep=longStep||(!job.stopping&&!job.providerPaused&&running?FabricProgressCards.view(running,now).title:FabricProgressCards.chatText(turn.step));
+    const shownStep=local&&!job.stopping&&!job.providerPaused&&!job.referencePending?(job.localAction||'Preparing inputs'):longStep||(!job.stopping&&!job.providerPaused&&running?FabricProgressCards.view(running,now).title:FabricProgressCards.chatText(turn.step));
     if(step.dataset.text!==shownStep){
       step.dataset.text=shownStep;
-      step.textContent=shownStep;
+      if(local){
+        const text=document.createElement('span');
+        text.textContent=shownStep;
+        step.replaceChildren(text);
+        step.title=shownStep;
+      }else step.textContent=shownStep;
       changed=true;
     }
     const time=row.querySelector('.chat-pending-time'),elapsed=formatRuntime(now-(turn.since??job.started));
@@ -5936,9 +5947,7 @@
       input.value=draft;
       closeMentions();
     }
-    // While a job runs the user can still type: questions about progress
-    // are answered at once from the progress cards, and other messages are
-    // notes that @all reads at the next agent turn (notes.rs).
+    // Local messages steer a supported turn or queue behind the active scene writer.
     const blocked=FabricChatTimeline.composerBlocked(chat());
     input.readOnly=false;
     input.disabled=blocked;
@@ -5948,6 +5957,7 @@
       :!job&&FabricReferences.iteratingSketch(chat().library)?'Say what to change in '+(FabricReferences.iteratingSketch(chat().library).sketch??'this sketch')+'…'
       :!job&&chat().rejectedNow?'Say what you want instead, or attach your own picture…'
       :!job?(chat().pendingReference?.candidates?.length?'Say what to change, or ask about the picture…':chat().pendingClarification?'Reply to Fabric’s question…':'Describe a scene or paste an image…')
+      :job.localBackend?(job.localLive?'Send a follow-up…':'Queue a follow-up…')
       :'Ask a question or request a change while Fabric works…';
     resizePrompt();
     find('[data-attach]').disabled=!!job||blocked;
@@ -6553,6 +6563,22 @@
   function receiveProgress(target, job, event){
     if(event.kind==='cloud_questions_closed'){FabricCloudQuestions.close(job.id);return;}
     if(!FabricRenderImages.active(job,target.job))return;
+    if(event.kind==='local_activity'){
+      job.localName=event.backend||'Local agent';
+      if(typeof event.live==='boolean')job.localLive=event.live;
+      job.action=job.localAction=String(event.message||'Thinking').slice(0,500);
+      target.status=job.localAction;
+      if(!event.partial)addActivityStep(job,job.agent,job.localAction);
+      if(chat()===target){
+        if(job.localBackend)input.placeholder=job.localLive?'Send a follow-up…':'Queue a follow-up…';
+        markMentions(find('[data-work-status]'),target.status);
+        renderComposerActions();
+        syncPendingRow();
+      }
+      return;
+    }
+    if(job.localBackend&&['stage','activity','focus'].includes(event.kind)&&event.message)
+      job.localAction=String(event.message).slice(0,500);
     if(event.kind==='cloud_task'){
       job.cloudTaskResult=event.task_id;job.cloudTaskStatus=event.state;
       target.status=event.message||'Working on your request';job.action=target.status;
@@ -7424,6 +7450,7 @@
     }
 
     const job={started:performance.now(),id:crypto.getRandomValues(new Uint32Array(4)).join('-'),agent:handle,focus:null,stopping:false,canSteer:false,note:'',sending:false,buildBrief,requestFiles:[...files],
+      localBackend:!importing&&['codex','claude','gemini','custom_local'].includes(FabricAgentChoice.effective(target,defaultAgentChoice())?.backend),
       // The conversation's effort beats each agent's Config effort (agent-choice.js).
       efforts:!importing?FabricAgentChoice.requestEfforts(agentEfforts,FabricAgentChoice.effective(target,defaultAgentChoice()),agents.agents.map(agent=>agent.id)):undefined,
       action:'Preparing inputs',previewAnchor:target.asset?{center:target.asset.center,extent:target.asset.extent}:null};
@@ -7524,12 +7551,13 @@
         ...(question.answers??[]).flatMap(([q,a])=>['Earlier question: '+q,'Earlier answer: '+a]),
         'Latest question: '+question.question,'User reply: '+text
       ].join('\n'):(continuation??text);
-      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,followup?FOLLOWUP_NOTE:null,resumed].filter(Boolean).join('\n\n');
+      const prompt=[target.unavailableImageNames?.length?'Earlier image files are unavailable: '+target.unavailableImageNames.join(', ')+'. Work from the current scene; request a replacement only if necessary.':null,followup&&!job.localBackend?FOLLOWUP_NOTE:null,resumed].filter(Boolean).join('\n\n');
       if(job.stopping)throw new Error('Scene request stopped.');
       await backendReady;
       const choice=FabricAgentChoice.pin(target,defaultAgentChoice());
       const unavailable=FabricAgentChoice.unavailableReason(choice,agentContext());
       if(unavailable)throw new Error(unavailable);
+      job.localBackend=['codex','claude','gemini','custom_local'].includes(choice.backend);
       const backendFields=FabricAgentChoice.requestFields(choice);
       const result=await invoke('generate_scene',{
         jobId:job.id,sceneId:target.sceneId,progress,agent:handle,prompt,attachments,...(recoverCloud?{resumeCloudTask:true}:{}),scene:window.__fabricEmbedded||designAgent?null:sceneData(target),
@@ -7922,6 +7950,20 @@
         try{await finishDeletions(target)}
         catch(error){record(target,'Fabric 3D','Objects remain hidden. Could not finish saving their deletion: '+error)}
       }
+      if(job.localBackend){
+        job.finishing=true;
+        job.localLive=false;
+        while(job.delivery){
+          const delivery=job.delivery;
+          await delivery;
+          if(job.delivery===delivery)break;
+        }
+        const canContinue=!job.stopping&&!job.allowanceExhausted&&!job.taskPaused&&!job.switchTo&&
+          !job.undoRequest&&!target.pendingReference&&!['Failed','Stopped','Stopped · progress kept'].includes(outcome);
+        const {next,drafts}=FabricChatPending.settleFollowups(job,canContinue);
+        if(next.length)job.pendingGuidance=[...(job.pendingGuidance??[]),...next];
+        if(drafts.length)target.draft=[target.draft,...drafts].filter(Boolean).join('\n\n');
+      }
       target.job=null;
       target.busy=false;
       if(job.undoRequest){
@@ -8056,6 +8098,13 @@
     record(target,'You',text);
     job.note='';
     const message=target.messages.at(-1);
+    if(job.localBackend){
+      FabricChatPending.sendFollowup(job,message,body=>
+        invoke('steer_scene',{jobId:job.id,followup:true,text:body})
+      ).then(()=>{saveWorkspace(true);if(chat()===target)renderChat()});
+      renderChat();
+      return;
+    }
     message[0]=FabricChatPending.NOTE_PENDING;
     const previous=runningMessages.get(target)??Promise.resolve();
     const next=previous.catch(()=>{}).then(async()=>{

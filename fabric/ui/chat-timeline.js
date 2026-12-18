@@ -38,7 +38,7 @@
   // Who talks to the user: any agent, or the single assistant ("Fabric").
   const speaks = sender => isAgent(sender) || sender === 'Fabric';
   const isUser = sender => sender === 'You';
-  const isNote = sender => /^You · note\b/.test(String(sender));
+  const isNote = sender => /^You · (?:note|follow-up)\b/.test(String(sender));
 
   // Lines that tell the user nothing (audit of Nov 22: 20 of 408 messages).
   const PLACEHOLDER = /^(completed (one|\d+) (specialist|workflow) (stage|step)s?|scene updated|working on it|finished it|applying the requested scene command|proposed a reference image for approval)\.?$/i;

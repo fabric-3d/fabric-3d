@@ -239,6 +239,23 @@
 #fabric-review .chat-pending-line{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);white-space:normal}
 #fabric-review .chat-pending-line .running-spinner{flex:none;width:11px;height:11px;border-width:1.5px}
 #fabric-review .chat-pending-step{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fabric-review .chat-pending.local-progress .chat-turn-meta{display:flex;margin:0 0 4px;color:var(--muted);font-size:11px}
+#fabric-review .local-progress .chat-pending-line{align-items:center}
+#fabric-review .local-progress .chat-pending-step{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+#fabric-review .local-progress .chat-pending-step span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+@media (prefers-reduced-motion:no-preference){
+  #fabric-review .local-progress .chat-pending-step span{animation:fabric-step-in .22s ease-out}
+  #fabric-review .local-progress .chat-pending-step span::after{
+    content:'';display:inline-block;width:3px;height:3px;margin:0 14px 2px 6px;border-radius:50%;
+    background:currentColor;box-shadow:5px 0 currentColor,10px 0 currentColor;
+    animation:fabric-local-pulse 1.5s ease-in-out infinite
+  }
+}
+@keyframes fabric-step-in{from{opacity:.25;transform:translateY(2px)}to{opacity:1;transform:none}}
+@keyframes fabric-local-pulse{
+  0%,100%{opacity:.4;transform:translateY(0)}
+  50%{opacity:1;transform:translateY(-1px)}
+}
 #fabric-review .chat-pending-time{flex:none;margin-inline-start:auto;font-size:9px;font-variant-numeric:tabular-nums}
 /* The turn as it is written (ui/stream.js): streamed words with a caret, and a compact row per step. */
 #fabric-review .chat-stream [hidden]{display:none}

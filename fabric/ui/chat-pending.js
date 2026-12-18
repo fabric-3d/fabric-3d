@@ -102,7 +102,53 @@
     return NOTE_PENDING;
   }
   // What the bubble shows for a label, older saved labels included.
+  const followupStates={
+    sending:'Sending follow-up…', accepted:'Sent to the active turn',
+    queued:'Queued for the next turn', after:'Sent as a follow-up',
+    draft:'Returned to draft', unknown:'Delivery unconfirmed · check draft'
+  };
+  function followupLabel(state){
+    return 'You · follow-up · '+(followupStates[state]||followupStates.unknown);
+  }
+  // Keep a single scene writer. A missing acknowledgement is not permission
+  // to automatically replay an edit or paid generation.
+  function sendFollowup(job, turn, send){
+    const entry={turn,state:'sending'};
+    (job.followups??=[]).push(entry);
+    turn[0]=followupLabel('sending');
+    const deliver=async()=>{
+      let state='queued';
+      if(job.stopping)state='draft';
+      else if(job.localLive&&!job.finishing){
+        try{state=await send(turn[1])}catch{state='unknown'}
+      }
+      entry.state=['accepted','queued','draft'].includes(state)?state:'unknown';
+      turn[0]=followupLabel(entry.state);
+    };
+    job.delivery=(job.delivery??Promise.resolve()).then(deliver,deliver);
+    return job.delivery;
+  }
+  function includeInHistory(sender){
+    return !String(sender).startsWith('You · follow-up · ') ||
+      sender===followupLabel('accepted') || sender===followupLabel('after');
+  }
+  function settleFollowups(job,canContinue){
+    const drafts=[],next=[];
+    for(const entry of job.followups||[]){
+      if(entry.state==='accepted')continue;
+      if(entry.state==='queued'&&canContinue){
+        entry.turn[0]=followupLabel('after');
+        next.push(entry.turn[1]);
+      }else{
+        entry.turn[0]=followupLabel(entry.state==='unknown'?'unknown':'draft');
+        drafts.push(entry.turn[1]);
+      }
+    }
+    job.followups=[];
+    return {drafts,next};
+  }
   function noteState(label) {
+    if(String(label).startsWith('You · follow-up · '))return label.slice('You · follow-up · '.length);
     const text = String(label ?? '');
     if (/not read/.test(text)) return 'Not read: the run was stopped first';
     if (/sent after the run/.test(text)) return 'Sent after the run';
@@ -142,7 +188,7 @@
     return answer === 'continue' ? 'continue' : answer === 'stop here' ? 'stop' : null;
   }
 
-  const api = {pendingTurn, blenderStepText, longBlenderStep, stoppedLine, LONG_STEP_S, stepText, messageRoute, noteLabel, noteState, NOTE_PENDING, turnEnd, REFERENCE_PENDING_STEP, questionOptions, generationAnswer};
+  const api = {includeInHistory, sendFollowup, settleFollowups, pendingTurn, blenderStepText, longBlenderStep, stoppedLine, LONG_STEP_S, stepText, messageRoute, noteLabel, noteState, NOTE_PENDING, turnEnd, REFERENCE_PENDING_STEP, questionOptions, generationAnswer};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FabricChatPending = api;
 })(typeof window === 'undefined' ? globalThis : window);
