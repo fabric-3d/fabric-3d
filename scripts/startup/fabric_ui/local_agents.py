@@ -26,15 +26,15 @@ from . import cloud_connection, cloud_sessions
 
 INSTRUCTIONS = '''You are Fabric3D, working in the user's live Blender scene.
 Use the fabric MCP tools to inspect and edit the owning live scene. Keep the
-selected local agent as the coordinator. Perform ordinary Blender work locally:
+selected local agent as coordinator for ordinary edits. Cloud controls new 3D generation. Perform ordinary Blender work locally:
 transforms, selection, assembly, collections, materials, cameras, lighting and
 workspace changes. Use blender_operator or execute_blender_code with standard
 bpy, bmesh and mathutils; inspect real results and report failures honestly.
 Use Fabric Cloud when a task needs its hosted models or specialized Fabric
-workflows, harnesses and algorithms. Prefer available generation models for new
-assets; do not replace model generation with procedural stand-ins unless the user
-requests native construction or exact geometry requires it. fabric_cloud_request
-exposes public model/tool APIs; fabric_cloud_edit delegates a specialized workflow.
+workflows, harnesses and algorithms. For new 3D assets delegate to fabric_cloud_edit
+with the relevant references and instructions. Cloud selects the workflow, builds
+and reviews the asset, then imports the finished result. Never import intermediate
+geometry or treat a temporary viewport preview as a completed asset.
 Do not delegate routine local edits or a whole request when only one step needs
 Cloud. For delegation, describe the specific outcome, target objects and relevant
 constraints, and pass only the needed attachment/library IDs, filenames or retained
@@ -42,8 +42,7 @@ image handles in artifacts. No attachments are sent by default. Export only the
 objects needed by a model when it requires geometry. No private Fabric helpers
 are installed locally. If cloud generation fails, inspect partial results, report
 the failure and do not silently substitute procedural geometry or repeat paid work.
-Cloud orchestration and direct model APIs are independent: a rejected
-fabric_cloud_edit does not disable fabric_cloud_request or local tools. If Cloud
+Never bypass a Cloud generation refusal through another API. If Cloud
 reports exhausted model usage (HTTP 402), flag the affected operation and continue
 requested local work that does not depend on it. Do not retry the paid operation
 automatically, bypass server allowance, or claim the blocked step completed.
@@ -486,7 +485,9 @@ class LocalJob(cloud_sessions.Job):
             if not re.fullmatch(r'/v1/(?:models|jobs|tools|artifacts|images|image-segments|mesh-jobs|model-capabilities|model-tunings|upsample|edit|rig-motion)(?:[/?][A-Za-z0-9_./?=&%:-]*)?', route):
                 raise ValueError('Only Fabric model/tool/job/artifact API routes are available.')
             method = args.get('method', 'GET')
-            from urllib.parse import urlsplit
+            from urllib.parse import urlsplit, unquote
+            if '/preview' in unquote(urlsplit(route).path):
+                raise ValueError('Temporary previews are only for the viewport.')
             if method == 'POST' and urlsplit(route).path.rstrip('/') == '/v1/artifacts':
                 raise ValueError('Use upload_artifact for file uploads. It sends file bytes to POST /v1/artifacts?name=<filename>; fabric_cloud_request sends JSON.')
             if method not in {'GET', 'POST'}:raise ValueError('Use GET or POST.')
@@ -501,6 +502,12 @@ class LocalJob(cloud_sessions.Job):
                 raise response_error(error) from None
             if mime == 'application/json':
                 result = json.loads(raw)
+                if isinstance(result, dict) and result.get('tool') in {'asset.generate', 'asset.generate_from_text'}:
+                    from . import generation_preview
+                    if result.get('status') in {'queued', 'running'}:
+                        generation_preview.watch(self, result.get('id'), direct=True)
+                    else:
+                        generation_preview.close(self, result.get('id'))
                 self.images.consume(result)
                 return result
             identity = secrets.token_hex(12)
@@ -838,6 +845,8 @@ class LocalJob(cloud_sessions.Job):
                 except Exception:pass
             raise
         finally:
+            from . import generation_preview
+            generation_preview.close(self)
             if shared:
                 self.process = None
                 shared.release(reusable and not self.stopped.is_set())

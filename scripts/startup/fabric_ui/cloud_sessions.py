@@ -305,6 +305,9 @@ class Job:
                                 'message': value.get('message', '')})
         elif kind == 'usage':emit(self.channel, {'kind': 'usage', 'usage': value.get('usage', {}), 'agent': value.get('agent')})
         elif kind in {'started', 'progress'}:
+            if value.get('generation_stage') in {'reconstructing', 'preview_closed'}:
+                from . import generation_preview
+                generation_preview.watch(self, value.get('job'))
             self.update_visual(agent=value.get('agent') or self.visual['agent'])
             emit(self.channel, {'kind': 'stage' if kind == 'started' else 'activity', 'canSteer': True,
                                 'agent': value.get('agent') or self.args.get('agent'),
@@ -468,6 +471,8 @@ class Job:
             if isinstance(error,CloudError):raise
             raise RuntimeError(str(error).replace(self.client._token, '[redacted]') if self.client._token else str(error)) from None
         finally:
+            from . import generation_preview
+            generation_preview.close(self)
             if self.task_journal:self.task_journal.release(self.args['sceneId'])
 
     def prepare_cloud_task(self,extensions):
@@ -653,7 +658,8 @@ def wk_preview_needed(scene):
 
 
 def shutdown():
-    from . import codex_session
+    from . import codex_session, generation_preview
+    generation_preview.close(shutdown=True)
     codex_session.shutdown()
     for job in list(JOBS.values()):
         if getattr(job,'task_journal',None):job.detached.set()
